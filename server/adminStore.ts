@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { AuthService, PRIMARY_ADMIN_EMAIL, UserRole } from './authService.js';
+import { getGeminiApiKey } from './env.js';
 
 export interface AdminUser {
   id: string;
@@ -1377,7 +1378,7 @@ class AdminStore {
       memoryUsage: process.memoryUsage(),
       environment: process.env.NODE_ENV || 'development',
       serverTime: new Date().toISOString(),
-      geminiConfigured: !!process.env.GEMINI_API_KEY,
+      geminiConfigured: Boolean(getGeminiApiKey()),
       databaseStatus: 'healthy',
       activeAdminSessions: this.adminSessions.size,
       totalRegisteredUsers: this.users.size,

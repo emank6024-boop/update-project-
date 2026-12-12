@@ -20,22 +20,27 @@ import { AdminLanguages } from './pages/AdminLanguages';
 import { AdminSystem } from './pages/AdminSystem';
 import { AdminSettings } from './pages/AdminSettings';
 import { RefreshCw, Shield } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 
 const AdminContent: React.FC = () => {
   const { isAuthenticated, isLoading } = useAdminAuth();
+  const { t, isRTL } = useLanguage();
   const [currentPage, setCurrentPage] = useState<AdminPageId>('overview');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   if (isLoading) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-[var(--app-bg)] text-[var(--text-primary)] gap-3">
+      <div
+        dir={isRTL ? 'rtl' : 'ltr'}
+        className="min-h-screen w-full flex flex-col items-center justify-center bg-[var(--app-bg)] text-[var(--text-primary)] gap-3"
+      >
         <div className="w-12 h-12 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-center text-[var(--accent)] shadow-md">
           <Shield className="w-6 h-6 animate-pulse" />
         </div>
         <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
           <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-          <span>Verifying Administrative Session...</span>
+          <span>{t('admin.verifyingBtn', 'Verifying Authorization...')}</span>
         </div>
       </div>
     );

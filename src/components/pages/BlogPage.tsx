@@ -13,12 +13,18 @@ import {
   Mic,
   Square,
   RefreshCw,
+  Sparkles,
+  Languages,
+  Send,
 } from 'lucide-react';
 import { LanguageCode, PageId } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { useVoiceSettings } from '../../context/VoiceSettingsContext';
 import { AudioControlBar } from '../AudioControlBar';
+import { FormattedMarkdown } from '../FormattedMarkdown';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
+import { getAuthHeaders } from '../../lib/workspaceService';
+import { Bdi } from '../../utils/bidi';
 
 interface BlogArticle {
   id: string;
@@ -313,6 +319,18 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeArticle, setActiveArticle] = useState<BlogArticle | null>(null);
 
+  // Gemini AI Blog Tools state (per active article)
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const [aiTranslations, setAiTranslations] = useState<
+    Record<string, { title: string; summary: string; content: string[] }>
+  >({});
+  const [isTranslatingArticle, setIsTranslatingArticle] = useState(false);
+  const [articleQuestion, setArticleQuestion] = useState('');
+  const [articleAnswer, setArticleAnswer] = useState<string | null>(null);
+  const [isAskingArticle, setIsAskingArticle] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
   const {
     isListening,
     isTranscribing,
@@ -351,18 +369,30 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
 
   const handleReadArticle = (article: BlogArticle) => {
     setActiveArticle(article);
+    setAiSummary(null);
+    setArticleAnswer(null);
+    setArticleQuestion('');
+    setAiError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const getArticleTranslationKey = (articleId: string) => `${articleId}_${selectedLanguage}`;
+
   const getArticleTitle = (article: BlogArticle): string => {
+    const aiTranslated = aiTranslations[getArticleTranslationKey(article.id)];
+    if (aiTranslated?.title) return aiTranslated.title;
     return article.title[selectedLanguage] || article.title['ur'] || article.title['en'];
   };
 
   const getArticleSummary = (article: BlogArticle): string => {
+    const aiTranslated = aiTranslations[getArticleTranslationKey(article.id)];
+    if (aiTranslated?.summary) return aiTranslated.summary;
     return article.summary[selectedLanguage] || article.summary['ur'] || article.summary['en'];
   };
 
   const getArticleContent = (article: BlogArticle): string[] => {
+    const aiTranslated = aiTranslations[getArticleTranslationKey(article.id)];
+    if (aiTranslated?.content?.length) return aiTranslated.content;
     if (article.content[selectedLanguage]) {
       return article.content[selectedLanguage];
     }
@@ -372,8 +402,123 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
     return article.content['en'] || [];
   };
 
+  const handleSummarizeArticle = async (article: BlogArticle) => {
+    if (isSummarizing) return;
+    setIsSummarizing(true);
+    setAiError(null);
+    try {
+      const fullText = `${getArticleTitle(article)}\n\n${getArticleSummary(article)}\n\n${getArticleContent(article).join('\n')}`;
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          language: selectedLanguage,
+          stream: false,
+          message: `Summarize this article clearly into 4-5 actionable key takeaways in ${currentLanguage.name}:\n\n${fullText}`,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.reply) {
+        throw new Error(data.message || data.error || 'Failed to generate AI summary.');
+      }
+      setAiSummary(data.reply);
+    } catch (err: any) {
+      setAiError(err?.message || 'Unable to generate AI article summary.');
+    } finally {
+      setIsSummarizing(false);
+    }
+  };
+
+  const handleTranslateArticle = async (article: BlogArticle) => {
+    if (isTranslatingArticle) return;
+    setIsTranslatingArticle(true);
+    setAiError(null);
+    try {
+      const srcTitle = article.title['en'] || article.title['ur'] || '';
+      const srcSummary = article.summary['en'] || article.summary['ur'] || '';
+      const srcParagraphs = article.content['en'] || article.content['ur'] || [];
+      const combined = [srcTitle, srcSummary, ...srcParagraphs].join('\n<<<SEP>>>\n');
+      const res = await fetch('/api/translate', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          text: combined,
+          sourceLang: article.title['en'] ? 'en' : 'ur',
+          targetLang: selectedLanguage,
+          tone: 'formal',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.translatedText) {
+        throw new Error(data.message || data.error || 'Failed to translate article.');
+      }
+      const parts = String(data.translatedText)
+        .split(/\n?<<<SEP>>>\n?/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const translatedTitle = parts[0] || srcTitle;
+      const translatedSummary = parts[1] || srcSummary;
+      const translatedContent = parts.slice(2).length > 0 ? parts.slice(2) : [String(data.translatedText)];
+
+      setAiTranslations((prev) => ({
+        ...prev,
+        [getArticleTranslationKey(article.id)]: {
+          title: translatedTitle,
+          summary: translatedSummary,
+          content: translatedContent,
+        },
+      }));
+    } catch (err: any) {
+      setAiError(err?.message || 'Unable to translate article.');
+    } finally {
+      setIsTranslatingArticle(false);
+    }
+  };
+
+  const handleAskAboutArticle = async (e: React.FormEvent, article: BlogArticle) => {
+    e.preventDefault();
+    const q = articleQuestion.trim();
+    if (!q || isAskingArticle) return;
+    setIsAskingArticle(true);
+    setAiError(null);
+    try {
+      const articleContext = `${getArticleTitle(article)}\n${getArticleSummary(article)}\n${getArticleContent(article).join('\n')}`;
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          language: selectedLanguage,
+          stream: false,
+          history: [
+            {
+              role: 'user',
+              text: `Reference article:\n${articleContext}`,
+            },
+            {
+              role: 'model',
+              text: 'I have read this article and am ready to answer questions about it accurately.',
+            },
+          ],
+          message: q,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.reply) {
+        throw new Error(data.message || data.error || 'Failed to answer article question.');
+      }
+      setArticleAnswer(data.reply);
+    } catch (err: any) {
+      setAiError(err?.message || 'Unable to get an AI answer for this article.');
+    } finally {
+      setIsAskingArticle(false);
+    }
+  };
+
   const isArticleTranslatedInLang = (article: BlogArticle): boolean => {
-    return !!article.title[selectedLanguage] && !!article.content[selectedLanguage];
+    return (
+      Boolean(aiTranslations[getArticleTranslationKey(article.id)]) ||
+      (!!article.title[selectedLanguage] && !!article.content[selectedLanguage])
+    );
   };
 
   const handleListenArticle = (article: BlogArticle) => {
@@ -408,12 +553,65 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                 <span>{t('blog.backToBlog', 'Back to Articles')}</span>
               </button>
 
-              <AudioControlBar
-                text={`${getArticleTitle(activeArticle)}. ${getArticleSummary(activeArticle)}. ${getArticleContent(activeArticle).join(' ')}`}
-                language={selectedLanguage}
-                label={`${currentLanguage.nativeName} — ${t('voice.listenBtn', 'Listen Audio')}`}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSummarizeArticle(activeArticle)}
+                  disabled={isSummarizing}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {isSummarizing ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isSummarizing ? t('blog.summarizing', 'Summarizing...') : t('blog.aiKeyTakeaways', 'AI Key Takeaways')}</span>
+                </button>
+
+                {!isArticleTranslatedInLang(activeArticle) && (
+                  <button
+                    type="button"
+                    onClick={() => handleTranslateArticle(activeArticle)}
+                    disabled={isTranslatingArticle}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {isTranslatingArticle ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Languages className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                    )}
+                    <span>
+                      {isTranslatingArticle
+                        ? t('blog.translating', 'Translating...')
+                        : t('blog.translateInto', 'Translate into {lang}', { lang: currentLanguage.nativeName })}
+                    </span>
+                  </button>
+                )}
+
+                <AudioControlBar
+                  text={`${getArticleTitle(activeArticle)}. ${getArticleSummary(activeArticle)}. ${getArticleContent(activeArticle).join(' ')}`}
+                  language={selectedLanguage}
+                  label={`${currentLanguage.nativeName} — ${t('voice.listenBtn', 'Listen Audio')}`}
+                />
+              </div>
             </div>
+
+            {aiError && (
+              <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{aiError}</span>
+              </div>
+            )}
+
+            {aiSummary && (
+              <div className="p-4 sm:p-5 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  <Sparkles className="w-4 h-4" />
+                  <span>{t('blog.aiKeyTakeaways', 'AI Key Takeaways')} ({currentLanguage.nativeName})</span>
+                </div>
+                <FormattedMarkdown content={aiSummary} isRTL={isRTL} />
+              </div>
+            )}
 
             {/* Translation Availability Notice Banner */}
             <div
@@ -440,7 +638,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                         { lang: currentLanguage.nativeName }
                       )}
                 </p>
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] opacity-90">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span>
                     {t('blog.availableLanguages', 'Available in: {langs}', {
                       langs: activeArticle.availableLangs.join(', ').toUpperCase(),
@@ -452,14 +650,17 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
 
             {/* Article Header */}
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)] font-medium">
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
-                  {activeArticle.category}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)] font-medium">
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
+                  {(() => {
+                    const cat = categories.find((c) => c.id === activeArticle.category);
+                    return cat ? t(cat.labelKey, cat.fallback) : activeArticle.category;
+                  })()}
                 </span>
                 <span>•</span>
                 <span className="flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5" />
-                  {activeArticle.date}
+                  <Bdi dir="ltr">{activeArticle.date}</Bdi>
                 </span>
                 <span>•</span>
                 <span className="flex items-center gap-1">
@@ -470,11 +671,11 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                 </span>
               </div>
 
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)] leading-snug">
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)] leading-snug" dir="auto">
                 {getArticleTitle(activeArticle)}
               </h1>
 
-              <p className="text-sm sm:text-base text-[var(--text-secondary)] font-medium leading-relaxed bg-[var(--surface-secondary)] p-4 rounded-2xl border border-[var(--border)]">
+              <p className="text-sm sm:text-base text-[var(--text-secondary)] font-medium leading-relaxed bg-[var(--surface-secondary)] p-4 rounded-2xl border border-[var(--border)]" dir="auto">
                 {getArticleSummary(activeArticle)}
               </p>
             </div>
@@ -482,17 +683,52 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
             {/* Article Content Paragraphs */}
             <div className="space-y-4 text-sm sm:text-base leading-relaxed text-[var(--text-primary)]">
               {getArticleContent(activeArticle).map((paragraph, idx) => (
-                <p key={idx} className="bg-[var(--surface)] p-2 rounded-xl">
+                <p key={idx} dir="auto" className="bg-[var(--surface)] p-2 rounded-xl">
                   {paragraph}
                 </p>
               ))}
             </div>
 
+            {/* Ask AI About This Article */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] space-y-3">
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-primary)]">
+                <Sparkles className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <span>{t('blog.askAboutArticle', 'Ask AI About This Article')}</span>
+              </div>
+              <form onSubmit={(e) => handleAskAboutArticle(e, activeArticle)} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  dir="auto"
+                  value={articleQuestion}
+                  onChange={(e) => setArticleQuestion(e.target.value)}
+                  placeholder={t('blog.askPlaceholder', 'Ask a question about this topic...')}
+                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                />
+                <button
+                  type="submit"
+                  disabled={!articleQuestion.trim() || isAskingArticle}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {isAskingArticle ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5 rtl:rotate-180" />
+                  )}
+                  <span>{isAskingArticle ? t('blog.asking', 'Asking...') : t('blog.askAI', 'Ask AI')}</span>
+                </button>
+              </form>
+              {articleAnswer && (
+                <div className="p-3.5 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                  <FormattedMarkdown content={articleAnswer} isRTL={isRTL} />
+                </div>
+              )}
+            </div>
+
             {/* Official Source Links */}
             {activeArticle.officialLinks && activeArticle.officialLinks.length > 0 && (
               <div className="pt-6 border-t border-[var(--border)] space-y-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                  {t('common.official', 'Official')} Links & Verification Portals:
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  {t('blog.officialLinks', 'Official Verification Portals')}
                 </h4>
                 <div className="flex flex-wrap gap-2">
                   {activeArticle.officialLinks.map((link, idx) => (
@@ -501,9 +737,9 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                       href={link.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-emerald-600 hover:text-emerald-700 transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 transition-colors"
                     >
-                      <span>{link.label}</span>
+                      <Bdi dir="ltr">{link.label}</Bdi>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   ))}
@@ -534,15 +770,14 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
             <div className="space-y-4">
               <div className="flex items-center gap-2 max-w-xl mx-auto">
                 <div className="relative flex-1">
-                  <Search className={`w-4 h-4 absolute top-3.5 text-[var(--text-muted)] ${isRTL ? 'right-3.5' : 'left-3.5'}`} />
+                  <Search className="w-4 h-4 absolute top-3.5 start-3.5 text-[var(--text-secondary)] pointer-events-none" />
                   <input
                     type="text"
+                    dir="auto"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={t('blog.searchPlaceholder', 'Search articles, topics, or keywords...')}
-                    className={`w-full py-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-2xl text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:ring-2 focus:ring-emerald-500 shadow-xs ${
-                      isRTL ? 'pr-10 pl-4' : 'pl-10 pr-4'
-                    }`}
+                    className="w-full py-2.5 ps-10 pe-4 bg-[var(--surface)] border border-[var(--border)] rounded-2xl text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:ring-2 focus:ring-emerald-500 shadow-xs"
                   />
                 </div>
                 <button
@@ -555,13 +790,14 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                       : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] border-[var(--border)]'
                   }`}
                   title={t('assistant.listenControl', 'Voice Input')}
+                  aria-label={t('assistant.listenControl', 'Voice Input')}
                 >
                   {isListening ? (
                     <Square className="w-3.5 h-3.5 fill-current" />
                   ) : isTranscribing ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Mic className="w-4 h-4 text-emerald-600" />
+                    <Mic className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
                   )}
                 </button>
               </div>
@@ -576,7 +812,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                     className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                       selectedCategory === cat.id
                         ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--text-secondary)]'
+                        : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {t(cat.labelKey, cat.fallback)}
@@ -588,7 +824,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
             {/* Articles Grid */}
             {filteredArticles.length === 0 ? (
               <div className="p-12 text-center rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-2">
-                <AlertCircle className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-50" />
+                <AlertCircle className="w-8 h-8 text-[var(--text-secondary)] mx-auto opacity-70" />
                 <h3 className="text-sm font-bold text-[var(--text-primary)]">
                   {t('blog.noArticlesFound', 'No articles matched your search or category filter.')}
                 </h3>
@@ -599,6 +835,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                   const title = getArticleTitle(article);
                   const summary = getArticleSummary(article);
                   const isFullyTranslated = isArticleTranslatedInLang(article);
+                  const catObj = categories.find((c) => c.id === article.category);
 
                   return (
                     <div
@@ -606,9 +843,9 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                       className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] hover:border-emerald-500/40 hover:shadow-md transition-all duration-200 flex flex-col justify-between space-y-4 group"
                     >
                       <div className="space-y-3">
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] font-medium">
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
-                            {article.category}
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] font-medium">
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
+                            {catObj ? t(catObj.labelKey, catObj.fallback) : article.category}
                           </span>
                           <div className="flex items-center gap-1.5">
                             <Clock className="w-3 h-3" />
@@ -620,11 +857,11 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                           </div>
                         </div>
 
-                        <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] group-hover:text-emerald-600 transition-colors leading-snug">
+                        <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors leading-snug" dir="auto">
                           {title}
                         </h3>
 
-                        <p className="text-xs sm:text-sm text-[var(--text-secondary)] line-clamp-3 leading-relaxed">
+                        <p className="text-xs sm:text-sm text-[var(--text-secondary)] line-clamp-3 leading-relaxed" dir="auto">
                           {summary}
                         </p>
                       </div>
@@ -634,11 +871,13 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                           <span
                             className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                               isFullyTranslated
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                             }`}
                           >
-                            {isFullyTranslated ? currentLanguage.nativeName : 'Bilingual Edition'}
+                            {isFullyTranslated
+                              ? currentLanguage.nativeName
+                              : t('blog.bilingualEdition', 'Multilingual Knowledge Edition')}
                           </span>
                         </div>
 
@@ -646,8 +885,9 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                           <button
                             type="button"
                             onClick={() => handleListenArticle(article)}
-                            className="p-2 rounded-xl hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-emerald-600 transition-colors cursor-pointer"
-                            title="Listen"
+                            className="p-2 rounded-xl hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+                            title={t('voice.listenBtn', 'Listen Audio')}
+                            aria-label={t('voice.listenBtn', 'Listen Audio')}
                           >
                             <Volume2 className="w-4 h-4" />
                           </button>
@@ -657,8 +897,8 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                             onClick={() => handleReadArticle(article)}
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-all cursor-pointer shadow-2xs"
                           >
-                            <span>{t('blog.readFull', 'Read')}</span>
-                            <ArrowRight className={`w-3.5 h-3.5 ${isRTL ? 'rotate-180' : ''}`} />
+                            <span>{t('blog.readFull', 'Read Full Article')}</span>
+                            <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
                           </button>
                         </div>
                       </div>

@@ -20,6 +20,7 @@ import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi } from '../../utils/bidi';
 
 interface GovernmentAssistantProps {
   selectedLanguage: LanguageCode;
@@ -56,7 +57,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
       query: 'How to register NTN and become an active tax filer on FBR Iris portal',
     },
     {
-      label: 'DLIMS Driving License',
+      label: t('government.serviceLicense', 'DLIMS Driving License'),
       query: 'Learner permit and permanent driving license renewal procedure via DLIMS Punjab',
     },
   ];
@@ -67,12 +68,12 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
     setError(null);
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
     if (!allowed.includes(file.type) && !file.type.startsWith('image/')) {
-      setError('Please upload a clear PNG, JPG, WebP image or PDF government form.');
+      setError(t('government.invalidFile', 'Please upload a clear PNG, JPG, WebP image or PDF government form.'));
       e.target.value = '';
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setError('Document must be under 10 MB.');
+      setError(t('government.fileTooLarge', 'Document must be under 10 MB.'));
       e.target.value = '';
       return;
     }
@@ -91,7 +92,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
 
       if (activeTab === 'query' && !q) return;
       if (activeTab === 'document' && !q && !uploadedFileData) {
-        setError('Please upload a form image/PDF or paste form text to explain.');
+        setError(t('government.needDocOrText', 'Please upload a form image/PDF or paste form text to explain.'));
         return;
       }
 
@@ -156,7 +157,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
   return (
     <div className="w-full space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       <div className="flex items-center gap-3">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
+        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
           <Building2 className="w-6 h-6" />
         </div>
         <div>
@@ -164,7 +165,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('government.title', 'Civic & NADRA Procedure Navigator')}
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold">
               {currentLanguage.nativeName}
             </span>
           </div>
@@ -193,7 +194,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
           }`}
         >
           <Search className="w-3.5 h-3.5" />
-          <span>Public Service Procedures</span>
+          <span>{t('government.tabProcedures', 'Public Service Procedures')}</span>
         </button>
 
         <button
@@ -210,7 +211,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
           }`}
         >
           <FileText className="w-3.5 h-3.5" />
-          <span>Government Form & Notice Explainer</span>
+          <span>{t('government.tabFormExplainer', 'Government Form & Notice Explainer')}</span>
         </button>
       </div>
 
@@ -240,9 +241,9 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'explain_fields', label: 'Explain Form Fields' },
-                  { id: 'translate', label: 'Translate Form' },
-                  { id: 'summarize', label: 'Summarize Steps' },
+                  { id: 'explain_fields', label: t('government.actionExplain', 'Explain Form Fields') },
+                  { id: 'translate', label: t('government.actionTranslate', 'Translate Form') },
+                  { id: 'summarize', label: t('government.actionSummarize', 'Summarize Steps') },
                 ] as const
               ).map((act) => (
                 <button
@@ -273,8 +274,8 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
                 onClick={() => fileInputRef.current?.click()}
                 className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Upload Form Image / PDF</span>
+                <Upload className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span>{t('government.uploadForm', 'Upload Form Image / PDF')}</span>
               </button>
             </div>
           </div>
@@ -283,8 +284,10 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
         {activeTab === 'document' && uploadedFileData && (
           <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
-              <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="font-semibold text-[var(--text-primary)] truncate">{uploadedFileName}</span>
+              <FileText className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span className="font-semibold text-[var(--text-primary)] truncate">
+                <Bdi dir="ltr">{uploadedFileName}</Bdi>
+              </span>
             </div>
             <button
               type="button"
@@ -292,8 +295,8 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
                 setUploadedFileData(null);
                 setUploadedFileName('');
               }}
-              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-600 cursor-pointer"
-              aria-label="Remove uploaded form"
+              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
+              aria-label={t('government.removeFormAria', 'Remove uploaded form')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -303,18 +306,19 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
+            dir="auto"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
             placeholder={
               activeTab === 'document'
-                ? 'Paste official form / challan text or add notes alongside uploaded document...'
+                ? t('government.formPlaceholder', 'Paste text from a government form or notice, or upload an image above...')
                 : t(
                     'government.searchPlaceholder',
                     'Search NADRA Smart Card, Passport renewal, BISP 8171, or FBR tax registration...'
                   )
             }
-            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden"
+            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
           />
           <button
             type="button"
@@ -335,11 +339,11 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
             ) : isTranscribing ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>{t('common.loading', 'Transcribing...')}</span>
+                <span>{t('assistant.transcribing', 'Transcribing speech...')}</span>
               </>
             ) : (
               <>
-                <Mic className="w-3.5 h-3.5 text-emerald-600" />
+                <Mic className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                 <span>{t('assistant.mic', 'Mic')}</span>
               </>
             )}
@@ -351,13 +355,17 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
             className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
           >
             {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-            <span>{activeTab === 'document' ? 'Explain Document' : t('government.inquireBtn', 'Find Procedure')}</span>
+            <span>
+              {activeTab === 'document'
+                ? t('government.explainDocBtn', 'Explain Document')
+                : t('government.inquireBtn', 'Find Procedure')}
+            </span>
           </button>
         </div>
       </div>
 
       {(error || sttError) && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center gap-2">
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error || sttError}</span>
         </div>
@@ -378,8 +386,8 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
           {Array.isArray(result.sources) && result.sources.length > 0 && (
             <div className="pt-3 border-t border-[var(--border)] space-y-2">
               <p className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                <Globe2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Official Government Portals & Verified References</span>
+                <Globe2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span>{t('government.officialPortals', 'Official Government Portals & Verified References')}</span>
               </p>
               <div className="flex flex-wrap gap-2">
                 {result.sources.map((src: any, idx: number) => (
@@ -388,10 +396,16 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
                     href={src.uri}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-emerald-800 dark:text-emerald-300"
                   >
-                    <span className="truncate max-w-[220px]">{src.title || src.domain}</span>
-                    {src.dateChecked && <span className="text-[10px] opacity-70">({src.dateChecked})</span>}
+                    <span className="truncate max-w-[220px]">
+                      <Bdi dir="ltr">{src.title || src.domain}</Bdi>
+                    </span>
+                    {src.dateChecked && (
+                      <span className="text-[10px] text-[var(--text-secondary)]">
+                        (<Bdi dir="ltr">{src.dateChecked}</Bdi>)
+                      </span>
+                    )}
                     <ExternalLink className="w-3 h-3 shrink-0" />
                   </a>
                 ))}
@@ -399,10 +413,13 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
             </div>
           )}
 
-          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+          <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              Informational civic guidance only — PakLingo AI does not access government databases or submit official applications. Always verify current fee schedules and submit forms directly via official government portals.
+              {t(
+                'government.disclaimer',
+                'Official fees and requirements may change. Confirm latest circulars on linked government portals.'
+              )}
             </span>
           </div>
         </div>

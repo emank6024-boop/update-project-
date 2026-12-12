@@ -25,6 +25,7 @@ import {
   saveLocalChatConversation,
 } from '../../lib/firestoreService';
 import { workspaceService } from '../../lib/workspaceService';
+import { Bdi } from '../../utils/bidi';
 
 interface HistoryPageProps {
   onSelectPage: (page: PageId) => void;
@@ -60,7 +61,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             mergedMap.set(conv.id, {
               id: conv.id,
               module: normalizedModule as any,
-              title: conv.title || 'Saved Conversation',
+              title: conv.title || t('history.savedConversation', 'Saved Conversation'),
               subtitle: conv.subtitle || '',
               query: conv.query || conv.title || '',
               resultText: conv.resultText || '',
@@ -186,32 +187,32 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const getModuleBadge = (module: string) => {
     switch (module) {
       case 'teacher':
-        return { label: 'Teacher AI', bg: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20' };
+        return { label: t('history.moduleTeacher', 'AI Teacher'), bg: 'bg-sky-500/10 text-sky-800 dark:text-sky-300 border-sky-500/20' };
       case 'student':
-        return { label: 'Student AI', bg: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20' };
+        return { label: t('history.moduleStudent', 'Student Portal'), bg: 'bg-indigo-500/10 text-indigo-800 dark:text-indigo-300 border-indigo-500/20' };
       case 'farmer':
-        return { label: 'Farmer AI', bg: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20' };
+        return { label: t('history.moduleFarmer', 'Farmer Assistant'), bg: 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/20' };
       case 'medical':
-        return { label: 'Medical AI', bg: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20' };
+        return { label: t('history.moduleMedical', 'Medical Assistant'), bg: 'bg-rose-500/10 text-rose-800 dark:text-rose-300 border-rose-500/20' };
       case 'legal':
-        return { label: 'Legal Advisor', bg: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20' };
+        return { label: t('history.moduleLegal', 'Legal Assistant'), bg: 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/20' };
       case 'government':
-        return { label: 'Civic Services', bg: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border-cyan-500/20' };
+        return { label: t('history.moduleGovernment', 'Government Assistant'), bg: 'bg-cyan-500/10 text-cyan-800 dark:text-cyan-300 border-cyan-500/20' };
       case 'chat':
       default:
-        return { label: 'AI Assistant', bg: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20' };
+        return { label: t('history.moduleChat', 'General AI Assistant'), bg: 'bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/20' };
     }
   };
 
   const tabs = [
-    { id: 'all', label: isRTL ? 'تمام ہسٹری' : 'All Features' },
-    { id: 'chat', label: isRTL ? 'اے آئی معاون' : 'AI Assistant' },
-    { id: 'teacher', label: isRTL ? 'اے آئی استاد' : 'Teacher AI' },
-    { id: 'student', label: isRTL ? 'طلبہ ڈیش بورڈ' : 'Student AI' },
-    { id: 'farmer', label: isRTL ? 'کسان مشیر' : 'Farmer AI' },
-    { id: 'medical', label: isRTL ? 'طبی معاون' : 'Medical AI' },
-    { id: 'legal', label: isRTL ? 'قانونی رہنمائی' : 'Legal Advisor' },
-    { id: 'government', label: isRTL ? 'سرکاری خدمات' : 'Civic Services' },
+    { id: 'all', label: t('history.filterAllModules', 'All Modules') },
+    { id: 'chat', label: t('history.moduleChat', 'General AI Assistant') },
+    { id: 'teacher', label: t('history.moduleTeacher', 'AI Teacher') },
+    { id: 'student', label: t('history.moduleStudent', 'Student Portal') },
+    { id: 'farmer', label: t('history.moduleFarmer', 'Farmer Assistant') },
+    { id: 'medical', label: t('history.moduleMedical', 'Medical Assistant') },
+    { id: 'legal', label: t('history.moduleLegal', 'Legal Assistant') },
+    { id: 'government', label: t('history.moduleGovernment', 'Government Assistant') },
   ];
 
   const filtered = items.filter((item) => {
@@ -230,7 +231,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     <div className="w-full space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
             <Clock className="w-6 h-6" />
           </div>
           <div>
@@ -247,8 +248,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         </div>
 
         <button
+          type="button"
           onClick={loadHistory}
-          className="px-3.5 py-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-xs font-semibold flex items-center gap-1.5 transition-colors self-start sm:self-auto cursor-pointer"
+          className="px-3.5 py-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-xs font-semibold flex items-center gap-1.5 transition-colors self-start sm:self-auto cursor-pointer text-[var(--text-primary)]"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           <span>{t('history.refresh', 'Refresh')}</span>
@@ -264,7 +266,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             onClick={() => setActiveTab(tab.id)}
             className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === tab.id
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-emerald-700 text-white shadow-xs'
                 : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] border border-[var(--border)]'
             }`}
           >
@@ -275,27 +277,26 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
       {/* Search Input */}
       <div className="relative">
-        <Search className={`w-4 h-4 absolute top-3 text-[var(--text-muted)] ${isRTL ? 'right-3' : 'left-3'}`} />
+        <Search className="w-4 h-4 absolute top-3 start-3 text-[var(--text-secondary)] pointer-events-none" />
         <input
           type="text"
+          dir="auto"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={t('history.searchPlaceholder', 'Search conversation titles, questions, or subjects...')}
-          className={`w-full py-2.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:ring-2 focus:ring-emerald-500 ${
-            isRTL ? 'pr-9 pl-3' : 'pl-9 pr-3'
-          }`}
+          className="w-full py-2.5 ps-9 pe-3 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
         />
       </div>
 
       {/* List */}
       {isLoading ? (
-        <div className="p-10 text-center text-xs text-[var(--text-muted)] flex items-center justify-center gap-2">
-          <RefreshCw className="w-4 h-4 animate-spin text-emerald-600" />
+        <div className="p-10 text-center text-xs text-[var(--text-secondary)] flex items-center justify-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
           <span>{t('common.loading', 'Loading history...')}</span>
         </div>
       ) : filtered.length === 0 ? (
         <div className="p-12 text-center rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2">
-          <Clock className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-50" />
+          <Clock className="w-8 h-8 text-[var(--text-secondary)] mx-auto opacity-60" />
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
             {t('history.emptyTitle', 'No Saved History for this Category')}
           </h3>
@@ -318,32 +319,33 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-bold text-[var(--text-primary)] truncate max-w-md">
+                      <span className="text-xs font-bold text-[var(--text-primary)] truncate max-w-md" dir="auto">
                         {item.title || item.query}
                       </span>
-                      <span className={`px-2 py-0.5 rounded-full border text-[9px] font-bold uppercase tracking-wider shrink-0 ${badge.bg}`}>
+                      <span className={`px-2 py-0.5 rounded-full border text-[9px] font-bold shrink-0 ${badge.bg}`}>
                         {badge.label}
                       </span>
                       {item.subject && (
-                        <span className="text-[10px] text-emerald-600 font-semibold">• {item.subject}</span>
+                        <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold">• <Bdi dir="auto">{item.subject}</Bdi></span>
                       )}
                     </div>
                     {item.subtitle && (
-                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{item.subtitle}</p>
+                      <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5" dir="auto">{item.subtitle}</p>
                     )}
                     {item.formulas && item.formulas.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1">
                         {item.formulas.slice(0, 3).map((f, fi) => (
-                          <span
+                          <Bdi
                             key={fi}
-                            className="px-1.5 py-0.5 rounded bg-[var(--surface-secondary)] text-[9px] font-mono font-medium text-[var(--text-secondary)] border border-[var(--border)] truncate max-w-[150px]"
+                            dir="ltr"
+                            className="px-1.5 py-0.5 rounded bg-[var(--surface-secondary)] text-[9px] font-mono font-medium text-[var(--text-primary)] border border-[var(--border)] truncate max-w-[150px]"
                           >
                             {f}
-                          </span>
+                          </Bdi>
                         ))}
                       </div>
                     )}
-                    <span className="text-[10px] text-[var(--text-muted)] block mt-1">
+                    <Bdi dir="ltr" className="text-[10px] text-[var(--text-secondary)] block mt-1">
                       {new Date(item.createdAt).toLocaleDateString([], {
                         year: 'numeric',
                         month: 'short',
@@ -351,7 +353,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                         hour: '2-digit',
                         minute: '2-digit',
                       })}
-                    </span>
+                    </Bdi>
                   </div>
 
                   {item.imageUrl && (

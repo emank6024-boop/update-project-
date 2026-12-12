@@ -24,6 +24,7 @@ import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { SmartVisualCard } from '../SmartVisualCard';
 import { getAuthHeaders } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi } from '../../utils/bidi';
 
 interface MedicalAssistantProps {
   selectedLanguage: LanguageCode;
@@ -144,7 +145,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
 
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error || data.message || t('common.error', 'Medical inquiry failed.'));
+          throw new Error(data.message || data.error || t('common.error', 'Medical inquiry failed.'));
         }
         setResult(data);
         Telemetry.trackEvent('medical_query', {
@@ -198,11 +199,31 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
   };
 
   const quickChips: Record<MedicalTab, string[]> = {
-    ask: ['Dengue fever precautions', 'Heatstroke first aid', 'High blood pressure diet'],
-    symptoms: ['High fever with body aches for 2 days', 'Dehydration and dizziness', 'Sudden persistent cough'],
-    report: ['HbA1c 7.4%, Fasting Glucose 148 mg/dL', 'Platelets 95,000, WBC 4.2, Hemoglobin 10.5', 'Tab Augmentin 625mg BD x 5 days PC'],
-    medicine: ['Paracetamol (Panadol)', 'Amoxicillin / Clavulanate', 'ORS (Oral Rehydration Salts)'],
-    preventive: ['Dengue vector control at home', 'Clean drinking water & typhoid safety', 'Winter smog respiratory protection'],
+    ask: [
+      t('medical.chipAsk1', 'Dengue fever precautions'),
+      t('medical.chipAsk2', 'Heatstroke first aid'),
+      t('medical.chipAsk3', 'High blood pressure diet'),
+    ],
+    symptoms: [
+      t('medical.chipSym1', 'High fever with body aches for 2 days'),
+      t('medical.chipSym2', 'Dehydration and dizziness'),
+      t('medical.chipSym3', 'Sudden persistent cough'),
+    ],
+    report: [
+      t('medical.chipRep1', 'HbA1c 7.4%, Fasting Glucose 148 mg/dL'),
+      t('medical.chipRep2', 'Platelets 95,000, WBC 4.2, Hemoglobin 10.5'),
+      t('medical.chipRep3', 'Tab Augmentin 625mg BD x 5 days PC'),
+    ],
+    medicine: [
+      t('medical.chipMed1', 'Paracetamol (Panadol)'),
+      t('medical.chipMed2', 'Amoxicillin / Clavulanate'),
+      t('medical.chipMed3', 'ORS (Oral Rehydration Salts)'),
+    ],
+    preventive: [
+      t('medical.chipPrev1', 'Dengue vector control at home'),
+      t('medical.chipPrev2', 'Clean drinking water & typhoid safety'),
+      t('medical.chipPrev3', 'Winter smog respiratory protection'),
+    ],
   };
 
   return (
@@ -212,7 +233,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
           <HeartPulse className="w-6 h-6" />
         </div>
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('medical.title', 'Health Guidance & First-Aid Triage')}
             </h1>
@@ -223,7 +244,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
           <p className="text-xs text-[var(--text-secondary)]">
             {t(
               'medical.subtitle',
-              'Plain-language symptom education, lab report explanations, medicine safety, and 24/7 emergency access'
+              'Plain-language symptom guidance, first aid instructions, and 24/7 emergency hotline access'
             )}
           </p>
         </div>
@@ -231,19 +252,19 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
 
       {/* Emergency Hotline Bar */}
       <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400 font-bold text-xs">
+        <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 font-bold text-xs">
           <ShieldAlert className="w-4 h-4 shrink-0" />
           <span>{t('medical.emergencyNotice', 'In life-threatening medical emergencies, call immediately:')}</span>
         </div>
         <div className="flex items-center gap-4 text-xs font-semibold">
-          <a href="tel:1122" className="flex items-center gap-1.5 text-rose-600 hover:underline">
-            <PhoneCall className="w-3.5 h-3.5" /> {t('medical.rescue1122', 'Rescue 1122')}
+          <a href="tel:1122" className="flex items-center gap-1.5 text-rose-700 dark:text-rose-300 hover:underline">
+            <PhoneCall className="w-3.5 h-3.5" /> <span>{t('medical.rescue1122', 'Rescue 1122')}</span>
           </a>
-          <a href="tel:115" className="flex items-center gap-1.5 text-rose-600 hover:underline">
-            <PhoneCall className="w-3.5 h-3.5" /> {t('medical.edhi115', 'Edhi 115')}
+          <a href="tel:115" className="flex items-center gap-1.5 text-rose-700 dark:text-rose-300 hover:underline">
+            <PhoneCall className="w-3.5 h-3.5" /> <span>{t('medical.edhi115', 'Edhi 115')}</span>
           </a>
-          <a href="tel:1020" className="flex items-center gap-1.5 text-rose-600 hover:underline">
-            <PhoneCall className="w-3.5 h-3.5" /> {t('medical.chhipa1020', 'Chhipa 1020')}
+          <a href="tel:1020" className="flex items-center gap-1.5 text-rose-700 dark:text-rose-300 hover:underline">
+            <PhoneCall className="w-3.5 h-3.5" /> <span>{t('medical.chhipa1020', 'Chhipa 1020')}</span>
           </a>
         </div>
       </div>
@@ -265,7 +286,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
               className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer border ${
                 active
                   ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] border-transparent shadow-xs'
-                  : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] border-[var(--border)]'
+                  : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] border-[var(--border)]'
               }`}
             >
               <IconComp className="w-3.5 h-3.5" />
@@ -287,7 +308,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
                 handleSubmit(chip);
               }
             }}
-            className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-secondary)] font-medium transition-all cursor-pointer"
+            className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium transition-all cursor-pointer"
           >
             {chip}
           </button>
@@ -307,10 +328,10 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
                 onChange={(e) => setReportType(e.target.value)}
                 className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)]"
               >
-                <option value="CBC / Blood Report">CBC / Blood Lab Report</option>
-                <option value="LFT / Renal / Sugar Report">LFTs / Kidney / Diabetes Report</option>
-                <option value="Ultrasound / Imaging Report">Ultrasound / X-Ray Report</option>
-                <option value="Doctor Prescription">Doctor Prescription / Slip</option>
+                <option value="CBC / Blood Report">{t('medical.repCBC', 'CBC / Blood Lab Report')}</option>
+                <option value="LFT / Renal / Sugar Report">{t('medical.repLFT', 'LFTs / Kidney / Diabetes Report')}</option>
+                <option value="Ultrasound / Imaging Report">{t('medical.repUltrasound', 'Ultrasound / X-Ray Report')}</option>
+                <option value="Doctor Prescription">{t('medical.repRx', 'Doctor Prescription / Slip')}</option>
               </select>
             </div>
 
@@ -338,7 +359,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
           <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <FileText className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-              <span className="font-semibold text-[var(--text-primary)] truncate">{uploadedFileName}</span>
+              <Bdi dir="ltr" className="font-semibold text-[var(--text-primary)] truncate">{uploadedFileName}</Bdi>
             </div>
             <button
               type="button"
@@ -346,8 +367,8 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
                 setUploadedFileData(null);
                 setUploadedFileName('');
               }}
-              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-600 cursor-pointer"
-              aria-label="Remove uploaded report"
+              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
+              aria-label={t('medical.removeReportAria', 'Remove uploaded report')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -357,11 +378,12 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
+            dir="auto"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
             placeholder={placeholders[activeTab]}
-            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden"
+            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
           />
           <button
             type="button"
@@ -382,7 +404,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
             ) : isTranscribing ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>{t('common.loading', 'Transcribing...')}</span>
+                <span>{t('assistant.transcribing', 'Transcribing speech...')}</span>
               </>
             ) : (
               <>
@@ -409,9 +431,9 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
       </div>
 
       {(error || sttError) && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center gap-2">
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs font-medium flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error || sttError}</span>
+          <span dir="auto">{error || sttError}</span>
         </div>
       )}
 
@@ -423,10 +445,10 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
               <div className="p-3.5 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4 shrink-0" />
-                  <span>Emergency warning detected — Seek urgent in-person hospital care or call Rescue 1122 immediately.</span>
+                  <span>{t('medical.emergencyDetectedDesc', 'Emergency warning detected — Seek urgent in-person hospital care or call Rescue 1122 immediately.')}</span>
                 </div>
                 <a href="tel:1122" className="px-2.5 py-1 rounded-lg bg-white text-rose-700 font-extrabold shrink-0">
-                  Call 1122
+                  {t('medical.callNow', 'Call {number}', { number: '1122' })}
                 </a>
               </div>
             )}
@@ -438,12 +460,12 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
             />
             <FormattedMarkdown content={responseText} isRTL={isRTL} />
 
-            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
                 {t(
                   'medical.disclaimer',
-                  'Educational information only — not a medical diagnosis, prescription, or substitute for a licensed MBBS doctor or pharmacist.'
+                  'Notice: This information is for public health awareness and first-aid triage only. It is NOT a medical diagnosis or prescription.'
                 )}
               </span>
             </div>
@@ -451,7 +473,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
 
           <div className="w-full lg:w-72 xl:w-80 shrink-0 lg:sticky lg:top-4 order-first lg:order-last">
             <SmartVisualCard
-              title={query || reportType || t('medical.title', 'Healthcare & Clinical Anatomy')}
+              title={query || reportType || t('medical.title', 'Health Guidance & First-Aid Triage')}
               prompt={`Medical anatomy and clinical health educational illustration explaining: ${query || reportType}`}
               category="medical"
               language={selectedLanguage}

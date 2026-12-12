@@ -4,8 +4,11 @@ import {
   getTtsGemini,
   callGeminiWithTimeout,
   isQuotaExhaustedError,
+  isAuthOrKeyError,
+  classifyGeminiError,
   deduplicateRequest,
 } from '../geminiService.js';
+import { getGeminiApiKey, getGeminiKeySource } from '../env.js';
 import { resolveEffectiveLanguage } from '../languageDirectives.js';
 
 export const ttsRouter = Router();
@@ -92,10 +95,11 @@ function getOrderedTtsModels(): string[] {
 
 // PakLingo AI Text-to-Speech Engine Status & Voices
 ttsRouter.get('/api/tts/status', (_req: Request, res: Response) => {
-  const hasKey = !!process.env.GEMINI_API_KEY;
+  const hasKey = Boolean(getGeminiApiKey());
   res.json({
     geminiTTSAvailable: hasKey,
     hasGeminiKey: hasKey,
+    keySource: getGeminiKeySource(),
     voices: [
       { id: 'Kore', name: 'Kore (Natural & Clear - Recommended)', gender: 'Female' },
       { id: 'Zephyr', name: 'Zephyr (Warm & Expressive)', gender: 'Female' },
@@ -144,7 +148,8 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
     return res.status(503).json({
       success: false,
       error: 'AI_UNAVAILABLE',
-      message: 'Gemini TTS not configured. Use browser speech synthesis.',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini TTS is not configured on the server. Using browser speech synthesis.',
       fallbackToBrowser: true,
     });
   }
@@ -195,6 +200,9 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
           }
         } catch (err: any) {
           lastError = err;
+          if (isAuthOrKeyError(err)) {
+            throw err;
+          }
         }
       }
 
@@ -211,13 +219,12 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
     });
   } catch (lastError: any) {
     console.error('Gemini TTS error across candidate models:', lastError?.message || lastError);
-    const isQuota = isQuotaExhaustedError(lastError);
-    return res.status(isQuota ? 429 : 503).json({
+    const classified = classifyGeminiError(lastError, 'Cloud TTS');
+    return res.status(classified.status).json({
       success: false,
-      error: isQuota ? 'QUOTA_EXHAUSTED' : 'TTS_SERVICE_ERROR',
-      message: isQuota
-        ? 'Cloud TTS rate limit reached. Checking local speech synthesis.'
-        : 'Cloud TTS temporarily unavailable. Checking local speech synthesis.',
+      error: classified.code,
+      code: classified.code,
+      message: classified.message,
       fallbackToBrowser: true,
     });
   }

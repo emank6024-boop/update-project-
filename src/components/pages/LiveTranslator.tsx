@@ -20,6 +20,7 @@ import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { AudioControlBar } from '../AudioControlBar';
 import { getAuthHeaders } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi } from '../../utils/bidi';
 
 interface LiveTranslatorProps {
   selectedLanguage: LanguageCode;
@@ -70,7 +71,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(
-            data.error || data.message || t('common.error', 'Translation service temporarily unavailable.')
+            data.message || data.error || t('common.error', 'Translation service temporarily unavailable.')
           );
         }
 
@@ -163,7 +164,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
   return (
     <div className="w-full max-w-full min-w-0 space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       <div className="flex items-center gap-3 min-w-0">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 shrink-0">
+        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 shrink-0">
           <Languages className="w-6 h-6" />
         </div>
         <div className="min-w-0">
@@ -179,8 +180,8 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
         </div>
       </div>
 
-      <div className="p-3.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-muted)] flex items-start gap-2.5 min-w-0">
-        <Sparkles className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+      <div className="p-3.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-start gap-2.5 min-w-0">
+        <Sparkles className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
         <span className="min-w-0 break-words">
           {t(
             'translator.independentNotice',
@@ -192,7 +193,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
       {/* Language Selector Bar */}
       <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs flex flex-wrap items-center justify-between gap-3 min-w-0">
         <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1 sm:flex-initial">
-          <span className="text-xs font-semibold text-[var(--text-muted)] shrink-0">
+          <span className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">
             {t('translator.sourceLang', 'Source Language')}:
           </span>
           <select
@@ -200,7 +201,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
             onChange={(e) => setSourceLang(e.target.value as SourceLangOption)}
             className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer min-w-0 max-w-full"
           >
-            <option value="auto">Auto-Detect Language</option>
+            <option value="auto">{t('translator.autoDetect', 'Auto-Detect Language')}</option>
             {SUPPORTED_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
                 {l.flag} {l.nativeName} ({l.name})
@@ -214,12 +215,13 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
           onClick={handleSwap}
           className="p-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] transition-colors cursor-pointer shrink-0"
           title={t('translator.swap', 'Swap Languages')}
+          aria-label={t('translator.swap', 'Swap Languages')}
         >
-          <ArrowRightLeft className="w-4 h-4 text-emerald-600" />
+          <ArrowRightLeft className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
         </button>
 
         <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1 sm:flex-initial">
-          <span className="text-xs font-semibold text-[var(--text-muted)] shrink-0">
+          <span className="text-xs font-semibold text-[var(--text-secondary)] shrink-0">
             {t('translator.targetLang', 'Target Language')}:
           </span>
           <select
@@ -237,7 +239,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
       </div>
 
       {(errorNotice || sttError) && (
-        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center gap-2 min-w-0">
+        <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs flex items-center gap-2 min-w-0">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span className="min-w-0 break-words">{errorNotice || sttError}</span>
         </div>
@@ -247,23 +249,26 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex flex-col justify-between space-y-3 min-w-0">
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-[var(--text-muted)] font-medium">
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] font-medium">
               <span>
                 {sourceLang === 'auto'
                   ? detectedSourceLang
-                    ? `Detected: ${detectedSourceLang}`
-                    : 'Auto-Detect'
+                    ? t('translator.detectedLang', 'Detected: {lang}').replace('{lang}', detectedSourceLang)
+                    : t('translator.autoDetectShort', 'Auto-Detect')
                   : SUPPORTED_LANGUAGES.find((l) => l.code === sourceLang)?.nativeName}
               </span>
-              <span>{inputText.length} chars</span>
+              <span>
+                <Bdi dir="ltr">{inputText.length}</Bdi>{' '}
+                {t('translator.charCount', '{count} characters').replace('{count}', '').trim()}
+              </span>
             </div>
             <textarea
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder={t('translator.inputPlaceholder', 'Type or paste text to translate...')}
               rows={6}
-              dir={srcIsRTL ? 'rtl' : 'ltr'}
-              className="w-full bg-transparent border-none text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden resize-none font-medium leading-relaxed"
+              dir={sourceLang === 'auto' ? 'auto' : srcIsRTL ? 'rtl' : 'ltr'}
+              className="w-full bg-transparent border-none text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden resize-none font-medium leading-relaxed"
             />
           </div>
 
@@ -287,11 +292,11 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                 ) : isTranscribing ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>{t('common.loading', 'Transcribing...')}</span>
+                    <span>{t('assistant.transcribing', 'Transcribing speech...')}</span>
                   </>
                 ) : (
                   <>
-                    <Mic className="w-3.5 h-3.5 text-emerald-600" />
+                    <Mic className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                     <span>{t('assistant.mic', 'Mic')}</span>
                   </>
                 )}
@@ -303,8 +308,9 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                 disabled={!inputText.trim()}
                 className="p-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] disabled:opacity-30 transition-colors cursor-pointer"
                 title={t('translator.listen', 'Listen')}
+                aria-label={t('translator.listen', 'Listen')}
               >
-                <Volume2 className="w-4 h-4 text-emerald-600" />
+                <Volume2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
               </button>
 
               <button
@@ -316,7 +322,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                   setDetectedSourceLang(null);
                   setErrorNotice(null);
                 }}
-                className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] px-2 py-1 cursor-pointer"
+                className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] px-2 py-1 cursor-pointer font-medium"
               >
                 {t('common.clear', 'Clear')}
               </button>
@@ -338,9 +344,14 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
 
         <div className="p-4 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] flex flex-col justify-between space-y-3 min-w-0">
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-[var(--text-muted)] font-medium">
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] font-medium">
               <span>{SUPPORTED_LANGUAGES.find((l) => l.code === targetLang)?.nativeName}</span>
-              {translatedText && <span>{translatedText.length} chars</span>}
+              {translatedText && (
+                <span>
+                  <Bdi dir="ltr">{translatedText.length}</Bdi>{' '}
+                  {t('translator.charCount', '{count} characters').replace('{count}', '').trim()}
+                </span>
+              )}
             </div>
 
             <div className="min-h-[144px]" dir={tgtIsRTL ? 'rtl' : 'ltr'}>
@@ -350,8 +361,8 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                     {translatedText}
                   </p>
                   {phoneticText && (
-                    <div className="p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)]" dir="ltr">
-                      <span className="text-[10px] text-[var(--text-muted)] font-bold block uppercase tracking-wider mb-0.5">
+                    <div className="p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-primary)]" dir="ltr">
+                      <span className="text-[10px] text-[var(--text-secondary)] font-bold block uppercase tracking-wider mb-0.5">
                         {t('translator.romanPhonetics', 'Roman / Phonetic Guide:')}
                       </span>
                       <span>{phoneticText}</span>
@@ -359,7 +370,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                   )}
                 </div>
               ) : (
-                <p className="text-xs text-[var(--text-muted)] italic pt-4">
+                <p className="text-xs text-[var(--text-secondary)] italic pt-4">
                   {t('translator.outputPlaceholder', 'Translation will appear here...')}
                 </p>
               )}
@@ -374,15 +385,18 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                 disabled={!translatedText}
                 className="p-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface)] text-[var(--text-secondary)] disabled:opacity-30 transition-colors cursor-pointer"
                 title={t('translator.copy', 'Copy')}
+                aria-label={t('translator.copy', 'Copy')}
               >
-                {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                {copied ? <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
               </button>
 
               {translatedText && <AudioControlBar text={translatedText} language={targetLang} compact={true} />}
             </div>
 
             {copied && (
-              <span className="text-xs font-semibold text-emerald-600">{t('translator.copied', 'Copied!')}</span>
+              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                {t('translator.copied', 'Copied!')}
+              </span>
             )}
           </div>
         </div>
@@ -391,9 +405,9 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
       {/* Session Translation History */}
       {recentTranslations.length > 0 && (
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
-          <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-muted)]">
+          <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-secondary)]">
             <Clock className="w-3.5 h-3.5" />
-            <span>Recent Session Translations</span>
+            <span>{t('translator.recentSession', 'Recent Session Translations')}</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {recentTranslations.map((entry) => (
@@ -408,10 +422,12 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                 }}
                 className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] hover:border-emerald-500/40 text-start cursor-pointer space-y-1"
               >
-                <span className="text-xs font-semibold text-[var(--text-primary)] block truncate">
+                <span dir="auto" className="text-xs font-semibold text-[var(--text-primary)] block truncate">
                   {entry.sourceText}
                 </span>
-                <span className="text-xs text-emerald-600 block truncate">{entry.translatedText}</span>
+                <span dir="auto" className="text-xs text-emerald-700 dark:text-emerald-400 block truncate">
+                  {entry.translatedText}
+                </span>
               </button>
             ))}
           </div>

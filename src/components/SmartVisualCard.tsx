@@ -74,27 +74,27 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
         });
 
         if (!res.ok) {
-          throw new Error('Could not fetch educational image.');
+          throw new Error(t('visual.diagramFailed', 'Diagram image failed to load from external source.'));
         }
 
         const data = await res.json();
         if (data.imageUrl) {
           setImageUrl(data.imageUrl);
           setSourceUrl(data.sourceUrl || null);
-          setSourceName(data.sourceName || 'Google Images / Educational Archive');
+          setSourceName(data.sourceName || t('visual.realResource', 'Educational Archive'));
           onImageGenerated?.(data.imageUrl);
         } else {
-          throw new Error('No educational image found.');
+          throw new Error(t('visual.diagramFailed', 'Diagram image failed to load from external source.'));
         }
       } catch (err: any) {
         setImageUrl(null);
         setSourceUrl(null);
-        setError(err?.message || t('visual.unavailable', 'Educational diagram could not be loaded.'));
+        setError(err?.message || t('visual.diagramFailed', 'Educational diagram could not be loaded.'));
       } finally {
         setIsLoading(false);
       }
     },
-    [aspectRatio, category, isLoading, onImageGenerated, prompt, title]
+    [aspectRatio, category, isLoading, onImageGenerated, prompt, t, title]
   );
 
   const prevPromptRef = useRef(prompt);
@@ -176,12 +176,13 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
         {/* Header Bar */}
         <div className="px-3 sm:px-4 py-2 sm:py-2.5 bg-[var(--surface-secondary)]/50 border-b border-[var(--border)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold border flex items-center gap-1 shrink-0 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
-              <BookOpen className="w-3 h-3 text-emerald-600" />
-              <span>Real Educational Resource</span>
+            <span className="px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold border flex items-center gap-1 shrink-0 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30">
+              <BookOpen className="w-3 h-3 text-emerald-700 dark:text-emerald-400" />
+              <span>{t('visual.realResource', 'Real Educational Resource')}</span>
             </span>
             {title && (
               <span
+                dir="auto"
                 className="text-xs font-bold text-[var(--text-primary)] truncate max-w-[140px] sm:max-w-[220px]"
                 title={title}
               >
@@ -198,11 +199,11 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 hover:text-emerald-600 transition-colors shadow-2xs"
-                title="View original image source"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[10px] font-semibold text-emerald-800 dark:text-emerald-300 hover:text-emerald-700 transition-colors shadow-2xs"
+                title={t('visual.originalSource', 'Original Source')}
               >
                 <Globe2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                <span className="truncate max-w-[100px] sm:max-w-[140px]">
+                <span dir="ltr" className="truncate max-w-[100px] sm:max-w-[140px]">
                   {sourceName.replace('https://', '').replace('www.', '')}
                 </span>
                 <ExternalLink className="w-2.5 h-2.5 shrink-0 opacity-70" />
@@ -214,10 +215,10 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
               onClick={() => setIsLightboxOpen(true)}
               disabled={!imageUrl}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-[10px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-40"
-              title="Enlarge image"
+              title={t('visual.openLarge', 'Enlarge Visual')}
             >
               <Maximize2 className="w-3 h-3 text-emerald-600" />
-              <span>Enlarge</span>
+              <span>{t('visual.enlarge', 'Enlarge')}</span>
             </button>
           </div>
         </div>
@@ -238,16 +239,16 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
               </div>
               <div className="space-y-0.5">
                 <p className="text-xs font-bold text-[var(--text-primary)]">
-                  Loading Topic Educational Diagram...
+                  {t('visual.loadingDiagram', 'Loading Topic Educational Diagram...')}
                 </p>
-                <p className="text-[10px] text-[var(--text-muted)] max-w-xs">
+                <p dir="auto" className="text-[10px] text-[var(--text-muted)] max-w-xs">
                   {title || prompt.slice(0, 50)}
                 </p>
               </div>
             </div>
           ) : error ? (
             <div
-              className="p-4 flex flex-col items-center justify-center gap-2 text-center text-rose-500"
+              className="p-4 flex flex-col items-center justify-center gap-2 text-center text-rose-600 dark:text-rose-400"
               onClick={(e) => e.stopPropagation()}
             >
               <AlertCircle className="w-5 h-5" />
@@ -255,10 +256,10 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
               <button
                 type="button"
                 onClick={() => fetchRealEducationalImage()}
-                className="mt-1 px-3 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-rose-500/20"
+                className="mt-1 px-3 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer border border-rose-500/20"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Retry</span>
+                <span>{t('common.retry', 'Retry')}</span>
               </button>
             </div>
           ) : imageUrl ? (
@@ -270,16 +271,16 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                 onError={() => {
                   setImageUrl(null);
                   setSourceUrl(null);
-                  setError(t('visual.imageLoadFailed', 'Diagram image failed to load. Click Retry to try again.'));
+                  setError(t('visual.diagramFailed', 'Diagram image failed to load from external source.'));
                 }}
                 className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-102"
               />
 
               {/* Click to Enlarge Floating Badge */}
-              <div className="absolute bottom-2 right-2 z-10 pointer-events-none">
+              <div className="absolute bottom-2 end-2 z-10 pointer-events-none">
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 text-white text-[10px] font-bold shadow-md backdrop-blur-xs group-hover:bg-emerald-600 transition-colors">
                   <Maximize2 className="w-3 h-3" />
-                  <span>Click to enlarge</span>
+                  <span>{t('visual.clickToEnlarge', 'Click to enlarge')}</span>
                 </span>
               </div>
 
@@ -288,7 +289,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                 <div className="flex items-center justify-between pointer-events-auto">
                   <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-black/75 text-white font-medium backdrop-blur-xs flex items-center gap-1">
                     <Globe2 className="w-3 h-3 text-emerald-400" />
-                    <span>Real Educational Diagram</span>
+                    <span>{t('visual.diagramTitle', 'Educational Visual Diagram')}</span>
                   </span>
 
                   <button
@@ -304,7 +305,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                     }`}
                   >
                     <Heart className={`w-3 h-3 ${isSaved ? 'fill-current' : ''}`} />
-                    <span>{isSaved ? 'Saved' : 'Save'}</span>
+                    <span>{isSaved ? t('visual.saved', 'Saved') : t('visual.save', 'Save')}</span>
                   </button>
                 </div>
 
@@ -316,7 +317,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                       setIsLightboxOpen(true);
                     }}
                     className="p-1.5 rounded-lg bg-black/70 hover:bg-black/90 text-white backdrop-blur-xs transition-colors cursor-pointer"
-                    title="Inspect Fullscreen"
+                    title={t('visual.openLarge', 'Inspect Fullscreen')}
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
                   </button>
@@ -327,7 +328,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                       handleDownload();
                     }}
                     className="p-1.5 rounded-lg bg-black/70 hover:bg-black/90 text-white backdrop-blur-xs transition-colors cursor-pointer"
-                    title="Download"
+                    title={t('visual.downloadImage', 'Download')}
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>
@@ -342,7 +343,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                 onClick={() => fetchRealEducationalImage()}
                 className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors shadow-xs cursor-pointer flex items-center gap-1 mx-auto"
               >
-                <span>Load Educational Diagram</span>
+                <span>{t('visual.loadDiagram', 'Load Educational Diagram')}</span>
               </button>
             </div>
           )}
@@ -360,12 +361,14 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                 title={sourceUrl}
               >
                 <Globe2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="truncate">Original Source: {sourceName}</span>
+                <span className="truncate">
+                  {t('visual.originalSource', 'Original Source:')} <bdi dir="ltr">{sourceName}</bdi>
+                </span>
                 <ExternalLink className="w-3 h-3 shrink-0" />
               </a>
             ) : (
-              <p className="text-[11px] text-[var(--text-muted)] truncate" title={prompt}>
-                <span className="font-semibold text-[var(--text-secondary)]">Topic:</span> {prompt}
+              <p dir="auto" className="text-[11px] text-[var(--text-muted)] truncate" title={prompt}>
+                <span className="font-semibold text-[var(--text-secondary)]">{t('visual.topicLabel', 'Topic:')}</span> {prompt}
               </p>
             )}
           </div>
@@ -375,7 +378,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
               type="button"
               onClick={handleCopyPrompt}
               className="p-1.5 rounded-lg hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-              title={isCopied ? 'Copied!' : 'Copy Topic'}
+              title={isCopied ? t('common.copied', 'Copied!') : t('common.copy', 'Copy')}
             >
               {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
             </button>
@@ -385,7 +388,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
               onClick={handleDownload}
               disabled={!imageUrl}
               className="p-1.5 rounded-lg hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-40"
-              title="Download Image"
+              title={t('visual.downloadImage', 'Download Image')}
             >
               <Download className="w-3.5 h-3.5" />
             </button>
@@ -395,7 +398,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
               onClick={() => fetchRealEducationalImage()}
               disabled={isLoading}
               className="p-1.5 rounded-lg hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-40"
-              title="Refresh Image"
+              title={t('common.retry', 'Refresh Image')}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -415,19 +418,20 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
             dir={isRTL ? 'rtl' : 'ltr'}
           >
             {/* Modal Header */}
-            <div className="p-4 bg-[var(--surface-secondary)] border-b border-[var(--border)] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-full text-xs font-bold border bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30">
-                  Real Educational Diagram
+            <div className="p-4 bg-[var(--surface-secondary)] border-b border-[var(--border)] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="px-2.5 py-1 rounded-full text-xs font-bold border bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30 shrink-0">
+                  {t('visual.diagramTitle', 'Educational Visual Diagram')}
                 </span>
-                <h3 className="text-sm font-bold text-[var(--text-primary)] truncate max-w-sm sm:max-w-md">
+                <h3 dir="auto" className="text-sm font-bold text-[var(--text-primary)] truncate max-w-sm sm:max-w-md">
                   {title || prompt}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsLightboxOpen(false)}
-                className="w-8 h-8 rounded-full bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer border border-[var(--border)] transition-colors"
+                aria-label={t('common.close', 'Close')}
+                className="w-8 h-8 rounded-full bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer border border-[var(--border)] transition-colors shrink-0"
               >
                 ✕
               </button>
@@ -446,16 +450,16 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
             {/* Modal Details Footer */}
             <div className="p-4 bg-[var(--surface)] border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-0.5 max-w-md">
-                <p className="text-xs font-bold text-[var(--text-primary)]">{title || prompt}</p>
+                <p dir="auto" className="text-xs font-bold text-[var(--text-primary)]">{title || prompt}</p>
                 {sourceUrl && (
                   <a
                     href={sourceUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[11px] text-emerald-600 hover:underline flex items-center gap-1 font-semibold"
+                    className="text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1 font-semibold"
                   >
                     <Globe2 className="w-3 h-3" />
-                    <span>Source: {sourceName}</span>
+                    <span>{t('visual.originalSource', 'Source:')} <bdi dir="ltr">{sourceName}</bdi></span>
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 )}
@@ -472,7 +476,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                   }`}
                 >
                   <Heart className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-                  <span>{isSaved ? 'Saved to Pins' : 'Save Pin'}</span>
+                  <span>{isSaved ? t('visual.savedToPins', 'Saved to Pins') : t('visual.savePin', 'Save Pin')}</span>
                 </button>
 
                 <button
@@ -481,7 +485,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                   className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download Image</span>
+                  <span>{t('visual.downloadImage', 'Download Image')}</span>
                 </button>
               </div>
             </div>

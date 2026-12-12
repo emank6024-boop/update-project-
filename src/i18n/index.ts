@@ -96,7 +96,7 @@ if (!i18next.isInitialized) {
   i18next.use(initReactI18next).init({
     resources: i18nResources,
     lng: initialLang,
-    fallbackLng: ['ur', 'en'],
+    fallbackLng: ['en'],
     keySeparator: false,
     nsSeparator: false,
     returnNull: false,
@@ -160,7 +160,6 @@ export function translate(
     const pluralKey = resolvedParams.count === 1 ? `${key}_one` : `${key}_other`;
     if (
       dictionary?.[pluralKey] ||
-      LOCALES['ur']?.[pluralKey] ||
       LOCALES['en']?.[pluralKey]
     ) {
       lookupKey = pluralKey;
@@ -169,14 +168,12 @@ export function translate(
 
   let text = dictionary?.[lookupKey];
 
-  // Fallback chain: requested lang -> ur -> en -> explicit fallback -> key
+  // Fallback chain: requested lang -> explicit fallback -> en -> key
   if (!text) {
-    if (normalizedLang !== 'ur' && LOCALES['ur']?.[lookupKey]) {
-      text = LOCALES['ur'][lookupKey];
+    if (fallback !== undefined) {
+      text = fallback;
     } else if (LOCALES['en']?.[lookupKey]) {
       text = LOCALES['en'][lookupKey];
-    } else if (fallback !== undefined) {
-      text = fallback;
     } else {
       text = key;
 

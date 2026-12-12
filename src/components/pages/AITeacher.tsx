@@ -42,6 +42,7 @@ import { useAuth } from '../../context/AuthContext';
 import { saveFeatureHistoryItem, FeatureHistoryItem } from '../../lib/firestoreService';
 import { getAuthHeaders, workspaceService } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi, detectTextDir } from '../../utils/bidi';
 
 interface AITeacherProps {
   selectedLanguage: LanguageCode;
@@ -119,7 +120,7 @@ const SUBJECTS_CONFIG = [
   },
   {
     id: 'Computer Science',
-    transKey: 'teacher.cs',
+    transKey: 'teacher.computer',
     defaultLabel: 'Computer Science',
     icon: Code2,
     topics: [
@@ -143,16 +144,20 @@ const SUBJECTS_CONFIG = [
   },
 ];
 
-const GRADE_LEVELS = [
-  'Middle School (Class 6–8)',
-  'Class 9 (Matric SSC Part 1)',
-  'Class 10 (Matric SSC Part 2)',
-  'Class 11 (FSc / ICS / FA Part 1)',
-  'Class 12 (FSc / ICS / FA Part 2)',
-  'University / O & A Levels',
+const GRADE_LEVEL_VALUES = [
+  { value: 'Middle School (Class 6–8)', key: 'teacher.gradeMiddle', fallback: 'Middle School (Class 6–8)' },
+  { value: 'Class 9 (Matric SSC Part 1)', key: 'teacher.grade9', fallback: 'Class 9 (Matric Part 1)' },
+  { value: 'Class 10 (Matric SSC Part 2)', key: 'teacher.grade10', fallback: 'Class 10 (Matric Part 2)' },
+  { value: 'Class 11 (FSc / ICS / FA Part 1)', key: 'teacher.grade11', fallback: 'Class 11 (FSc Part 1)' },
+  { value: 'Class 12 (FSc / ICS / FA Part 2)', key: 'teacher.grade12', fallback: 'Class 12 (FSc Part 2)' },
+  { value: 'University / O & A Levels', key: 'teacher.gradeUni', fallback: 'University / O & A Levels' },
 ];
 
-const DIFFICULTIES: DifficultyLevel[] = ['Beginner', 'Intermediate', 'Advanced'];
+const DIFFICULTIES: Array<{ value: DifficultyLevel; key: string; fallback: string }> = [
+  { value: 'Beginner', key: 'teacher.diffEasy', fallback: 'Foundational' },
+  { value: 'Intermediate', key: 'teacher.diffMedium', fallback: 'Board Standard' },
+  { value: 'Advanced', key: 'teacher.diffHard', fallback: 'Challenge / Conceptual' },
+];
 
 function isRTLText(text: string, fallbackRTL: boolean): boolean {
   if (!text) return fallbackRTL;
@@ -217,6 +222,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
 
   const currentSubjectConfig =
     SUBJECTS_CONFIG.find((s) => s.id === subject) || SUBJECTS_CONFIG[0];
+  const currentSubjectLabel = t(currentSubjectConfig.transKey, currentSubjectConfig.defaultLabel);
+  const currentDiffItem = DIFFICULTIES.find((d) => d.value === difficulty) || DIFFICULTIES[1];
+  const currentDiffLabel = t(currentDiffItem.key, currentDiffItem.fallback);
+  const currentGradeItem = GRADE_LEVEL_VALUES.find((g) => g.value === grade) || GRADE_LEVEL_VALUES[2];
+  const currentGradeLabel = t(currentGradeItem.key, currentGradeItem.fallback);
+
   const activeLangMeta =
     SUPPORTED_LANGUAGES.find((l) => l.code === lessonLang) || currentLanguage;
 
@@ -266,7 +277,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || errData.message || 'Lesson generation failed.');
+          throw new Error(errData.message || errData.error || t('common.error', 'Lesson generation failed.'));
         }
 
         const contentType = res.headers.get('content-type') || '';
@@ -290,8 +301,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               const jsonStr = line.replace(/^data:\s*/, '');
               try {
                 const parsed = JSON.parse(jsonStr);
-                if (parsed.error) {
-                  throw new Error(parsed.error);
+                if (parsed.error || parsed.errorCode) {
+                  throw new Error(parsed.message || parsed.error);
                 }
                 if (parsed.chunk) {
                   fullText += parsed.chunk;
@@ -366,13 +377,13 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         }
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
-        setError(err.message || 'Error consulting AI Teacher.');
+        setError(err.message || t('common.error', 'Error consulting AI Teacher.'));
       } finally {
         setIsLoading(false);
         setIsStreaming(false);
       }
     },
-    [activeLangMeta.nativeName, grade, lessonLang, stopSpeaking, subject, user?.id]
+    [activeLangMeta.nativeName, grade, lessonLang, stopSpeaking, subject, t, user?.id]
   );
 
   const handleRunAction = useCallback(
@@ -434,7 +445,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       } else if (targetMode === 'summarize') {
         const material = (summarizeText.trim() || targetTopic).trim();
         if (!material) {
-          setError('Please enter or paste chapter notes or a topic to summarize.');
+          setError(t('teacher.summarizeRequiredError', 'Please enter or paste chapter notes or a topic to summarize.'));
           return;
         }
         await runStreamableRequest(
@@ -470,7 +481,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             }),
           });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || data.message || 'Unable to generate quiz right now.');
+          if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Unable to generate quiz right now.'));
           setQuizzes(data.quizzes || data.questions || []);
           setQuizSessionKey(`${Date.now()}`);
           Telemetry.trackEvent('teacher_quiz_generated', {
@@ -479,7 +490,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             summary: `${subject} Quiz: ${effectiveTopic}`.slice(0, 80),
           });
         } catch (err: any) {
-          setError(err.message || 'Quiz generation failed.');
+          setError(err.message || t('common.error', 'Quiz generation failed.'));
         } finally {
           setIsLoading(false);
         }
@@ -503,7 +514,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             }),
           });
           const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || data.message || 'Unable to generate flashcards right now.');
+          if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Unable to generate flashcards right now.'));
           setFlashcards(data.flashcards || []);
           Telemetry.trackEvent('teacher_flashcards_generated', {
             feature: 'ai_teacher',
@@ -511,7 +522,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             summary: `${subject} Flashcards: ${effectiveTopic}`.slice(0, 80),
           });
         } catch (err: any) {
-          setError(err.message || 'Flashcards generation failed.');
+          setError(err.message || t('common.error', 'Flashcards generation failed.'));
         } finally {
           setIsLoading(false);
         }
@@ -529,6 +540,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       studyTarget,
       subject,
       summarizeText,
+      t,
     ]
   );
 
@@ -536,7 +548,6 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
     ([qIdx, ansIdx]) => quizzes[Number(qIdx)]?.correctIndex === ansIdx
   ).length;
 
-  // Automatically persist completed quiz score once all questions in the session are answered
   useEffect(() => {
     if (
       mode === 'quiz' &&
@@ -631,7 +642,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] break-words">
-                {t('teacher.title', 'AI Teacher & Interactive Lessons Studio')}
+                {t('teacher.title', 'STEM Educational AI Teacher')}
               </h1>
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] font-bold">
                 {activeLangMeta.flag} {activeLangMeta.nativeName}
@@ -640,7 +651,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
               {t(
                 'teacher.subtitle',
-                'Interactive lessons, step-by-step solver, board quizzes, flashcards, study plans, and natural voice playback'
+                'Step-by-step problem solving for Pakistani Matric (9th-10th) and Intermediate (FSc Part 1 & 2) curricula'
               )}
             </p>
           </div>
@@ -649,14 +660,14 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
           <div className="flex flex-wrap items-center gap-1.5 bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl px-3 py-1.5 min-w-0 max-w-full">
             <Languages className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-            <span className="text-[11px] font-semibold text-[var(--text-muted)] shrink-0">
+            <span className="text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">
               {t('teacher.lessonLang', 'Lesson Language')}:
             </span>
             <select
               value={lessonLang}
               onChange={(e) => handleLanguageSwitch(e.target.value as LanguageCode)}
               className="bg-transparent text-xs font-bold text-[var(--text-primary)] focus:outline-hidden cursor-pointer min-w-0 max-w-full"
-              aria-label="Select lesson language"
+              aria-label={t('teacher.lessonLang', 'Lesson Language')}
             >
               {SUPPORTED_LANGUAGES.map((lang) => (
                 <option
@@ -678,12 +689,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             {isFullscreen ? (
               <>
                 <Minimize2 className="w-3.5 h-3.5" />
-                <span>{t('common.close', 'Exit Full Screen')}</span>
+                <span>{t('assistant.exitFullScreen', 'Exit Full Screen')}</span>
               </>
             ) : (
               <>
                 <Maximize2 className="w-3.5 h-3.5" />
-                <span>Full Screen</span>
+                <span>{t('assistant.fullScreen', 'Full Screen')}</span>
               </>
             )}
           </button>
@@ -698,8 +709,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             { id: 'solver' as TeacherMode, label: t('teacher.modeSolver', 'Step-by-Step Solver'), icon: Calculator },
             { id: 'quiz' as TeacherMode, label: t('teacher.modeQuiz', 'Practice Quiz'), icon: HelpCircle },
             { id: 'flashcards' as TeacherMode, label: t('teacher.modeFlashcards', 'Audio Flashcards'), icon: Layers },
-            { id: 'study-plan' as TeacherMode, label: 'Study Plan', icon: CalendarDays },
-            { id: 'summarize' as TeacherMode, label: 'Summarize Notes', icon: FileText },
+            { id: 'study-plan' as TeacherMode, label: t('teacher.modeStudyPlan', 'Study Plan'), icon: CalendarDays },
+            { id: 'summarize' as TeacherMode, label: t('teacher.modeSummary', 'Summarize Notes'), icon: FileText },
           ].map((tab) => {
             const Icon = tab.icon;
             return (
@@ -716,7 +727,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                   mode === tab.id
                     ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] shadow-xs'
-                    : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]'
+                    : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] border border-[var(--border)]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -730,12 +741,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           <select
             value={grade}
             onChange={(e) => setGrade(e.target.value)}
-            aria-label="Grade level"
+            aria-label={t('teacher.gradeLevel', 'Class / Board')}
             className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] focus:outline-hidden cursor-pointer"
           >
-            {GRADE_LEVELS.map((g) => (
-              <option key={g} value={g}>
-                {g}
+            {GRADE_LEVEL_VALUES.map((g) => (
+              <option key={g.value} value={g.value}>
+                {t(g.key, g.fallback)}
               </option>
             ))}
           </select>
@@ -743,12 +754,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           <select
             value={difficulty}
             onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-            aria-label="Difficulty level"
+            aria-label={t('faculty.difficultyLabel', 'Difficulty Level')}
             className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] focus:outline-hidden cursor-pointer"
           >
             {DIFFICULTIES.map((d) => (
-              <option key={d} value={d}>
-                {d} Level
+              <option key={d.value} value={d.value}>
+                {t(d.key, d.fallback)}
               </option>
             ))}
           </select>
@@ -760,8 +771,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         {/* LEFT COLUMN */}
         <div className="lg:col-span-4 space-y-5 min-w-0">
           <div className="p-4 sm:p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3.5 min-w-0">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-              {t('teacher.subjects', 'Select Academic Subject')}
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+              {t('teacher.subjects', 'Supported Subjects')}
             </h2>
             <div className="grid grid-cols-2 gap-2 min-w-0">
               {SUBJECTS_CONFIG.map((sub) => {
@@ -788,8 +799,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
 
           <div className="p-4 sm:p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3.5 min-w-0">
             <div className="flex items-center justify-between">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                {t('teacher.quickLessons', 'Ready-to-Start Lessons')} ({subject})
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                {t('teacher.quickLessons', 'Ready-to-Start Lessons')} ({currentSubjectLabel})
               </h2>
               <Sparkles className="w-4 h-4 text-[var(--accent-text)]" />
             </div>
@@ -811,8 +822,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                         : 'bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border-[var(--border)] text-[var(--text-primary)]'
                     }`}
                   >
-                    <span className="line-clamp-2 leading-snug min-w-0 break-words">{topicItem}</span>
-                    <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${isRTL ? 'rotate-180' : ''}`} />
+                    <span className="line-clamp-2 leading-snug min-w-0 break-words" dir="auto">{topicItem}</span>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
                   </button>
                 );
               })}
@@ -827,27 +838,29 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             {mode === 'study-plan' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-1">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-[var(--text-muted)]">
-                    Daily Available Time
+                  <label className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {t('teacher.dailyTimeLabel', 'Daily Available Time')}
                   </label>
                   <input
                     type="text"
+                    dir="auto"
                     value={availableTime}
                     onChange={(e) => setAvailableTime(e.target.value)}
-                    placeholder="e.g. 2 hours daily"
-                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                    placeholder={t('teacher.dailyTimePlaceholder', 'e.g., 2 hours daily')}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-[var(--text-muted)]">
-                    Exam / Revision Target
+                  <label className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {t('teacher.examTargetLabel', 'Exam / Revision Target')}
                   </label>
                   <input
                     type="text"
+                    dir="auto"
                     value={studyTarget}
                     onChange={(e) => setStudyTarget(e.target.value)}
-                    placeholder="e.g. FBISE Annual Exam in 30 days"
-                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                    placeholder={t('teacher.examTargetPlaceholder', 'e.g., FBISE Annual Exam in 30 days')}
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
                   />
                 </div>
               </div>
@@ -856,29 +869,34 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             {mode === 'summarize' && (
               <textarea
                 rows={4}
+                dir="auto"
                 value={summarizeText}
                 onChange={(e) => setSummarizeText(e.target.value)}
-                placeholder="Paste chapter notes, textbook paragraphs, or key points you want summarized into crisp exam revision notes..."
-                className="w-full px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:border-[var(--accent)]"
+                placeholder={t(
+                  'teacher.summarizePlaceholder',
+                  'Paste chapter notes, textbook paragraphs, or key points you want summarized into crisp exam revision notes...'
+                )}
+                className="w-full px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:border-[var(--accent)]"
               />
             )}
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 min-w-0">
               <input
                 type="text"
+                dir="auto"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleRunAction()}
                 placeholder={
                   mode === 'solver'
-                    ? t('teacher.searchPlaceholder', 'Enter a Math equation, Physics numerical, or Chemistry reaction to solve step-by-step...')
+                    ? t('teacher.searchPlaceholder', 'Enter a Math equation, Physics problem, or Chemistry reaction to solve step-by-step...')
                     : mode === 'study-plan'
-                    ? 'Optional focus topics (or leave blank for full subject study plan)...'
+                    ? t('teacher.studyPlanTopicPlaceholder', 'Optional focus topics (or leave blank for full subject study plan)...')
                     : mode === 'summarize'
-                    ? 'Optional title or chapter topic...'
+                    ? t('teacher.summarizeTopicPlaceholder', 'Optional title or chapter topic...')
                     : t('teacher.lessonPlaceholder', 'Enter any topic, chapter name, or question to start an interactive lesson...')
                 }
-                className="flex-1 min-w-0 px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:border-[var(--accent)]"
+                className="flex-1 min-w-0 px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:border-[var(--accent)]"
               />
               <button
                 type="button"
@@ -898,7 +916,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 ) : isTranscribing ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>{t('common.loading', 'Transcribing...')}</span>
+                    <span>{t('assistant.transcribing', 'Transcribing speech...')}</span>
                   </>
                 ) : (
                   <>
@@ -936,8 +954,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     {mode === 'solver' && t('teacher.inquireBtn', 'Solve Step-by-Step')}
                     {mode === 'quiz' && t('teacher.generateQuizBtn', 'Generate Quiz')}
                     {mode === 'flashcards' && t('teacher.generateCardsBtn', 'Generate Flashcards')}
-                    {mode === 'study-plan' && 'Create Study Plan'}
-                    {mode === 'summarize' && 'Summarize Notes'}
+                    {mode === 'study-plan' && t('teacher.createStudyPlanBtn', 'Create Study Plan')}
+                    {mode === 'summarize' && t('teacher.summarizeNotesBtn', 'Summarize Notes')}
                   </span>
                 </button>
               )}
@@ -945,15 +963,15 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           </div>
 
           {(error || sttError) && (
-            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs sm:text-sm flex items-center justify-between gap-2">
+            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs sm:text-sm font-medium flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{error || sttError}</span>
+                <span dir="auto">{error || sttError}</span>
               </div>
               <button
                 type="button"
                 onClick={() => handleRunAction()}
-                className="px-3 py-1 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                className="px-3 py-1 rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer shrink-0"
               >
                 {t('common.retry', 'Retry')}
               </button>
@@ -967,7 +985,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 <div className="p-10 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-3">
                   <RefreshCw className="w-8 h-8 animate-spin text-[var(--accent-text)] mx-auto" />
                   <p className="text-sm font-bold text-[var(--text-primary)]">
-                    Preparing your {subject} content ({difficulty}) in {activeLangMeta.nativeName}...
+                    {t('teacher.analyzing', 'Preparing educational explanation...')} ({currentSubjectLabel} • {activeLangMeta.nativeName})
                   </p>
                 </div>
               )}
@@ -977,9 +995,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
                     <div className="space-y-0.5">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                        {subject} • {grade} • {difficulty}
+                        {currentSubjectLabel} • {currentGradeLabel} • {currentDiffLabel}
                       </span>
-                      <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
+                      <h2
+                        className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]"
+                        dir={detectTextDir(activeTopicTitle || query, isRTL ? 'rtl' : 'ltr')}
+                      >
                         {activeTopicTitle || query}
                       </h2>
                     </div>
@@ -988,24 +1009,24 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                       <AudioControlBar
                         text={lessonText}
                         language={lessonLang}
-                        label={t('teacher.listenLesson', 'Listen')}
+                        label={t('teacher.listenLesson', 'Listen to Lesson')}
                       />
 
                       <button
                         type="button"
                         onClick={handleCopy}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
                       >
-                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copied ? 'Copied!' : 'Copy'}</span>
+                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copied ? t('common.copied', 'Copied!') : t('common.copy', 'Copy')}</span>
                       </button>
                     </div>
                   </div>
 
                   <div dir={lessonDirRTL ? 'rtl' : 'ltr'} className="flex flex-col lg:flex-row gap-6 items-start">
                     <div
-                      className={`flex-1 min-w-0 prose prose-sm sm:prose-base dark:prose-invert max-w-none text-[var(--text-primary)] ${
-                        lessonDirRTL ? 'text-right leading-[2.0]' : 'text-left leading-relaxed'
+                      className={`flex-1 min-w-0 prose prose-sm sm:prose-base dark:prose-invert max-w-none text-[var(--text-primary)] text-start ${
+                        lessonDirRTL ? 'leading-[2.0]' : 'leading-relaxed'
                       }`}
                     >
                       <FormattedMarkdown
@@ -1020,16 +1041,16 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                               const detected = detectSpeechLanguage(slice, lessonLang);
                               speak(slice, detected);
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] border border-[var(--border)] text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
-                            title="Listen to this section"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-text)] border border-[var(--border)] text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+                            title={t('teacher.listenLesson', 'Listen to Lesson')}
                           >
                             <Volume2 className="w-3 h-3" />
-                            <span>Listen</span>
+                            <span>{t('voice.play', 'Listen')}</span>
                           </button>
                         )}
                       />
                       {isStreaming && (
-                        <span className="inline-block w-2 h-4 ml-1 align-middle bg-[var(--accent)] animate-pulse rounded-xs" />
+                        <span className="inline-block w-2 h-4 ms-1 align-middle bg-[var(--accent)] animate-pulse rounded-xs" />
                       )}
                     </div>
 
@@ -1055,7 +1076,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
 
                   {!isStreaming && (
                     <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
-                      <AudioControlBar text={lessonText} language={lessonLang} label={t('teacher.listenLesson', 'Listen')} />
+                      <AudioControlBar text={lessonText} language={lessonLang} label={t('teacher.listenLesson', 'Listen to Lesson')} />
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
@@ -1066,7 +1087,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
                           <HelpCircle className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                          <span>Test Yourself with a Quiz</span>
+                          <span>{t('teacher.quizCardTitle', 'Test Yourself with a Quiz')}</span>
                         </button>
 
                         <button
@@ -1078,7 +1099,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
                           <Layers className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                          <span>Create Audio Flashcards</span>
+                          <span>{t('teacher.flashcardCardTitle', 'Create Audio Flashcards')}</span>
                         </button>
                       </div>
                     </div>
@@ -1093,14 +1114,17 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     <div className="space-y-1 max-w-md mx-auto">
                       <h3 className="text-base font-bold text-[var(--text-primary)]">
                         {mode === 'study-plan'
-                          ? 'Generate a Personalized Study Plan'
+                          ? t('teacher.emptyStudyPlan', 'Generate a Personalized Study Plan')
                           : mode === 'summarize'
-                          ? 'Summarize Notes or Chapters'
-                          : 'Select a Lesson Topic or Enter Any Question'}
+                          ? t('teacher.emptySummary', 'Summarize Notes or Chapters')
+                          : t('teacher.emptyLessonTitle', 'Select a Lesson Topic or Enter Any Question')}
                       </h3>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                        Choose a topic on the left or enter your request above to stream AI Teacher output in{' '}
-                        <strong>{activeLangMeta.nativeName}</strong>.
+                        {t(
+                          'teacher.emptyLessonDesc',
+                          'Choose a topic from the list or enter your request above to receive step-by-step explanations in {lang}.',
+                          { lang: activeLangMeta.nativeName }
+                        )}
                       </p>
                     </div>
                   </div>
@@ -1115,22 +1139,25 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                    Interactive Board Exam Quiz • {difficulty} • {activeLangMeta.nativeName}
+                    {t('teacher.interactiveQuiz', 'Interactive Board Exam Quiz')} • {currentDiffLabel} • {activeLangMeta.nativeName}
                   </span>
-                  <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                    {activeTopicTitle || subject} ({grade})
+                  <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]" dir="auto">
+                    {activeTopicTitle || currentSubjectLabel} ({currentGradeLabel})
                   </h2>
                 </div>
                 <div className="flex items-center gap-2">
                   {quizzes.length > 0 && (
-                    <span className="px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-                      Score: {correctQuizCount} / {quizzes.length}
+                    <span className="px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
+                      {t('teacher.quizScore', 'Score: {score} / {total}', {
+                        score: correctQuizCount,
+                        total: quizzes.length,
+                      })}
                     </span>
                   )}
                   {quizSavedId && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-500/10 text-blue-600 text-[11px] font-bold">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-500/10 text-blue-700 dark:text-blue-400 text-[11px] font-bold">
                       <BookmarkCheck className="w-3.5 h-3.5" />
-                      Saved
+                      <span>{t('visual.saved', 'Saved')}</span>
                     </span>
                   )}
                   <button
@@ -1140,7 +1167,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                    <span>New Questions</span>
+                    <span>{t('teacher.newQuestionsBtn', 'New Questions')}</span>
                   </button>
                 </div>
               </div>
@@ -1149,7 +1176,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 <div className="py-12 text-center space-y-2">
                   <RefreshCw className="w-8 h-8 animate-spin text-[var(--accent-text)] mx-auto" />
                   <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                    Generating {subject} practice quiz in {activeLangMeta.nativeName}...
+                    {t('teacher.generatingQuiz', 'Generating practice quiz...')} ({currentSubjectLabel} • {activeLangMeta.nativeName})
                   </p>
                 </div>
               ) : quizzes.length > 0 ? (
@@ -1168,17 +1195,17 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                       >
                         <div className="flex items-start justify-between gap-3">
                           <p className="text-sm sm:text-base font-bold text-[var(--text-primary)] leading-relaxed">
-                            {qIdx + 1}. {qItem.question}
+                            <Bdi dir="ltr">{qIdx + 1}.</Bdi> {qItem.question}
                           </p>
                           <AudioControlBar
                             text={`${qItem.question}. ${qItem.options.join(', ')}`}
                             language={lessonLang}
-                            label="Listen"
+                            label={t('voice.play', 'Listen')}
                             compact
                           />
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                           {qItem.options.map((opt, optIdx) => {
                             const isThisSelected = userChoice === optIdx;
                             const isThisCorrectOption = qItem.correctIndex === optIdx;
@@ -1188,9 +1215,9 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                             if (isAnswered) {
                               if (isThisCorrectOption) {
                                 btnStyle =
-                                  'bg-emerald-500/15 border-emerald-500 text-emerald-800 dark:text-emerald-200 font-bold';
+                                  'bg-emerald-500/15 border-emerald-500 text-emerald-900 dark:text-emerald-200 font-bold';
                               } else if (isThisSelected && !isThisCorrectOption) {
-                                btnStyle = 'bg-rose-500/15 border-rose-500 text-rose-700 dark:text-rose-300';
+                                btnStyle = 'bg-rose-500/15 border-rose-500 text-rose-800 dark:text-rose-300';
                               }
                             }
 
@@ -1202,8 +1229,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                                 className={`p-3.5 rounded-xl border text-xs sm:text-sm text-start flex items-center justify-between gap-2 transition-all cursor-pointer ${btnStyle}`}
                               >
                                 <span>{opt}</span>
-                                {isAnswered && isThisCorrectOption && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-                                {isAnswered && isThisSelected && !isThisCorrectOption && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
+                                {isAnswered && isThisCorrectOption && <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />}
+                                {isAnswered && isThisSelected && !isThisCorrectOption && <XCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0" />}
                               </button>
                             );
                           })}
@@ -1213,15 +1240,19 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                           <div
                             className={`p-3.5 rounded-xl border text-xs leading-relaxed flex items-start justify-between gap-3 ${
                               isCorrect
-                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
                                 : 'bg-amber-500/10 border-amber-500/30 text-amber-900 dark:text-amber-200'
                             }`}
                           >
                             <div>
-                              <strong className="block mb-0.5">{isCorrect ? 'Correct!' : 'Explanation:'}</strong>
+                              <strong className="block mb-0.5">
+                                {isCorrect
+                                  ? t('teacher.correctLabel', 'Correct!')
+                                  : t('teacher.explanationLabel', 'Explanation:')}
+                              </strong>
                               <span>{qItem.explanation}</span>
                             </div>
-                            <AudioControlBar text={qItem.explanation} language={lessonLang} label="Listen" compact />
+                            <AudioControlBar text={qItem.explanation} language={lessonLang} label={t('voice.play', 'Listen')} compact />
                           </div>
                         )}
                       </div>
@@ -1238,10 +1269,10 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                    Interactive Audio Flashcards • {difficulty} • {activeLangMeta.nativeName}
+                    {t('teacher.interactiveFlashcards', 'Interactive Audio Flashcards')} • {currentDiffLabel} • {activeLangMeta.nativeName}
                   </span>
-                  <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
-                    {activeTopicTitle || subject} — Click any card to flip
+                  <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]" dir="auto">
+                    {activeTopicTitle || currentSubjectLabel} — {t('teacher.clickToFlip', 'Click any card to flip')}
                   </h2>
                 </div>
                 <button
@@ -1251,7 +1282,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                  <span>Refresh Cards</span>
+                  <span>{t('teacher.refreshCardsBtn', 'Refresh Cards')}</span>
                 </button>
               </div>
 
@@ -1259,7 +1290,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 <div className="py-12 text-center space-y-2">
                   <RefreshCw className="w-8 h-8 animate-spin text-[var(--accent-text)] mx-auto" />
                   <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                    Creating revision flashcards in {activeLangMeta.nativeName}...
+                    {t('teacher.generatingCards', 'Creating revision flashcards...')} ({activeLangMeta.nativeName})
                   </p>
                 </div>
               ) : flashcards.length > 0 ? (
@@ -1276,10 +1307,11 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                         className="p-5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] hover:border-[var(--accent)] transition-all flex flex-col justify-between gap-4 min-h-[190px]"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[10px] font-bold text-[var(--text-muted)]">
-                            Card #{idx + 1} • {isFlipped ? 'Answer / Back' : 'Question / Front'}
+                          <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[10px] font-bold text-[var(--text-secondary)]">
+                            {t('teacher.cardNumber', 'Card #{num}', { num: idx + 1 })} •{' '}
+                            {isFlipped ? t('teacher.cardBack', 'Answer / Back') : t('teacher.cardFront', 'Question / Front')}
                           </span>
-                          <AudioControlBar text={activeCardText} language={lessonLang} label="Listen" compact />
+                          <AudioControlBar text={activeCardText} language={lessonLang} label={t('voice.play', 'Listen')} compact />
                         </div>
 
                         <div
@@ -1301,10 +1333,14 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                         <button
                           type="button"
                           onClick={() => setFlippedCards((prev) => ({ ...prev, [idx]: !prev[idx] }))}
-                          className="w-full py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text-secondary)] flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="w-full py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" />
-                          <span>{isFlipped ? 'Show Question (Front)' : 'Flip for Answer (Back)'}</span>
+                          <span>
+                            {isFlipped
+                              ? t('teacher.showFrontBtn', 'Show Question (Front)')
+                              : t('teacher.flipBackBtn', 'Flip for Answer (Back)')}
+                          </span>
                         </button>
                       </div>
                     );

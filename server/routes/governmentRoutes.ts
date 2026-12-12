@@ -1,5 +1,15 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callGeminiWithTimeout, callWithCandidateModels, isQuotaExhaustedError, CANDIDATE_GEMINI_MODELS, ServerLRUCache } from '../geminiService.js';
+import {
+  getGemini,
+  callGeminiWithTimeout,
+  callWithCandidateModels,
+  getFastModelConfig,
+  isQuotaExhaustedError,
+  isAuthOrKeyError,
+  sendGeminiError,
+  CANDIDATE_GEMINI_MODELS,
+  ServerLRUCache,
+} from '../geminiService.js';
 import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
 import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
@@ -138,6 +148,7 @@ governmentRouter.post('/api/government/query', async (req: Request, res: Respons
   if (!ai) {
     return res.status(503).json({
       error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
       message: `Live government verification requires GEMINI_API_KEY. Please check ${officialPortal.url} directly.`,
       officialPortalUrl: officialPortal.url,
     });
@@ -197,10 +208,10 @@ Special instruction: Retrieve current official Pakistani government fees, proces
           ai.models.generateContent({
             model: modelName,
             contents: promptText,
-            config: {
+            config: getFastModelConfig(modelName, {
               systemInstruction,
               tools: [{ googleSearch: {} }],
-            },
+            }),
           }),
           15000
         );
@@ -209,6 +220,9 @@ Special instruction: Retrieve current official Pakistani government fees, proces
         }
       } catch (err: any) {
         lastError = err;
+        if (isAuthOrKeyError(err)) {
+          throw err;
+        }
         if (isQuotaExhaustedError(err)) {
           searchQuotaExhausted = true;
           break;
@@ -225,9 +239,9 @@ Special instruction: Retrieve current official Pakistani government fees, proces
             ai.models.generateContent({
               model: modelName,
               contents: `${promptText}\n\nCRITICAL REQUIREMENT: Strictly prioritize the official Pakistani government source (${officialPortal.url}${isNadra ? ' and https://id.nadra.gov.pk/' : ''}). Provide verified official fees in PKR, processing delivery timelines in working days, required documents, and official portal links. Output clearly separated into the 4 sections:\n### 1. Verified Official Information\n### 2. General Guidance\n### 3. Information That Needs Official Verification\n### 4. AI-Generated Plain Explanation`,
-              config: {
+              config: getFastModelConfig(modelName, {
                 systemInstruction,
-              },
+              }),
             }),
           18000
         );
@@ -318,11 +332,7 @@ Special instruction: Retrieve current official Pakistani government fees, proces
     res.json(payload);
   } catch (error: any) {
     console.error('Error querying Gemini for Government Assistant:', error?.message || error);
-    return res.status(503).json({
-      error: 'GOVERNMENT_QUERY_FAILED',
-      message: `Current official information could not be verified right now. Please check ${officialPortal.url} directly.`,
-      officialPortalUrl: officialPortal.url,
-    });
+    return sendGeminiError(res, error, 'Government information lookup');
   }
 });
 
@@ -346,7 +356,8 @@ governmentRouter.post('/api/government/document-explain', async (req: Request, r
   if (!ai) {
     return res.status(503).json({
       error: 'AI_UNAVAILABLE',
-      message: 'Gemini API not configured. Please ensure GEMINI_API_KEY is configured.',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
     });
   }
 
@@ -429,9 +440,9 @@ Summarize the provided official document/form (${fileName}) for a Pakistani citi
         ai.models.generateContent({
           model: modelName,
           contents: contents[0]?.parts ? [{ role: 'user', parts: contents[0].parts }] : [{ role: 'user', parts: [{ text: fullPrompt }] }],
-          config: {
+          config: getFastModelConfig(modelName, {
             systemInstruction: 'You are the PakLingo Citizen Document & Form Explainer for Pakistani public forms and official documents.',
-          },
+          }),
         }),
       25000
     );
@@ -448,14 +459,13 @@ Summarize the provided official document/form (${fileName}) for a Pakistani citi
       });
     }
 
-    return res.status(503).json({
-      error: 'DOCUMENT_ANALYSIS_FAILED',
-      message: 'Unable to analyze the document right now. Please try again or ensure the image is clear.',
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response while analyzing this government document. Please retry.',
     });
   } catch (err: any) {
-    return res.status(503).json({
-      error: 'DOCUMENT_ANALYSIS_FAILED',
-      message: 'Unable to analyze the document right now. Please try again or ensure the image is clear.',
-    });
+    console.error('Government Document Explain Error:', err?.message || err);
+    return sendGeminiError(res, err, 'Government document analysis');
   }
 });

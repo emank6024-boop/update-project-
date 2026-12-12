@@ -1,5 +1,15 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig, callGeminiWithTimeout, CANDIDATE_GEMINI_MODELS, isQuotaExhaustedError } from '../geminiService.js';
+import {
+  getGemini,
+  callWithCandidateModels,
+  getFastModelConfig,
+  callGeminiWithTimeout,
+  CANDIDATE_GEMINI_MODELS,
+  isQuotaExhaustedError,
+  isAuthOrKeyError,
+  safeParseJsonResponse,
+  sendGeminiError,
+} from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { ALLOWED_IMAGE_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
@@ -75,6 +85,7 @@ Summarize verified facts and cite official statuses.`,
           }
           if (groundedNotes) break;
         } catch (err: any) {
+          if (isAuthOrKeyError(err)) throw err;
           if (isQuotaExhaustedError(err)) break;
         }
       }
@@ -123,7 +134,7 @@ OUTPUT FORMAT (Respond with valid JSON only):
       20000
     );
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseJsonResponse<any>(response.text);
     const rawConf = typeof parsed.confidence === 'number' ? parsed.confidence : 70;
     const isTrue = parsed.verdict === 'VERIFIED_TRUE';
     const credibilityScore =
@@ -162,9 +173,6 @@ OUTPUT FORMAT (Respond with valid JSON only):
     });
   } catch (err: any) {
     console.error('Fact Check Error:', err?.message || err);
-    return res.status(503).json({
-      error: 'FACT_CHECK_FAILED',
-      message: 'Unable to complete fact check right now. Please try again shortly.',
-    });
+    return sendGeminiError(res, err, 'Fact Check Verification');
   }
 });

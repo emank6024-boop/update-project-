@@ -277,9 +277,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: -6, scale: 0.98 }}
                       transition={{ duration: 0.15, ease: 'easeOut' }}
-                      className={`absolute ${
-                        isRTL ? 'right-0' : 'left-0'
-                      } mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl p-2 z-50`}
+                      className="absolute start-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl p-2 z-50"
                     >
                       <div className="px-3 py-2 flex items-center justify-between border-b border-[var(--border)] mb-1">
                         <span className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
@@ -384,10 +382,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
                     transition={{ duration: 0.15, ease: 'easeOut' }}
                     role="dialog"
-                    aria-label="Theme and Accent Color Picker"
-                    className={`absolute ${
-                      isRTL ? 'left-0' : 'right-0'
-                    } mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl p-3.5 z-50 space-y-3.5`}
+                    aria-label={t('settings.themeTitle', 'Theme and Accent Color Picker')}
+                    className="absolute end-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl p-3.5 z-50 space-y-3.5"
                   >
                     {/* Header & Reset & Close */}
                     <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
@@ -400,17 +396,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                           onClick={resetThemeToDefault}
                           disabled={mode === 'light' && accentId === DEFAULT_ACCENT_ID}
                           className="inline-flex items-center gap-1 text-[10px] font-semibold text-[var(--accent-text)] hover:underline disabled:opacity-40 cursor-pointer"
-                          title="Reset to default PakLingo AI Emerald theme"
+                          title={t('settings.resetDefault', 'Reset Default')}
                         >
                           <RotateCcw className="w-3 h-3" />
-                          <span>Reset</span>
+                          <span>{t('settings.resetDefault', 'Reset')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setIsThemeDropdownOpen(false)}
                           className="p-1 rounded-lg hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          title="Close menu"
-                          aria-label="Close theme menu"
+                          title={t('common.close', 'Close')}
+                          aria-label={t('common.close', 'Close')}
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -430,7 +426,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }`}
                         >
                           <Sun className="w-3.5 h-3.5" />
-                          <span>Light</span>
+                          <span>{t('nav.light', 'Light')}</span>
                         </button>
                         <button
                           type="button"
@@ -443,14 +439,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }`}
                         >
                           <Moon className="w-3.5 h-3.5" />
-                          <span>Dark</span>
+                          <span>{t('nav.dark', 'Dark')}</span>
                         </button>
                       </div>
 
                       {/* 8 Preset Swatches */}
                       <div className="space-y-1.5">
                         <div className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider">
-                          Accent Color Presets
+                          {t('navbar.themePresets', 'Preset Theme Colors')}
                         </div>
                         <div className="grid grid-cols-4 gap-2">
                           {ACCENT_PRESETS.map((preset) => {
@@ -460,7 +456,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 key={preset.id}
                                 type="button"
                                 onClick={() => setAccentPreset(preset.id)}
-                                aria-label={`Select ${preset.name} accent color`}
+                                aria-label={preset.name}
                                 aria-pressed={isSelected}
                                 className={`p-1.5 rounded-xl border flex flex-col items-center gap-1 transition-all cursor-pointer ${
                                   isSelected
@@ -474,7 +470,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 >
                                   {isSelected && <Check className="w-3 h-3 text-white" />}
                                 </span>
-                                <span className="text-[10px] font-semibold text-[var(--text-primary)] truncate max-w-full">
+                                <span dir="auto" className="text-[10px] font-semibold text-[var(--text-primary)] truncate max-w-full">
                                   {preset.name.split(' ')[0]}
                                 </span>
                               </button>
@@ -489,26 +485,27 @@ export const Navbar: React.FC<NavbarProps> = ({
                           htmlFor="navbar-custom-color-input"
                           className="text-[11px] font-semibold text-[var(--text-secondary)]"
                         >
-                          Custom Color:
+                          {t('navbar.customColor', 'Custom Color')}:
                         </label>
                         <div className="flex items-center gap-2">
                           <label
                             htmlFor="navbar-native-color-picker"
                             className="relative w-7 h-7 rounded-lg border border-[var(--border)] overflow-hidden cursor-pointer shrink-0 shadow-2xs"
-                            title="Open custom color picker"
+                            title={t('navbar.customColor', 'Custom Color')}
                           >
                             <input
                               id="navbar-native-color-picker"
                               type="color"
                               value={accentColor}
                               onChange={(e) => setCustomAccentColor(e.target.value)}
-                              aria-label="Custom accent color picker"
+                              aria-label={t('navbar.customColor', 'Custom Color')}
                               className="keep-custom absolute -inset-2 w-11 h-11 cursor-pointer border-0 p-0 bg-transparent"
                             />
                           </label>
                           <input
                             id="navbar-custom-color-input"
                             type="text"
+                            dir="ltr"
                             value={accentColor.toUpperCase()}
                             onChange={(e) => {
                               if (isValidHexInput(e.target.value)) {
@@ -516,21 +513,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                               }
                             }}
                             maxLength={7}
-                            aria-label="Custom HEX color value"
-                            className="w-20 px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-[11px] font-mono font-bold text-[var(--text-primary)] uppercase"
+                            aria-label="HEX"
+                            className="w-20 px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-[11px] font-mono font-bold text-[var(--text-primary)] uppercase text-start"
                           />
                         </div>
                       </div>
 
                       {/* Contrast Readability Indicator */}
-                      <div className="pt-1 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                        <span>Contrast: {contrastInfo.buttonContrastRatio}:1 (AA Pass)</span>
+                      <div className="pt-1 flex items-center justify-between text-[10px] text-[var(--text-muted)] gap-2">
+                        <span>
+                          {t('navbar.contrastRatio', 'Contrast Ratio')}: <bdi dir="ltr">{contrastInfo.buttonContrastRatio}:1</bdi> ({t('navbar.aaPass', 'AA Pass')})
+                        </span>
                         <button
                           type="button"
                           onClick={() => handleNavClick('settings')}
-                          className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                          className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer shrink-0"
                         >
-                          All Theme Settings →
+                          {t('navbar.allSettings', 'All Settings')}
                         </button>
                       </div>
                     </motion.div>
@@ -542,9 +541,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={toggleTheme}
-              title={`Switch mode (Current: ${isDark ? 'Dark Mode' : 'Light Mode'})`}
+              title={isDark ? t('topbar.lightModeTooltip', 'Switch to light mode') : t('topbar.darkModeTooltip', 'Switch to dark mode')}
               className="h-9 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-medium"
-              aria-label="Toggle dark and light theme"
+              aria-label={t('topbar.themeToggle', 'Toggle dark and light theme')}
             >
               {isDark ? (
                 <>
@@ -587,9 +586,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.98 }}
                     transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className={`absolute ${
-                      isRTL ? 'left-0' : 'right-0'
-                    } mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl py-1.5 z-50 max-h-96 overflow-y-auto`}
+                    className="absolute end-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl py-1.5 z-50 max-h-96 overflow-y-auto"
                   >
                     <div className="px-3 py-2 text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider border-b border-[var(--border)]">
                       {t('nav.selectLanguage', 'Select Interface Language')}
@@ -611,10 +608,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                             <div className="flex items-center gap-2">
                               <span className="text-base">{lang.flag || '🇵🇰'}</span>
                               <div className="flex flex-col">
-                                <span className="font-semibold text-[var(--text-primary)]">
+                                <span dir="auto" className="font-semibold text-[var(--text-primary)]">
                                   {lang.nativeName}
                                 </span>
-                                <span className="text-[10px] text-[var(--text-muted)]">
+                                <span dir="ltr" className="text-[10px] text-[var(--text-muted)] text-start">
                                   {lang.name} • {lang.region}
                                 </span>
                               </div>
@@ -638,10 +635,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <a
                     href="/admin"
                     className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] text-xs font-bold hover:opacity-90 transition-opacity"
-                    title="Open Admin Portal"
+                    title={t('sidebar.adminPanel', 'Admin Panel')}
                   >
                     <Shield className="w-3.5 h-3.5 shrink-0" />
-                    <span>Admin</span>
+                    <span>{t('sidebar.roleAdmin', 'Admin')}</span>
                   </a>
                 )}
                 <button
@@ -794,14 +791,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="pt-2 border-t border-[var(--border)] space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-[var(--text-secondary)]">
-                  Accent Color
+                  {t('navbar.customColor', 'Accent Color')}
                 </span>
                 <button
                   type="button"
                   onClick={resetThemeToDefault}
                   className="text-[10px] font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
                 >
-                  Reset Default
+                  {t('settings.resetDefault', 'Reset Default')}
                 </button>
               </div>
               <div className="flex items-center gap-2 overflow-x-auto py-1">
@@ -827,7 +824,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {user && (
               <div className="pt-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-[var(--text-secondary)] truncate">
-                  {user.name} ({user.email})
+                  {user.name} (<bdi dir="ltr">{user.email}</bdi>)
                 </span>
                 <div className="flex items-center gap-3">
                   {isAdminUser && (
@@ -836,7 +833,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] hover:underline"
                     >
                       <Shield className="w-3.5 h-3.5" />
-                      <span>Admin Portal</span>
+                      <span>{t('sidebar.adminPanel', 'Admin Portal')}</span>
                     </a>
                   )}
                   <button
@@ -844,7 +841,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     onClick={logout}
                     className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
                   >
-                    Sign Out
+                    {t('nav.logout', 'Sign Out')}
                   </button>
                 </div>
               </div>

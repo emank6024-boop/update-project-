@@ -3,6 +3,8 @@ import {
   getGemini,
   callWithCandidateModels,
   getFastModelConfig,
+  sendGeminiError,
+  safeParseJsonResponse,
   ServerLRUCache,
   deduplicateRequest,
 } from '../geminiService.js';
@@ -40,7 +42,11 @@ translateRouter.post('/api/translate', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const sLang = isAuto
@@ -77,14 +83,7 @@ Respond in valid JSON format only:
         14000
       );
 
-      const rawText = response.text || '{}';
-      let parsed: any = {};
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        const match = rawText.match(/\{[\s\S]*\}/);
-        if (match) parsed = JSON.parse(match[0]);
-      }
+      const parsed = safeParseJsonResponse<any>(response.text);
 
       if (parsed.translatedText) {
         return {
@@ -100,6 +99,6 @@ Respond in valid JSON format only:
     return res.json(translationResult);
   } catch (err: any) {
     console.error('Translation Error:', err?.message || err);
-    return res.status(503).json({ error: 'Translation could not be completed.' });
+    return sendGeminiError(res, err, 'Live Translation');
   }
 });

@@ -1,5 +1,11 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels } from '../geminiService.js';
+import {
+  getGemini,
+  callWithCandidateModels,
+  getFastModelConfig,
+  safeParseJsonResponse,
+  sendGeminiError,
+} from '../geminiService.js';
 import { getLanguageName } from '../languageDirectives.js';
 import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
@@ -79,15 +85,15 @@ Respond with valid JSON only:
         ai.models.generateContent({
           model: modelName,
           contents,
-          config: {
+          config: getFastModelConfig(modelName, {
             systemInstruction,
             responseMimeType: 'application/json',
-          },
+          }),
         }),
       25000
     );
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseJsonResponse<any>(response.text);
     const extractedText = parsed.extractedText || documentText || '';
     const summary = parsed.summary || '';
     const translatedText = parsed.translatedText || parsed.translatedSummary || parsed.summary || '';
@@ -101,9 +107,6 @@ Respond with valid JSON only:
     });
   } catch (err: any) {
     console.error('Document Process Error:', err?.message || err);
-    return res.status(503).json({
-      error: 'DOCUMENT_ANALYSIS_FAILED',
-      message: 'Could not extract or analyze this document right now. Ensure the file is readable and try again.',
-    });
+    return sendGeminiError(res, err, 'Document Intelligence');
   }
 });

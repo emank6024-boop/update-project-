@@ -1,5 +1,11 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
+import {
+  getGemini,
+  callWithCandidateModels,
+  getFastModelConfig,
+  safeParseJsonResponse,
+  sendGeminiError,
+} from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { validateBase64Payload, ALLOWED_IMAGE_MIMES } from '../utils/fileValidation.js';
 
@@ -16,7 +22,11 @@ pslRouter.post('/api/psl/breakdown', async (req: Request, res: Response) => {
   }
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const meaningHeader = language === 'ur'
@@ -82,7 +92,7 @@ OUTPUT FORMAT (Respond with valid JSON only):
       16000
     );
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseJsonResponse<any>(response.text);
     const normalizedSigns = (parsed.signs || parsed.tokens || []).map((s: any) => ({
       word: s.word || s.token || text,
       token: s.word || s.token || text,
@@ -113,9 +123,7 @@ OUTPUT FORMAT (Respond with valid JSON only):
     });
   } catch (err: any) {
     console.error('PSL Breakdown Error:', err?.message || err);
-    return res.status(503).json({
-      error: 'Unable to generate PSL breakdown right now. Please try again shortly.',
-    });
+    return sendGeminiError(res, err, 'PSL breakdown');
   }
 });
 
@@ -129,7 +137,11 @@ pslRouter.post('/api/psl/analyze-sign', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const validation = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_IMAGE_MIMES);
@@ -206,15 +218,15 @@ OUTPUT FORMAT (JSON only):
         ai.models.generateContent({
           model: modelName,
           contents,
-          config: {
+          config: getFastModelConfig(modelName, {
             systemInstruction,
             responseMimeType: 'application/json',
-          },
+          }),
         }),
       25000
     );
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseJsonResponse<any>(response.text);
     const resultMeaning = parsed.meaning || (parsed.identified ? `Pakistan Sign Language gesture for ${parsed.signName}.` : 'This sign could not be confidently identified.');
 
     return res.json({
@@ -231,8 +243,6 @@ OUTPUT FORMAT (JSON only):
     });
   } catch (err: any) {
     console.error('PSL Vision Analysis Error:', err?.message || err);
-    return res.status(503).json({
-      error: 'Unable to analyze sign image right now. Please ensure your image is clear and retry.',
-    });
+    return sendGeminiError(res, err, 'PSL sign image analysis');
   }
 });

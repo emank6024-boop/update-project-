@@ -21,6 +21,7 @@ import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi } from '../../utils/bidi';
 
 interface FakeNewsDetectorProps {
   selectedLanguage: LanguageCode;
@@ -43,12 +44,12 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
     if (!file) return;
     setError(null);
     if (!file.type.startsWith('image/')) {
-      setError('Please select a valid image file (PNG, JPG, WebP).');
+      setError(t('factCheck.invalidImage', 'Please select a valid image file (PNG, JPG, WebP).'));
       e.target.value = '';
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setError('Screenshot image must be under 10 MB.');
+      setError(t('factCheck.imageTooLarge', 'Screenshot image must be under 10 MB.'));
       e.target.value = '';
       return;
     }
@@ -114,31 +115,33 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
     switch (verdict) {
       case 'VERIFIED_TRUE':
         return {
-          label: result?.verdictTitle || t('factCheck.verifiedTrue', 'Verified True'),
-          color: 'keep-emerald status-success bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
-          icon: <CheckCircle2 className="keep-emerald w-5 h-5 text-emerald-600 dark:text-emerald-400" />,
+          label: result?.verdictTitle || t('factCheck.verdictTrue', 'Verified True'),
+          color: 'keep-emerald status-success bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 border-emerald-500/30',
+          icon: <CheckCircle2 className="keep-emerald w-5 h-5 text-emerald-700 dark:text-emerald-400" />,
         };
       case 'FALSE_HOAX':
       case 'MALICIOUS_PHISHING':
         return {
           label:
             result?.verdictTitle ||
-            (verdict === 'MALICIOUS_PHISHING' ? 'Malicious / Phishing Scam' : t('factCheck.falseHoax', 'False / Fabricated Claim')),
-          color: 'bg-rose-500/10 text-rose-600 border-rose-500/30',
-          icon: <XCircle className="w-5 h-5 text-rose-600" />,
+            (verdict === 'MALICIOUS_PHISHING'
+              ? t('factCheck.verdictScam', 'Malicious / Phishing Scam')
+              : t('factCheck.verdictFalse', 'False / Fabricated')),
+          color: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/30',
+          icon: <XCircle className="w-5 h-5 text-rose-700 dark:text-rose-400" />,
         };
       case 'MISLEADING_MANIPULATED':
       case 'MISLEADING_OUT_OF_CONTEXT':
         return {
-          label: result?.verdictTitle || t('factCheck.misleading', 'Misleading / Manipulated'),
-          color: 'bg-amber-500/10 text-amber-600 border-amber-500/30',
-          icon: <AlertTriangle className="w-5 h-5 text-amber-600" />,
+          label: result?.verdictTitle || t('factCheck.verdictMisleading', 'Misleading / Out of Context'),
+          color: 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30',
+          icon: <AlertTriangle className="w-5 h-5 text-amber-700 dark:text-amber-400" />,
         };
       default:
         return {
-          label: result?.verdictTitle || t('factCheck.unverified', 'Unsubstantiated / Disputed'),
-          color: 'bg-gray-500/10 text-gray-600 dark:text-gray-300 border-gray-500/30',
-          icon: <HelpCircle className="w-5 h-5 text-gray-500" />,
+          label: result?.verdictTitle || t('factCheck.verdictUnverified', 'Unverified / Needs Official Check'),
+          color: 'bg-slate-500/10 text-[var(--text-primary)] border-[var(--border)]',
+          icon: <HelpCircle className="w-5 h-5 text-[var(--text-secondary)]" />,
         };
     }
   };
@@ -146,7 +149,7 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
   return (
     <div className="w-full space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       <div className="flex items-center gap-3">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
+        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
           <ShieldCheck className="w-6 h-6" />
         </div>
         <div>
@@ -154,7 +157,7 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('factCheck.title', 'Fact Check & Claim Verification')}
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold">
               {currentLanguage.nativeName}
             </span>
           </div>
@@ -172,6 +175,7 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
         <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
+            dir="auto"
             value={claim}
             onChange={(e) => setClaim(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleVerify()}
@@ -179,7 +183,7 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
               'factCheck.searchPlaceholder',
               'Paste viral message, WhatsApp forward, or claim to verify...'
             )}
-            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden"
+            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
           />
           <button
             type="button"
@@ -200,11 +204,11 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
             ) : isTranscribing ? (
               <>
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>{t('common.loading', 'Transcribing...')}</span>
+                <span>{t('assistant.transcribing', 'Transcribing speech...')}</span>
               </>
             ) : (
               <>
-                <Mic className="w-3.5 h-3.5 text-emerald-600" />
+                <Mic className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                 <span>{t('assistant.mic', 'Mic')}</span>
               </>
             )}
@@ -223,10 +227,11 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border)]">
           <input
             type="url"
+            dir="ltr"
             value={sourceUrl}
             onChange={(e) => setSourceUrl(e.target.value)}
-            placeholder="Optional news/social URL to check..."
-            className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)]"
+            placeholder={t('factCheck.urlPlaceholder', 'Optional news/social URL to check...')}
+            className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
           />
           <input
             ref={imageInputRef}
@@ -240,22 +245,24 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
             onClick={() => imageInputRef.current?.click()}
             className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
           >
-            <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Upload Screenshot / Circular</span>
+            <ImageIcon className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+            <span>{t('factCheck.uploadScreenshot', 'Upload Screenshot / Circular')}</span>
           </button>
         </div>
 
         {imageBase64 && (
           <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-[var(--text-primary)] truncate">{imageName}</span>
+            <span className="font-semibold text-[var(--text-primary)] truncate">
+              <Bdi dir="ltr">{imageName}</Bdi>
+            </span>
             <button
               type="button"
               onClick={() => {
                 setImageBase64(null);
                 setImageName('');
               }}
-              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-600 cursor-pointer"
-              aria-label="Remove screenshot"
+              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
+              aria-label={t('factCheck.removeScreenshotAria', 'Remove screenshot')}
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -264,7 +271,7 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
       </div>
 
       {(error || sttError) && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center gap-2">
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error || sttError}</span>
         </div>
@@ -285,8 +292,8 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
             })()}
 
             {typeof result.confidenceScore === 'number' && (
-              <span className="text-xs font-semibold text-[var(--text-muted)]">
-                {t('factCheck.confidence', 'Confidence')}: {result.confidenceScore}%
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                {t('factCheck.confidence', 'Confidence')}: <Bdi dir="ltr">{result.confidenceScore}%</Bdi>
               </span>
             )}
           </div>
@@ -301,20 +308,20 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
               {t('factCheck.analysisHeading', 'Analysis & Official Findings')}
             </h3>
-            <p className="text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap">
+            <p dir="auto" className="text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
               {result.explanation || result.analysis || result.summary || ''}
             </p>
           </div>
 
           {Array.isArray(result.redFlags) && result.redFlags.length > 0 && (
             <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-1.5">
-              <p className="text-xs font-bold text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+              <p className="text-xs font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Observed Red Flags & Manipulation Cues</span>
+                <span>{t('factCheck.redFlagsHeading', 'Observed Red Flags & Manipulation Cues')}</span>
               </p>
-              <ul className="list-disc list-inside text-xs text-amber-800 dark:text-amber-200 space-y-1">
+              <ul className="list-disc list-inside text-xs text-amber-900 dark:text-amber-200 space-y-1">
                 {result.redFlags.map((flag: string, i: number) => (
-                  <li key={i}>{flag}</li>
+                  <li key={i} dir="auto">{flag}</li>
                 ))}
               </ul>
             </div>
@@ -323,8 +330,8 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
           {Array.isArray(result.sources) && result.sources.length > 0 && (
             <div className="pt-3 border-t border-[var(--border)] space-y-2">
               <p className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
-                <Globe2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Corroborating Web Sources</span>
+                <Globe2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span>{t('factCheck.sourcesHeading', 'Corroborating Web Sources')}</span>
               </p>
               <div className="flex flex-wrap gap-2">
                 {result.sources.map((src: any, idx: number) => (
@@ -333,9 +340,11 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
                     href={src.uri}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-emerald-800 dark:text-emerald-300"
                   >
-                    <span className="truncate max-w-[220px]">{src.title || src.domain}</span>
+                    <span className="truncate max-w-[220px]">
+                      <Bdi dir="ltr">{src.title || src.domain}</Bdi>
+                    </span>
                     <ExternalLink className="w-3 h-3 shrink-0" />
                   </a>
                 ))}
@@ -344,8 +353,11 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
           )}
 
           {result.officialSource && (
-            <p className="text-[11px] text-[var(--text-muted)]">
-              <span className="font-semibold text-[var(--text-secondary)]">Recommended Authority to Verify:</span> {result.officialSource}
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              <span className="font-semibold text-[var(--text-primary)]">
+                {t('factCheck.authorityHeading', 'Recommended Authority to Verify:')}
+              </span>{' '}
+              <Bdi dir="auto">{result.officialSource}</Bdi>
             </p>
           )}
         </div>
@@ -358,15 +370,15 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-[var(--text-secondary)]">
           <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-            <span className="font-bold block text-emerald-600 mb-1">1.</span>
+            <span className="font-bold block text-emerald-700 dark:text-emerald-400 mb-1">1.</span>
             {t('factCheck.step1', 'Cross-references official government gazettes, news wires, and state regulators.')}
           </div>
           <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-            <span className="font-bold block text-emerald-600 mb-1">2.</span>
+            <span className="font-bold block text-emerald-700 dark:text-emerald-400 mb-1">2.</span>
             {t('factCheck.step2', 'Detects manipulated quotes, altered dates, and fabricated notifications.')}
           </div>
           <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
-            <span className="font-bold block text-emerald-600 mb-1">3.</span>
+            <span className="font-bold block text-emerald-700 dark:text-emerald-400 mb-1">3.</span>
             {t('factCheck.step3', 'Provides a clear verdict, corroborating sources, and context in your language.')}
           </div>
         </div>

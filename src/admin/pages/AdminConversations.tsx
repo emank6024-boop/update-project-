@@ -7,12 +7,9 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   MessageSquare,
   Search,
-  Filter,
   RefreshCw,
   Eye,
   User,
-  Calendar,
-  Clock,
   ChevronLeft,
   ChevronRight,
   X,
@@ -24,12 +21,15 @@ import {
 import { AdminAPI } from '../api';
 import { ConversationRecord, Pagination } from '../types';
 import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { useLanguage } from '../../context/LanguageContext';
+import { Bdi } from '../../utils/bidi';
 
 interface AdminConversationsProps {
   onSelectUserDetail?: (userId: string) => void;
 }
 
 export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelectUserDetail }) => {
+  const { t } = useLanguage();
   const [conversations, setConversations] = useState<ConversationRecord[]>([]);
   const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 12, total: 0, totalPages: 1 });
   const [isLoading, setIsLoading] = useState(true);
@@ -54,11 +54,11 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
       setConversations(res.conversations);
       setPagination(res.pagination);
     } catch (err: any) {
-      setError(err.message || 'Failed to load conversations.');
+      setError(err.message || t('admin.errorLoadConversations', 'Failed to load conversations.'));
     } finally {
       setIsLoading(false);
     }
-  }, [search, categoryFilter, languageFilter, pagination.page, pagination.limit]);
+  }, [search, categoryFilter, languageFilter, pagination.page, pagination.limit, t]);
 
   useEffect(() => {
     loadConversations();
@@ -81,10 +81,10 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)] flex items-center gap-2">
             <MessageSquare className="w-6 h-6 text-[var(--accent)]" />
-            <span>Conversation Records</span>
+            <span>{t('admin.conversationsHeading', 'Conversation Records')}</span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Admin oversight of citizen inquiries, civic guidance, and assistant dialogs
+            {t('admin.conversationsSub', 'Admin oversight of citizen inquiries, civic guidance, and assistant dialogs')}
           </p>
         </div>
 
@@ -94,27 +94,28 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold hover:opacity-95 transition-all cursor-pointer shadow-xs disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
+          <span>{t('admin.refresh', 'Refresh')}</span>
         </button>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+          <span dir="auto">{error}</span>
         </div>
       )}
 
       {/* Filter and Search Bar */}
       <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="relative">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)] pointer-events-none" />
+          <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] pointer-events-none" />
           <input
             type="text"
+            dir="auto"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search transcript, title, user..."
-            className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            placeholder={t('admin.searchConversationsPlaceholder', 'Search transcript, title, user...')}
+            className="w-full ps-9 pe-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
           />
         </div>
 
@@ -122,15 +123,16 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label={t('admin.colModule', 'Category')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
-            <option value="all">All Service Categories</option>
-            <option value="Civic Services">Civic Services</option>
-            <option value="Agriculture">Agriculture</option>
-            <option value="Legal Guidance">Legal Guidance</option>
-            <option value="Education">Education</option>
-            <option value="Medical Assistance">Medical Assistance</option>
-            <option value="General Query">General Query</option>
+            <option value="all">{t('admin.allCategories', 'All Service Categories')}</option>
+            <option value="Civic Services">{t('nav.government', 'Government')}</option>
+            <option value="Agriculture">{t('nav.farmer', 'Farmer')}</option>
+            <option value="Legal Guidance">{t('nav.legal', 'Legal')}</option>
+            <option value="Education">{t('nav.teacher', 'AI Teacher')}</option>
+            <option value="Medical Assistance">{t('nav.medical', 'Medical')}</option>
+            <option value="General Query">{t('nav.assistant', 'AI Assistant')}</option>
           </select>
         </div>
 
@@ -138,9 +140,10 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
           <select
             value={languageFilter}
             onChange={(e) => setLanguageFilter(e.target.value)}
+            aria-label={t('admin.colLanguage', 'Language')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
-            <option value="all">All Languages</option>
+            <option value="all">{t('admin.allLanguages', 'All Languages')}</option>
             {SUPPORTED_LANGUAGES.map((lang) => (
               <option key={lang.code} value={lang.code}>
                 {lang.name} ({lang.nativeName})
@@ -153,82 +156,96 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
       {/* Conversations Grid & Table */}
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-start text-xs">
             <thead>
-              <tr className="border-b border-[var(--border)] bg-[var(--surface-secondary)]/50 text-[var(--text-muted)]">
-                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">Conversation Title</th>
-                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">Citizen / User</th>
-                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">Category</th>
-                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">Language</th>
-                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">Messages</th>
-                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">Timestamp</th>
-                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider text-right">View Transcript</th>
+              <tr className="border-b border-[var(--border)] bg-[var(--surface-secondary)]/50 text-[var(--text-secondary)]">
+                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">{t('admin.colTitle', 'Title')}</th>
+                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">{t('admin.colUser', 'User')}</th>
+                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">{t('admin.colModule', 'Category')}</th>
+                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">{t('admin.colLanguage', 'Language')}</th>
+                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">{t('admin.colMessages', 'Messages')}</th>
+                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider">{t('admin.colDate', 'Timestamp')}</th>
+                <th className="py-3 px-3.5 font-semibold uppercase tracking-wider text-end">{t('admin.viewTranscript', 'View Transcript')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
               {conversations.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-[var(--text-muted)]">
-                    {isLoading ? 'Loading conversation records...' : 'No conversations match the selected filters.'}
+                  <td colSpan={7} className="py-12 text-center text-[var(--text-secondary)]">
+                    {isLoading
+                      ? t('admin.loadingConversations', 'Loading conversation records...')
+                      : t('admin.noConversationsMatch', 'No conversations match the selected filters.')}
                   </td>
                 </tr>
               ) : (
                 conversations.map((c) => (
                   <tr key={c.id} className="hover:bg-[var(--surface-secondary)]/40 transition-colors">
                     <td className="py-3 px-3.5">
-                      <div className="font-semibold text-[var(--text-primary)] max-w-xs truncate" title={c.title}>
+                      <div dir="auto" className="font-semibold text-[var(--text-primary)] max-w-xs truncate" title={c.title}>
                         {c.title}
                       </div>
-                      <div className="text-[10px] font-mono text-[var(--text-muted)]">ID: {c.id}</div>
+                      <div className="text-[10px] font-mono text-[var(--text-secondary)]">
+                        ID: <Bdi dir="ltr">{c.id}</Bdi>
+                      </div>
                     </td>
 
                     <td className="py-3 px-3.5">
                       {onSelectUserDetail ? (
                         <button
                           onClick={() => onSelectUserDetail(c.userId)}
-                          className="text-left hover:underline cursor-pointer"
+                          className="text-start hover:underline cursor-pointer"
                         >
-                          <div className="font-semibold text-[var(--text-primary)]">{c.userName}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">{c.userEmail}</div>
+                          <div dir="auto" className="font-semibold text-[var(--text-primary)]">{c.userName}</div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">
+                            <Bdi dir="ltr">{c.userEmail}</Bdi>
+                          </div>
                         </button>
                       ) : (
                         <div>
-                          <div className="font-semibold text-[var(--text-primary)]">{c.userName}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">{c.userEmail}</div>
+                          <div dir="auto" className="font-semibold text-[var(--text-primary)]">{c.userName}</div>
+                          <div className="text-[11px] text-[var(--text-secondary)]">
+                            <Bdi dir="ltr">{c.userEmail}</Bdi>
+                          </div>
                         </div>
                       )}
                     </td>
 
                     <td className="py-3 px-3.5">
-                      <span className="px-2 py-0.5 rounded-md bg-[var(--surface-secondary)] border border-[var(--border)] text-[11px] text-[var(--text-primary)] font-medium">
+                      <span dir="auto" className="px-2 py-0.5 rounded-md bg-[var(--surface-secondary)] border border-[var(--border)] text-[11px] text-[var(--text-primary)] font-medium">
                         {c.category}
                       </span>
                     </td>
 
                     <td className="py-3 px-3.5">
-                      <span className="font-semibold text-[var(--text-primary)] uppercase">{c.language}</span>
+                      <span className="font-semibold text-[var(--text-primary)] uppercase">
+                        <Bdi dir="ltr">{c.language}</Bdi>
+                      </span>
                     </td>
 
                     <td className="py-3 px-3.5">
-                      <span className="font-mono text-xs text-[var(--text-primary)]">{c.messageCount} msgs</span>
+                      <span className="font-mono text-xs text-[var(--text-primary)]">
+                        <Bdi dir="ltr">{c.messageCount}</Bdi> {t('admin.msgsUnit', 'msgs')}
+                      </span>
                     </td>
 
                     <td className="py-3 px-3.5 text-[var(--text-secondary)] whitespace-nowrap">
-                      {new Date(c.updatedAt).toLocaleString([], {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                      <Bdi dir="ltr">
+                        {new Date(c.updatedAt).toLocaleString([], {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </Bdi>
                     </td>
 
-                    <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                    <td className="py-3 px-3.5 text-end whitespace-nowrap">
                       <button
                         onClick={() => setSelectedConv(c)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-secondary)]/80 text-[var(--text-primary)] border border-[var(--border)] transition-colors cursor-pointer text-xs font-semibold"
                       >
                         <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
-                        <span>Inspect</span>
+                        <span>{t('admin.inspectBtn', 'Inspect')}</span>
                       </button>
                     </td>
                   </tr>
@@ -241,27 +258,34 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
         {/* Pagination */}
         <div className="p-4 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
           <div>
-            Showing <span className="font-semibold text-[var(--text-primary)]">{conversations.length}</span> of{' '}
-            <span className="font-semibold text-[var(--text-primary)]">{pagination.total}</span> conversations
+            {t('admin.showingCountOfTotal', 'Showing {count} of {total} items', {
+              count: conversations.length,
+              total: pagination.total,
+            })}
           </div>
 
           <div className="flex items-center gap-2">
             <button
               onClick={() => setPagination((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
               disabled={pagination.page <= 1 || isLoading}
+              aria-label={t('admin.previousPage', 'Previous')}
               className="p-1.5 rounded-lg bg-[var(--surface-secondary)] border border-[var(--border)] disabled:opacity-40 cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
             </button>
-            <span className="font-medium px-2">
-              Page {pagination.page} of {pagination.totalPages}
+            <span className="font-medium px-2 text-[var(--text-primary)]">
+              {t('admin.pageOf', 'Page {page} of {total}', {
+                page: pagination.page,
+                total: pagination.totalPages,
+              })}
             </span>
             <button
               onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.totalPages, prev.page + 1) }))}
               disabled={pagination.page >= pagination.totalPages || isLoading}
+              aria-label={t('admin.nextPage', 'Next')}
               className="p-1.5 rounded-lg bg-[var(--surface-secondary)] border border-[var(--border)] disabled:opacity-40 cursor-pointer"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4 rtl:rotate-180" />
             </button>
           </div>
         </div>
@@ -273,20 +297,22 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
           <div className="w-full max-w-3xl max-h-[85vh] bg-[var(--surface)] border border-[var(--border)] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
             {/* Modal Header */}
             <div className="p-4 sm:p-5 border-b border-[var(--border)] flex items-center justify-between bg-[var(--surface-secondary)]/50">
-              <div className="min-w-0 pr-4">
+              <div className="min-w-0 pe-4">
                 <div className="flex items-center gap-2">
                   <span className="px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] text-[10px] uppercase font-bold text-[var(--accent)]">
                     {selectedConv.category}
                   </span>
-                  <span className="text-xs text-[var(--text-muted)] uppercase font-mono">
-                    Lang: {selectedConv.language}
+                  <span className="text-xs text-[var(--text-secondary)] uppercase font-mono">
+                    {t('admin.colLanguage', 'Language')}: <Bdi dir="ltr">{selectedConv.language}</Bdi>
                   </span>
                 </div>
-                <h2 className="text-base font-bold text-[var(--text-primary)] truncate mt-1">
+                <h2 dir="auto" className="text-base font-bold text-[var(--text-primary)] truncate mt-1">
                   {selectedConv.title}
                 </h2>
-                <div className="text-xs text-[var(--text-muted)]">
-                  Citizen: <span className="font-semibold text-[var(--text-primary)]">{selectedConv.userName}</span> ({selectedConv.userEmail})
+                <div className="text-xs text-[var(--text-secondary)]">
+                  {t('admin.colUser', 'User')}:{' '}
+                  <span dir="auto" className="font-semibold text-[var(--text-primary)]">{selectedConv.userName}</span>{' '}
+                  (<Bdi dir="ltr">{selectedConv.userEmail}</Bdi>)
                 </div>
               </div>
 
@@ -294,15 +320,18 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
                 <button
                   onClick={handleCopyTranscript}
                   className="p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)] text-xs text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer transition-colors"
-                  title="Copy complete transcript to clipboard"
+                  title={t('common.copy', 'Copy')}
                 >
-                  {copiedId ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-                  <span className="hidden sm:inline">{copiedId ? 'Copied' : 'Copy'}</span>
+                  {copiedId ? <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  <span className="hidden sm:inline">
+                    {copiedId ? t('common.copied', 'Copied') : t('common.copy', 'Copy')}
+                  </span>
                 </button>
 
                 <button
                   onClick={() => setSelectedConv(null)}
-                  className="p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:bg-rose-500/10 hover:text-rose-500 text-[var(--text-muted)] transition-colors cursor-pointer"
+                  aria-label={t('common.close', 'Close')}
+                  className="p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-400 text-[var(--text-secondary)] transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -335,15 +364,15 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
                           : 'bg-[var(--surface)] border border-[var(--accent)]/40 text-[var(--text-primary)] shadow-sm'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-4 text-[10px] text-[var(--text-muted)] pb-1 border-b border-[var(--border)]/50">
-                        <span className="font-bold uppercase tracking-wider">
-                          {isUser ? selectedConv.userName : 'PakLingo Assistant'}
+                      <div className="flex items-center justify-between gap-4 text-[10px] text-[var(--text-secondary)] pb-1 border-b border-[var(--border)]/50">
+                        <span dir="auto" className="font-bold uppercase tracking-wider">
+                          {isUser ? selectedConv.userName : t('nav.assistant', 'PakLingo Assistant')}
                         </span>
-                        <span>
+                        <Bdi dir="ltr">
                           {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
+                        </Bdi>
                       </div>
-                      <p className="whitespace-pre-wrap leading-relaxed text-sm">{msg.text}</p>
+                      <p dir="auto" className="whitespace-pre-wrap leading-relaxed text-sm">{msg.text}</p>
                     </div>
                   </div>
                 );
@@ -351,13 +380,18 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
             </div>
 
             {/* Modal Footer */}
-            <div className="p-3 border-t border-[var(--border)] bg-[var(--surface-secondary)]/30 flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <div>Total Messages: <span className="font-semibold text-[var(--text-primary)]">{selectedConv.messages.length}</span></div>
+            <div className="p-3 border-t border-[var(--border)] bg-[var(--surface-secondary)]/30 flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <div>
+                {t('admin.colMessages', 'Messages')}:{' '}
+                <span className="font-semibold text-[var(--text-primary)]">
+                  <Bdi dir="ltr">{selectedConv.messages.length}</Bdi>
+                </span>
+              </div>
               <button
                 onClick={() => setSelectedConv(null)}
                 className="px-4 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
               >
-                Close Transcript
+                {t('common.close', 'Close')}
               </button>
             </div>
           </div>

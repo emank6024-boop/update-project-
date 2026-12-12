@@ -2,10 +2,15 @@ import { Router, Request, Response } from 'express';
 import {
   getGemini,
   callWithCandidateModels,
+  callGeminiWithTimeout,
   getOrderedCandidateModels,
   markWorkingModel,
   markModelRateLimited,
   isQuotaExhaustedError,
+  isAuthOrKeyError,
+  classifyGeminiError,
+  sendGeminiError,
+  safeParseJsonResponse,
   getFastModelConfig,
   ServerLRUCache,
   deduplicateRequest,
@@ -170,6 +175,13 @@ async function handleTeacherTextGeneration(
   void topic;
 
   const ai = getGemini();
+  if (!ai) {
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
+  }
 
   if (stream) {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -178,81 +190,85 @@ async function handleTeacherTextGeneration(
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    if (ai) {
-      const candidateModels = getOrderedCandidateModels();
-      let streamedSuccessfully = false;
-      let accumulatedText = '';
+    const candidateModels = getOrderedCandidateModels();
+    let streamedSuccessfully = false;
+    let accumulatedText = '';
+    let lastError: any = null;
 
-      for (const modelName of candidateModels) {
-        try {
-          const streamResp = await ai.models.generateContentStream({
+    for (const modelName of candidateModels) {
+      try {
+        const streamResp = await callGeminiWithTimeout(
+          ai.models.generateContentStream({
             model: modelName,
             contents: prompt,
             config: getFastModelConfig(modelName, {
               systemInstruction,
               temperature: 0.35,
             }),
-          });
+          }),
+          20000
+        );
 
-          for await (const chunk of streamResp) {
-            const chunkText =
-              chunk.text ||
-              chunk?.candidates?.[0]?.content?.parts
-                ?.map((p: any) => p.text)
-                .filter(Boolean)
-                .join('') ||
-              '';
-            if (chunkText) {
-              streamedSuccessfully = true;
-              accumulatedText += chunkText;
-              res.write(`data: ${JSON.stringify({ chunk: chunkText })}\n\n`);
-            }
+        for await (const chunk of streamResp) {
+          const chunkText =
+            chunk.text ||
+            chunk?.candidates?.[0]?.content?.parts
+              ?.map((p: any) => p.text)
+              .filter(Boolean)
+              .join('') ||
+            '';
+          if (chunkText) {
+            streamedSuccessfully = true;
+            accumulatedText += chunkText;
+            res.write(`data: ${JSON.stringify({ chunk: chunkText })}\n\n`);
           }
+        }
 
-          if (streamedSuccessfully && accumulatedText.trim()) {
-            markWorkingModel(modelName);
-            teacherTextCache.set(cacheKey, accumulatedText);
-            res.write(
-              `data: ${JSON.stringify({
-                done: true,
-                [responseField]: accumulatedText,
-                answer: accumulatedText,
-                explanation: accumulatedText,
-              })}\n\n`
-            );
-            return res.end();
-          }
-        } catch (err: any) {
-          if (isQuotaExhaustedError(err)) {
-            markModelRateLimited(modelName);
-          }
-          if (streamedSuccessfully && accumulatedText.trim()) {
-            res.write(
-              `data: ${JSON.stringify({
-                done: true,
-                [responseField]: accumulatedText,
-                answer: accumulatedText,
-                explanation: accumulatedText,
-              })}\n\n`
-            );
-            return res.end();
-          }
+        if (streamedSuccessfully && accumulatedText.trim()) {
+          markWorkingModel(modelName);
+          teacherTextCache.set(cacheKey, accumulatedText);
+          res.write(
+            `data: ${JSON.stringify({
+              done: true,
+              [responseField]: accumulatedText,
+              answer: accumulatedText,
+              explanation: accumulatedText,
+            })}\n\n`
+          );
+          return res.end();
+        }
+      } catch (err: any) {
+        lastError = err;
+        if (isQuotaExhaustedError(err)) {
+          markModelRateLimited(modelName);
+        }
+        if (streamedSuccessfully && accumulatedText.trim()) {
+          res.write(
+            `data: ${JSON.stringify({
+              done: true,
+              [responseField]: accumulatedText,
+              answer: accumulatedText,
+              explanation: accumulatedText,
+            })}\n\n`
+          );
+          return res.end();
+        }
+        if (isAuthOrKeyError(err)) {
+          break;
         }
       }
     }
 
+    const classified = classifyGeminiError(lastError, actionName);
     res.write(
       `data: ${JSON.stringify({
-        error: 'AI Tutor is temporarily unavailable. Please try again shortly.',
+        error: classified.message,
+        errorCode: classified.code,
+        message: classified.message,
         done: true,
       })}\n\n`
     );
     return res.end();
-  }
-
-  // Non-streaming handling
-  if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
   }
 
   try {
@@ -289,10 +305,14 @@ async function handleTeacherTextGeneration(
         solution: generatedText,
       });
     }
-    return res.status(503).json({ error: 'AI Tutor returned an empty response. Please try again.' });
+    return res.status(502).json({
+      error: 'EMPTY_RESPONSE',
+      code: 'EMPTY_RESPONSE',
+      message: 'AI Tutor returned an empty response. Please try again.',
+    });
   } catch (err: any) {
     console.error(`${actionName} error:`, err?.message || err);
-    return res.status(503).json({ error: 'AI Tutor is temporarily unavailable. Please try again shortly.' });
+    return sendGeminiError(res, err, actionName);
   }
 }
 
@@ -494,16 +514,7 @@ Generate ${count} multiple-choice question(s) at ${difficulty} level in ${getLan
         16000
       );
 
-      const rawText = response.text || '';
-      let parsed: any = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        const match = rawText.match(/\{[\s\S]*\}/);
-        if (match) {
-          parsed = JSON.parse(match[0]);
-        }
-      }
+      const parsed = safeParseJsonResponse<any>(response.text);
 
       if (parsed && Array.isArray(parsed.quizzes) && parsed.quizzes.length > 0) {
         const first = parsed.quizzes[0];
@@ -523,7 +534,7 @@ Generate ${count} multiple-choice question(s) at ${difficulty} level in ${getLan
     return res.json(payload);
   } catch (err: any) {
     console.error('Teacher Quiz AI failed:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to generate practice quiz right now. Please try again shortly.' });
+    return sendGeminiError(res, err, 'Teacher Quiz Generation');
   }
 });
 
@@ -602,16 +613,7 @@ ${sourceText ? `Provided Text:\n"""\n${sourceText}\n"""\n` : ''}Number of Flashc
         16000
       );
 
-      const rawText = response.text || '';
-      let parsed: any = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        const match = rawText.match(/\{[\s\S]*\}/);
-        if (match) {
-          parsed = JSON.parse(match[0]);
-        }
-      }
+      const parsed = safeParseJsonResponse<any>(response.text);
 
       if (parsed && Array.isArray(parsed.flashcards) && parsed.flashcards.length > 0) {
         return { flashcards: parsed.flashcards };
@@ -623,7 +625,7 @@ ${sourceText ? `Provided Text:\n"""\n${sourceText}\n"""\n` : ''}Number of Flashc
     return res.json(payload);
   } catch (err: any) {
     console.error('Teacher Flashcards AI failed:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to generate flashcards right now. Please try again shortly.' });
+    return sendGeminiError(res, err, 'Teacher Flashcards Generation');
   }
 });
 
@@ -771,7 +773,7 @@ Instructor Notes: "${instructions || 'Standard board-aligned classroom delivery'
       });
     } catch (err: any) {
       console.error('Faculty Generate Error:', err?.message || err);
-      return res.status(503).json({ error: 'Unable to generate teaching material right now.' });
+      return sendGeminiError(res, err, 'Faculty Resource Generation');
     }
   }
 );

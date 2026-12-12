@@ -1,6 +1,6 @@
+import './server/env.js';
 import express from 'express';
 import path from 'path';
-import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
 
 // Routers
@@ -21,18 +21,27 @@ import { imageRouter } from './server/routes/imageRoutes.js';
 import { resourceRouter } from './server/routes/resourceRoutes.js';
 import { workspaceRouter } from './server/routes/workspaceRoutes.js';
 import { adminStore } from './server/adminStore.js';
-
-dotenv.config();
+import { getGeminiStatusSnapshot, probeGeminiConnectivity } from './server/geminiService.js';
+import {
+  apiCorsMiddleware,
+  apiRateLimiter,
+  safeApiErrorHandler,
+  securityHeadersMiddleware,
+} from './server/securityMiddleware.js';
 
 const app = express();
 const PORT = 3000;
 
+app.set('trust proxy', 1);
+app.use(securityHeadersMiddleware);
+app.use('/api', apiCorsMiddleware);
+app.use('/api', apiRateLimiter);
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // Track API performance metrics (real latency & response success rate)
 app.use('/api', (req, res, next) => {
-  if (req.path.startsWith('/admin') || req.path === '/health') {
+  if (req.path.startsWith('/admin') || req.path.startsWith('/health')) {
     return next();
   }
   const start = Date.now();
@@ -43,11 +52,25 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Health check endpoint
-app.get('/api/health', (req, res) => {
+// Health check endpoint (no secrets exposed)
+app.get('/api/health', (_req, res) => {
+  const aiStatus = getGeminiStatusSnapshot();
   res.json({
     status: 'ok',
-    hasGeminiKey: !!process.env.GEMINI_API_KEY,
+    hasGeminiKey: aiStatus.hasGeminiKey,
+    keySource: aiStatus.keySource,
+    models: aiStatus.candidateModels,
+    preferredModel: aiStatus.preferredModel,
+    rateLimitedModels: aiStatus.rateLimitedModels,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Live AI connectivity diagnostic endpoint (executes a real Gemini probe)
+app.get('/api/health/ai', async (_req, res) => {
+  const probe = await probeGeminiConnectivity();
+  return res.status(probe.ok ? 200 : probe.hasGeminiKey ? 502 : 503).json({
+    ...probe,
     timestamp: new Date().toISOString(),
   });
 });
@@ -69,6 +92,8 @@ app.use(pslRouter);
 app.use(documentRouter);
 app.use(imageRouter);
 app.use(resourceRouter);
+
+app.use(safeApiErrorHandler);
 
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {

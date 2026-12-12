@@ -119,12 +119,13 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
       dir={isRTL ? 'rtl' : 'ltr'}
       className="h-13 shrink-0 w-full border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md px-3 sm:px-4 flex items-center justify-between gap-2 z-20"
     >
-      {/* Left: Sidebar Toggle + Active Module / Chat Title + Quick New Chat */}
+      {/* Left/Start: Sidebar Toggle + Active Module / Chat Title + Quick New Chat */}
       <div className="flex items-center gap-2 min-w-0 flex-1">
         <button
           type="button"
           onClick={onOpenSidebarMobile}
-          aria-label="Open navigation menu"
+          aria-label={t('topbar.openSidebar', 'Open navigation menu')}
+          title={t('topbar.openSidebar', 'Open navigation menu')}
           className="lg:hidden p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] cursor-pointer shrink-0"
         >
           <Menu className="w-4 h-4" />
@@ -134,15 +135,15 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
           <button
             type="button"
             onClick={onToggleSidebarDesktop}
-            title="Expand sidebar"
-            aria-label="Expand sidebar"
+            title={t('topbar.openSidebar', 'Expand sidebar')}
+            aria-label={t('topbar.openSidebar', 'Expand sidebar')}
             className="hidden lg:inline-flex p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] cursor-pointer shrink-0"
           >
-            <PanelLeftOpen className="w-4 h-4" />
+            <PanelLeftOpen className="w-4 h-4 rtl:rotate-180" />
           </button>
         )}
 
-        <h1 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+        <h1 dir="auto" className="text-sm font-semibold text-[var(--text-primary)] truncate">
           {headingText}
         </h1>
 
@@ -150,7 +151,7 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
           <button
             type="button"
             onClick={onNewChat}
-            title="Start New Chat"
+            title={t('topbar.newChat', 'Start New Chat')}
             className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5 text-[var(--accent-text)]" />
@@ -159,7 +160,7 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
         )}
       </div>
 
-      {/* Right: Language Selector + Light/Dark Toggle + Sign In (if guest) */}
+      {/* Right/End: Language Selector + Light/Dark Toggle + Sign In (if guest) */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <div ref={langDropdownRef} className="relative">
           <button
@@ -179,11 +180,7 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
           </button>
 
           {isLangOpen && (
-            <div
-              className={`absolute ${
-                isRTL ? 'left-0' : 'right-0'
-              } mt-2 w-68 max-w-[calc(100vw-1.5rem)] rounded-xl bg-[var(--surface)] border border-[var(--border)] shadow-xl py-1 z-50 max-h-88 overflow-y-auto`}
-            >
+            <div className="absolute end-0 mt-2 w-68 max-w-[calc(100vw-1.5rem)] rounded-xl bg-[var(--surface)] border border-[var(--border)] shadow-xl py-1 z-50 max-h-88 overflow-y-auto">
               <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border)]">
                 {t('nav.selectLanguage', 'Interface & AI Language')}
               </div>
@@ -203,10 +200,10 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
                     <div className="flex items-center gap-2 min-w-0">
                       <span>{lang.flag || '🇵🇰'}</span>
                       <div className="min-w-0">
-                        <div className="font-semibold text-[var(--text-primary)] truncate">
+                        <div dir="auto" className="font-semibold text-[var(--text-primary)] truncate">
                           {lang.nativeName}
                         </div>
-                        <div className="text-[10px] text-[var(--text-muted)] truncate">
+                        <div dir="ltr" className="text-[10px] text-[var(--text-muted)] truncate text-start">
                           {lang.name} • {lang.region}
                         </div>
                       </div>
@@ -222,8 +219,8 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
         <button
           type="button"
           onClick={toggleTheme}
-          aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-          title={isDark ? 'Light Mode' : 'Dark Mode'}
+          aria-label={isDark ? t('topbar.lightModeTooltip', 'Switch to Light Mode') : t('topbar.darkModeTooltip', 'Switch to Dark Mode')}
+          title={isDark ? t('topbar.lightModeTooltip', 'Switch to Light Mode') : t('topbar.darkModeTooltip', 'Switch to Dark Mode')}
           className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           {isDark ? (
@@ -239,7 +236,7 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
             onClick={onOpenAuthModal}
             className="h-8 px-2.5 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <LogIn className="w-3.5 h-3.5 shrink-0" />
+            <LogIn className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
             <span className="hidden sm:inline">{t('nav.signIn', 'Sign In')}</span>
           </button>
         )}

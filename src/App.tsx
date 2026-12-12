@@ -39,6 +39,7 @@ import { VoiceSettingsModal } from './components/VoiceSettingsModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AdminApp } from './admin/AdminApp';
+import { Bdi } from './utils/bidi';
 import {
   loadLocalChatConversations,
   saveLocalChatConversation,
@@ -457,20 +458,22 @@ function AppContent() {
             className="shrink-0 bg-[var(--surface-secondary)] border-b border-[var(--border)] px-4 py-1.5 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1.5 font-bold text-[10px] uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded-md border border-amber-500/30 shrink-0">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[10px] uppercase tracking-wider bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded-md border border-amber-500/30 shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
-                <span>Demo Mode</span>
+                <span>{t('app.demoModeBadge', 'Demo Mode')}</span>
               </span>
               <span className="text-[11px] sm:text-xs text-[var(--text-secondary)] truncate">
-                Signed in as <strong className="text-[var(--text-primary)] font-semibold">{user.name}</strong> for testing.
+                {t('app.signedInAsTesting', 'Signed in as {name} for testing.').replace('{name}', user.name)}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setIsAuthModalOpen(true)}
-              className="text-[11px] sm:text-xs font-semibold text-[var(--accent-text)] hover:underline underline-offset-2 cursor-pointer shrink-0"
+              className="text-[11px] sm:text-xs font-semibold text-[var(--accent-text)] hover:underline underline-offset-2 cursor-pointer shrink-0 inline-flex items-center gap-1"
             >
-              Sign in with real account →
+              <span>{t('app.signInRealAccount', 'Sign in with real account')}</span>
+              <span aria-hidden="true" className="rtl:inline ltr:hidden">←</span>
+              <span aria-hidden="true" className="ltr:inline rtl:hidden">→</span>
             </button>
           </div>
         )}
@@ -487,10 +490,12 @@ function AppContent() {
               </div>
               <div className="flex-1 text-[12px] leading-snug">
                 <span className="text-[var(--text-secondary)]">
-                  Email verification required for <strong className="text-[var(--text-primary)] font-semibold">{user.email}</strong>. Please check your inbox.
+                  {t('app.emailVerifyRequired', 'Email verification required for {email}. Please check your inbox.').split('{email}')[0]}
+                  <Bdi dir="ltr" className="font-semibold text-[var(--text-primary)]">{user.email}</Bdi>
+                  {t('app.emailVerifyRequired', 'Email verification required for {email}. Please check your inbox.').split('{email}')[1] || ''}
                 </span>
                 {verifyNotice && (
-                  <span className="ml-2 font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded text-[11px]">
+                  <span className="ms-2 font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded text-[11px]">
                     {verifyNotice}
                   </span>
                 )}
@@ -504,21 +509,21 @@ function AppContent() {
                   setIsResending(true);
                   const res = await resendVerification(user.email);
                   setIsResending(false);
-                  setVerifyNotice(res.message || 'Verification link resent.');
+                  setVerifyNotice(res.message || t('app.verificationResent', 'Verification link resent.'));
                 }}
                 disabled={isResending}
                 className="px-3 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] font-semibold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw className={`w-3 h-3 ${isResending ? 'animate-spin text-[var(--accent)]' : ''}`} />
-                <span>{isResending ? 'Sending...' : 'Resend Link'}</span>
+                <span>{isResending ? t('app.sending', 'Sending...') : t('app.resendLink', 'Resend Link')}</span>
               </button>
               <button
                 id="dismiss-verification-btn"
                 type="button"
                 onClick={() => setDismissVerifyBanner(true)}
                 className="p-1 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                title="Dismiss banner"
-                aria-label="Dismiss banner"
+                title={t('app.dismissBanner', 'Dismiss banner')}
+                aria-label={t('app.dismissBanner', 'Dismiss banner')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -619,7 +624,10 @@ function AppContent() {
                       </h2>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                         {isAuthenticated
-                          ? 'Your current account does not have Faculty or Administrator privileges. Contact an administrator to upgrade your account role.'
+                          ? t(
+                              'app.facultyRoleMissing',
+                              'Your current account does not have Faculty or Administrator privileges. Contact an administrator to upgrade your account role.'
+                            )
                           : t(
                               'auth.loginRequiredDesc',
                               'Please sign in with an authorized Faculty or Administrator account to access educator authoring tools.'
@@ -719,7 +727,7 @@ function AppContent() {
             className="fixed inset-0 z-50 overflow-hidden bg-[var(--background)] selection:bg-[var(--accent)] selection:text-white"
             role="dialog"
             aria-modal="true"
-            aria-label="Account Authentication"
+            aria-label={t('app.authDialogLabel', 'Account Authentication')}
           >
             <LoginScreen
               selectedLanguage={selectedLanguage}
@@ -766,7 +774,9 @@ export default function App() {
   if (isAdmin) {
     return (
       <ThemeProvider>
-        <AdminApp />
+        <LanguageProvider>
+          <AdminApp />
+        </LanguageProvider>
       </ThemeProvider>
     );
   }

@@ -2,10 +2,14 @@ import { Router, Request, Response } from 'express';
 import {
   getGemini,
   callWithCandidateModels,
+  callGeminiWithTimeout,
   getOrderedCandidateModels,
   markWorkingModel,
   markModelRateLimited,
   isQuotaExhaustedError,
+  isAuthOrKeyError,
+  classifyGeminiError,
+  sendGeminiError,
   getFastModelConfig,
   ServerLRUCache,
   deduplicateRequest,
@@ -115,15 +119,26 @@ ${langDirective}
 Respond ENTIRELY in ${langName} (including all section headings, bullet points, and summaries).`;
 
   // Build conversation contents strictly from the active conversation's history
-  const contents: any[] = [];
+  // Normalize roles, merge consecutive same-role turns, and drop leading model turns
+  const contents: Array<{ role: 'user' | 'model'; parts: any[] }> = [];
 
   if (Array.isArray(history) && history.length > 0) {
-    const recentHistory: HistoryTurn[] = history.slice(-10);
+    const recentHistory: HistoryTurn[] = history.slice(-12);
     for (const turn of recentHistory) {
-      if (turn && typeof turn.text === 'string' && turn.text.trim()) {
+      if (!turn || typeof turn.text !== 'string' || !turn.text.trim()) continue;
+      const role: 'user' | 'model' = turn.role === 'user' ? 'user' : 'model';
+      const trimmedText = turn.text.trim();
+
+      if (contents.length === 0 && role === 'model') {
+        continue;
+      }
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === role) {
+        prev.parts.push({ text: trimmedText });
+      } else {
         contents.push({
-          role: turn.role === 'user' ? 'user' : 'model',
-          parts: [{ text: turn.text.trim() }],
+          role,
+          parts: [{ text: trimmedText }],
         });
       }
     }
@@ -164,10 +179,15 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
 
   currentUserParts.push({ text: promptText });
 
-  contents.push({
-    role: 'user',
-    parts: currentUserParts,
-  });
+  const lastTurn = contents[contents.length - 1];
+  if (lastTurn && lastTurn.role === 'user') {
+    lastTurn.parts.push(...currentUserParts);
+  } else {
+    contents.push({
+      role: 'user',
+      parts: currentUserParts,
+    });
+  }
 
   const validHistoryCount = contents.length - 1;
   const canUseCache = !isRegenerate && !hasAttachments && validHistoryCount === 0;
@@ -202,17 +222,21 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
     const candidateModels = getOrderedCandidateModels();
     let streamedSuccessfully = false;
     let accumulatedText = '';
+    let lastError: any = null;
 
     for (const modelName of candidateModels) {
       try {
-        const streamResp = await ai.models.generateContentStream({
-          model: modelName,
-          contents,
-          config: getFastModelConfig(modelName, {
-            systemInstruction,
-            temperature: isRegenerate ? 0.65 : 0.35,
+        const streamResp = await callGeminiWithTimeout(
+          ai.models.generateContentStream({
+            model: modelName,
+            contents,
+            config: getFastModelConfig(modelName, {
+              systemInstruction,
+              temperature: isRegenerate ? 0.65 : 0.35,
+            }),
           }),
-        });
+          20000
+        );
 
         for await (const chunk of streamResp) {
           const chunkText =
@@ -230,28 +254,37 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
         }
 
         if (streamedSuccessfully && accumulatedText.trim()) {
+          const sanitized = cleanBotGreeting(accumulatedText) || accumulatedText.trim();
           markWorkingModel(modelName);
           if (canUseCache) {
-            chatResponseCache.set(cacheKey, accumulatedText);
+            chatResponseCache.set(cacheKey, sanitized);
           }
-          res.write(`data: ${JSON.stringify({ done: true, reply: accumulatedText })}\n\n`);
+          res.write(`data: ${JSON.stringify({ done: true, reply: sanitized })}\n\n`);
           return res.end();
         }
       } catch (err: any) {
+        lastError = err;
         if (isQuotaExhaustedError(err)) {
           markModelRateLimited(modelName);
         }
         if (streamedSuccessfully && accumulatedText.trim()) {
-          // Partial stream already sent, finish gracefully
-          res.write(`data: ${JSON.stringify({ done: true, reply: accumulatedText })}\n\n`);
+          const sanitized = cleanBotGreeting(accumulatedText) || accumulatedText.trim();
+          res.write(`data: ${JSON.stringify({ done: true, reply: sanitized })}\n\n`);
           return res.end();
+        }
+        if (isAuthOrKeyError(err)) {
+          break;
         }
       }
     }
 
+    const classified = classifyGeminiError(lastError, 'Multimodal AI Chat');
+    console.error('Streaming Chat Error:', classified.code, classified.message);
     res.write(
       `data: ${JSON.stringify({
-        error: 'Unable to generate a response right now. Please try again.',
+        error: classified.message,
+        errorCode: classified.code,
+        message: classified.message,
         done: true,
       })}\n\n`
     );
@@ -295,10 +328,14 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
       }
       return res.json({ reply: sanitizedReply });
     }
-    return res.status(503).json({ error: 'AI service temporarily unavailable. Please try again.' });
+    return res.status(502).json({
+      error: 'EMPTY_RESPONSE',
+      code: 'EMPTY_RESPONSE',
+      message: 'AI returned an empty response. Please try again.',
+    });
   } catch (err: any) {
     console.error('Multimodal Chat Error:', err?.message || err);
-    return res.status(503).json({ error: 'AI service temporarily unavailable. Please try again.' });
+    return sendGeminiError(res, err, 'Multimodal AI Chat');
   }
 });
 
@@ -409,9 +446,6 @@ Listen carefully to the user's audio recording and return ONLY the exact spoken 
     return res.json({ transcript, language: detectedLang });
   } catch (err: any) {
     console.error('Audio Transcription Error:', err?.message || err);
-    return res.status(503).json({
-      error: 'TRANSCRIPTION_FAILED',
-      message: 'Could not transcribe audio right now. Please try speaking again or type your message.',
-    });
+    return sendGeminiError(res, err, 'Audio Transcription');
   }
 });

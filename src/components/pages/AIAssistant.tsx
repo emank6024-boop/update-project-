@@ -53,6 +53,7 @@ import { getLanguageBCP47, isLanguageRTL } from '../../i18n';
 import { PakLingoMark } from '../PakLingoLogo';
 import { SmartVisualCard } from '../SmartVisualCard';
 import { EducationalYouTubeSection } from '../EducationalYouTubeSection';
+import { Bdi } from '../../utils/bidi';
 
 interface AIAssistantProps {
   selectedLanguage: LanguageCode;
@@ -672,9 +673,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               }),
             });
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-              throw new Error(data.message || 'Could not transcribe audio.');
+              throw new Error(data.message || data.error || 'Could not transcribe audio.');
             }
 
             if (data.transcript && data.transcript.trim()) {
@@ -697,7 +698,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             }
           } catch (err: any) {
             autoSendAfterVoiceRef.current = false;
-            setError(err.message || 'Audio transcription failed. Please try again or type your message.');
+            setError(err.message || t('assistant.voiceError', 'Audio transcription failed. Please try again or type your message.'));
           } finally {
             setIsTranscribingAudio(false);
           }
@@ -708,16 +709,16 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         setIsListening(false);
         if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
           setError(
-            'Microphone permission was denied. Please allow microphone access in your browser address bar settings and try again.'
+            t('assistant.micDenied', 'Microphone permission was denied. Please allow microphone access in your browser settings.')
           );
         } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
-          setError('No microphone device was detected on your system. Please connect a microphone.');
+          setError(t('assistant.micDenied', 'No microphone device was detected on your system.'));
         } else {
-          setError(err?.message || 'Unable to access microphone.');
+          setError(err?.message || t('assistant.voiceError', 'Unable to access microphone.'));
         }
       }
     },
-    []
+    [t]
   );
 
   // Start or Stop Voice Recognition
@@ -879,11 +880,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       if (!file.type.startsWith('image/')) {
-        setError(`"${file.name}" is not a valid image file. Please select PNG, JPG, WEBP, or GIF.`);
+        setError(t('assistant.unsupportedImage', 'Please select a valid image file (PNG, JPG, WEBP, or GIF).'));
         continue;
       }
       if (file.size > 10 * 1024 * 1024) {
-        setError(`"${file.name}" exceeds the 10 MB image size limit.`);
+        setError(t('assistant.imageTooLarge', 'Image size must be under 10 MB.'));
         continue;
       }
 
@@ -905,7 +906,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           previewUrl: dataUrl,
         });
       } catch {
-        setError(`Could not read image "${file.name}".`);
+        setError(t('common.error', 'Could not read image.'));
       }
     }
 
@@ -925,7 +926,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       if (file.size > 12 * 1024 * 1024) {
-        setError(`"${file.name}" exceeds the 12 MB document size limit.`);
+        setError(t('library.sizeLimit', 'File exceeds the document size limit.'));
         continue;
       }
 
@@ -936,7 +937,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
       if (!isImage && !isPdf && !isTextLike) {
         setError(
-          `Unsupported file format for "${file.name}". Please upload PDF, TXT, CSV, JSON, Markdown, or an image.`
+          t('assistant.unsupportedFile', 'Supported files: PDF, TXT, CSV, MD, or images.')
         );
         continue;
       }
@@ -977,7 +978,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           });
         }
       } catch {
-        setError(`Could not read file "${file.name}".`);
+        setError(t('common.error', 'Could not read file.'));
       }
     }
 
@@ -1278,8 +1279,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               const jsonStr = line.replace(/^data:\s*/, '');
               try {
                 const parsed = JSON.parse(jsonStr);
-                if (parsed.error) {
-                  throw new Error(parsed.error);
+                if (parsed.error || parsed.errorCode) {
+                  throw new Error(parsed.message || parsed.error);
                 }
                 if (parsed.chunk) {
                   replyText += parsed.chunk;
@@ -1599,6 +1600,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             if (!line.startsWith('data:')) continue;
             try {
               const parsed = JSON.parse(line.replace(/^data:\s*/, ''));
+              if (parsed.error || parsed.errorCode) {
+                throw new Error(parsed.message || parsed.error);
+              }
               if (parsed.chunk) {
                 updatedText += parsed.chunk;
                 const currentText = updatedText;
@@ -1628,8 +1632,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                   );
                 });
               }
-            } catch {
-              // ignore partial json
+            } catch (parseErr: any) {
+              if (parseErr?.message && !parseErr.message.includes('JSON')) {
+                throw parseErr;
+              }
             }
           }
         }
@@ -1683,6 +1689,20 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             user?.id
           )
           .catch(() => {});
+        if (user?.id) {
+          saveUserConversation(
+            {
+              userId: user.id,
+              title: (targetUserMsg.text || 'Conversation').slice(0, 68),
+              subtitle: updatedText.slice(0, 110),
+              category: 'AI Assistant',
+              language: selectedLanguage,
+              module: 'assistant',
+              targetPage: 'chat',
+            },
+            convId
+          ).catch(() => {});
+        }
       }
 
       if (autoReadAloud && updatedText) {
@@ -1963,23 +1983,21 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       {isListening && (
         <div className="px-3.5 py-2.5 bg-rose-500/10 border-b border-rose-500/25 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping shrink-0" />
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-2">
+              <div className="text-xs font-semibold text-rose-700 dark:text-rose-400 flex items-center gap-2">
                 <span>
-                  Listening ({activeSpeechOption.nativeLabel})
+                  {t('assistant.listeningIn', 'Listening')} (<Bdi dir="auto">{activeSpeechOption.nativeLabel}</Bdi>)
                 </span>
-                <span className="font-mono text-[11px] tabular-nums">
+                <Bdi dir="ltr" className="font-mono text-[11px] tabular-nums">
                   {Math.floor(listeningSeconds / 60)}:
                   {String(listeningSeconds % 60).padStart(2, '0')}
-                </span>
+                </Bdi>
               </div>
-              <p className="text-[11px] text-[var(--text-secondary)] truncate">
+              <p className="text-[11px] text-[var(--text-secondary)] truncate" dir="auto">
                 {interimTranscript
                   ? `"${interimTranscript}"`
-                  : voiceModeUsed === 'cloud-recorder'
-                  ? 'Speak clearly, then press Stop & Send or Stop & Edit...'
-                  : 'Speak now — words appear in the box below...'}
+                  : t('voice.speakNow', 'Speak clearly in your chosen language...')}
               </p>
             </div>
           </div>
@@ -1991,9 +2009,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 autoSendAfterVoiceRef.current = true;
                 toggleListening();
               }}
-              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer keep-emerald"
+              className="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold cursor-pointer keep-emerald"
             >
-              Stop &amp; Send
+              {t('assistant.stopAndSend', 'Stop & Send')}
             </button>
             <button
               type="button"
@@ -2001,9 +2019,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 autoSendAfterVoiceRef.current = false;
                 toggleListening();
               }}
-              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold cursor-pointer"
             >
-              Stop &amp; Edit
+              {t('assistant.stopAndEdit', 'Stop & Edit')}
             </button>
             <button
               type="button"
@@ -2011,9 +2029,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 autoSendAfterVoiceRef.current = false;
                 stopListeningSession(true);
               }}
-              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] text-[11px] font-medium cursor-pointer"
+              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] text-[11px] font-medium cursor-pointer"
             >
-              Cancel
+              {t('common.cancel', 'Cancel')}
             </button>
           </div>
         </div>
@@ -2039,18 +2057,18 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 </div>
               )}
               <div className="max-w-[130px]">
-                <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
+                <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate" dir="ltr">
                   {att.name}
                 </p>
-                <p className="text-[10px] text-[var(--text-muted)]">
-                  {formatFileSize(att.size)}
+                <p className="text-[10px] text-[var(--text-secondary)]">
+                  <Bdi dir="ltr">{formatFileSize(att.size)}</Bdi>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => removeAttachment(att.id)}
-                className="absolute top-1 end-1 p-0.5 rounded-full hover:bg-rose-500 hover:text-white text-[var(--text-muted)] cursor-pointer"
-                aria-label={`Remove ${att.name}`}
+                className="absolute top-1 end-1 p-0.5 rounded-full hover:bg-rose-600 hover:text-white text-[var(--text-secondary)] cursor-pointer"
+                aria-label={t('assistant.removeAttachment', 'Remove attachment')}
               >
                 <X className="w-3 h-3" />
               </button>
@@ -2069,6 +2087,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       >
         <textarea
           ref={textareaRef}
+          dir="auto"
           rows={centered ? 2 : 1}
           value={
             isListening && interimTranscript
@@ -2086,10 +2105,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             }
           }}
           placeholder={t(
-            'hero.searchPlaceholder',
-            'Message PakLingo AI...'
+            'assistant.placeholder',
+            'Ask anything in {lang}...',
+            { lang: currentLanguage.nativeName }
           )}
-          className="keep-custom w-full min-h-[42px] max-h-[160px] bg-transparent border-0 px-1 py-1 text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-none focus:ring-0 resize-none leading-relaxed"
+          className="keep-custom w-full min-h-[42px] max-h-[160px] bg-transparent border-0 px-1 py-1 text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-none focus:ring-0 resize-none leading-relaxed text-start"
         />
 
         {/* Composer Bottom Controls */}
@@ -2099,8 +2119,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isBusy}
-              title="Attach Document (PDF, TXT, CSV, MD)"
-              aria-label="Attach document"
+              title={t('assistant.uploadFile', 'Attach Document')}
+              aria-label={t('assistant.uploadFile', 'Attach document')}
               className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
             >
               <Paperclip className="w-4 h-4" />
@@ -2110,8 +2130,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               type="button"
               onClick={() => imageInputRef.current?.click()}
               disabled={isBusy}
-              title="Attach Image (PNG, JPG, WebP)"
-              aria-label="Attach image"
+              title={t('assistant.uploadImage', 'Attach Image')}
+              aria-label={t('assistant.uploadImage', 'Attach image')}
               className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
             >
               <ImageIcon className="w-4 h-4" />
@@ -2121,8 +2141,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               type="button"
               onClick={toggleListening}
               disabled={isBusy || isTranscribingAudio}
-              title={isListening ? 'Stop Microphone' : 'Voice Input'}
-              aria-label={isListening ? 'Stop Microphone' : 'Start Microphone'}
+              title={isListening ? t('voice.stopSpeaking', 'Stop Microphone') : t('assistant.listenControl', 'Voice Input')}
+              aria-label={isListening ? t('voice.stopSpeaking', 'Stop Microphone') : t('assistant.listenControl', 'Voice Input')}
               className={`p-2 rounded-lg transition-colors cursor-pointer disabled:opacity-40 ${
                 isListening
                   ? 'bg-rose-600 text-white'
@@ -2135,9 +2155,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             <select
               value={speechLang}
               onChange={(e) => setSpeechLang(e.target.value as LanguageCode)}
-              aria-label="Voice input language"
+              aria-label={t('assistant.speechInputLabel', 'Voice input language')}
               title={activeSpeechOption.supportNote}
-              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer max-w-[130px] truncate"
+              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer max-w-[140px] truncate"
             >
               {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
                 <option key={opt.code} value={opt.code}>
@@ -2153,10 +2173,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 type="button"
                 onClick={abortOngoingOperations}
                 className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                title={t('assistant.stopGenerating', 'Stop Generating Response')}
+                title={t('assistant.stopGeneration', 'Stop Generating Response')}
               >
                 <Square className="w-3 h-3 fill-current" />
-                <span>{t('assistant.stopBtn', 'Stop')}</span>
+                <span>{t('voice.stopBtn', 'Stop')}</span>
               </button>
             ) : (
               <button
@@ -2164,7 +2184,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 disabled={(!input.trim() && attachments.length === 0) || isTranscribingAudio}
                 aria-label={t('common.send', 'Send Message')}
                 title={t('common.send', 'Send Message')}
-                className="h-8 w-8 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] disabled:opacity-35 text-[var(--button-primary-text)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                className="h-8 w-8 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--button-primary-text)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 <ArrowUp className="w-4 h-4" />
               </button>
@@ -2190,7 +2210,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         multiple
         onChange={handleImageUpload}
         className="hidden"
-        aria-label="Upload image attachment"
+        aria-label={t('assistant.uploadImage', 'Upload image attachment')}
       />
       <input
         ref={fileInputRef}
@@ -2199,20 +2219,20 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         multiple
         onChange={handleFileUpload}
         className="hidden"
-        aria-label="Upload document attachment"
+        aria-label={t('assistant.uploadFile', 'Upload document attachment')}
       />
 
       {/* Subtle Secondary Chat Controls Bar */}
       <div className="px-3 sm:px-6 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-          <span className="font-medium text-[var(--text-secondary)]">
+        <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <span className="font-medium text-[var(--text-primary)]">
             {currentLanguage.flag} {currentLanguage.nativeName}
           </span>
           {onSelectLanguage && (
             <select
               value={selectedLanguage}
               onChange={(e) => onSelectLanguage(e.target.value as LanguageCode)}
-              aria-label="Select AI response language"
+              aria-label={t('nav.selectLanguage', 'Select AI response language')}
               className="px-2 py-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
             >
               {SUPPORTED_LANGUAGES.map((lang) => (
@@ -2244,20 +2264,20 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]'
                 : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
-            title="Automatically read new AI responses aloud"
+            title={t('voiceSettings.autoPlayLabel', 'Automatically read new AI responses aloud')}
           >
             {autoReadAloud ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">
-              {autoReadAloud ? 'Auto-Read ON' : 'Auto-Read'}
+              {autoReadAloud ? t('assistant.autoReadOn', 'Auto-Read ON') : t('assistant.autoReadOff', 'Auto-Read')}
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsFullscreen((prev) => !prev)}
-            className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] cursor-pointer"
-            title={isFullscreen ? 'Exit Full-Screen' : 'Full-Screen Chat'}
-            aria-label={isFullscreen ? 'Exit Full-Screen' : 'Full-Screen Chat'}
+            className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            title={isFullscreen ? t('assistant.exitFullScreen', 'Exit Full-Screen') : t('assistant.fullScreen', 'Full-Screen Chat')}
+            aria-label={isFullscreen ? t('assistant.exitFullScreen', 'Exit Full-Screen') : t('assistant.fullScreen', 'Full-Screen Chat')}
           >
             {isFullscreen ? (
               <Minimize2 className="w-3.5 h-3.5" />
@@ -2270,9 +2290,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
       {/* Voice Notice Banner */}
       {(voiceNotice || voiceStatusNote) && (
-        <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 text-amber-900 dark:text-amber-200 text-xs flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
             <span>{voiceStatusNote || voiceNotice}</span>
           </div>
           <button
@@ -2282,7 +2302,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               clearVoiceNotice();
             }}
             className="p-1 rounded hover:bg-amber-500/20 cursor-pointer"
-            aria-label="Dismiss voice notice"
+            aria-label={t('common.close', 'Dismiss notice')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -2297,15 +2317,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
             <div className="space-y-1.5">
               <h2 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight text-balance">
-                How can I help you today?
+                {t('welcome.title', 'Your AI. Your Language. Your World.')}
               </h2>
-              <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
-                Your intelligent assistant for learning, information and everyday tasks.
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
+                {t('welcome.subtitle', 'Explore knowledge, communicate freely and solve everyday challenges with PakLingo AI.')}
               </p>
             </div>
 
             {error && (
-              <div className="w-full p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-between gap-3 text-start">
+              <div className="w-full p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between gap-3 text-start">
                 <div className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{error}</span>
@@ -2313,7 +2333,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 <button
                   type="button"
                   onClick={() => setError(null)}
-                  aria-label="Dismiss error"
+                  aria-label={t('common.close', 'Dismiss error')}
                   className="p-1 rounded hover:bg-rose-500/20 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -2322,9 +2342,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             )}
 
             {isTranscribingAudio && (
-              <div className="w-full p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center justify-center gap-2">
+              <div className="w-full p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-2">
                 <RefreshCw className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
-                <span>Transcribing your audio...</span>
+                <span>{t('assistant.transcribing', 'Transcribing your audio...')}</span>
               </div>
             )}
 
@@ -2337,7 +2357,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                   key={chip.label}
                   type="button"
                   onClick={chip.action}
-                  className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-border)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-border)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
                 >
                   {chip.label}
                 </button>
@@ -2423,10 +2443,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                               {editingMsgId === m.id ? (
                                 <div className="space-y-2">
                                   <textarea
+                                    dir="auto"
                                     value={editingText}
                                     onChange={(e) => setEditingText(e.target.value)}
                                     rows={2}
-                                    className="keep-custom w-full rounded-lg bg-black/20 border border-white/25 px-3 py-2 text-xs text-[var(--button-primary-text)] focus:outline-none resize-none"
+                                    className="keep-custom w-full rounded-lg bg-black/20 border border-white/25 px-3 py-2 text-xs text-[var(--button-primary-text)] focus:outline-none resize-none text-start"
                                   />
                                   <div className="flex items-center justify-end gap-2">
                                     <button
@@ -2445,20 +2466,20 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                                       disabled={!editingText.trim() || isBusy}
                                       className="px-3 py-1 rounded bg-white text-neutral-900 text-xs font-semibold cursor-pointer disabled:opacity-40"
                                     >
-                                      {t('assistant.saveAndSend', 'Save & Send')}
+                                      {t('common.send', 'Save & Send')}
                                     </button>
                                   </div>
                                 </div>
                               ) : (
-                                <p className="whitespace-pre-wrap break-words leading-relaxed">
+                                <p className="whitespace-pre-wrap break-words leading-relaxed text-start bidi-auto">
                                   {m.text}
                                 </p>
                               )}
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-end gap-2 text-[11px] text-[var(--text-muted)] px-1">
-                            <span>{m.timestamp}</span>
+                          <div className="flex items-center justify-end gap-2 text-[11px] text-[var(--text-secondary)] px-1">
+                            <Bdi dir="ltr">{m.timestamp}</Bdi>
                             <button
                               type="button"
                               onClick={() => {
@@ -2478,17 +2499,18 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                               className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
                             >
                               <CornerUpRight
-                                className={`w-3 h-3 ${isThisMessageResending ? 'animate-bounce' : ''}`}
+                                className={`w-3 h-3 rtl:rotate-180 ${isThisMessageResending ? 'animate-bounce' : ''}`}
                               />
                               <span>{t('assistant.resend', 'Resend')}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleCopy(m.text, m.id)}
+                              aria-label={t('common.copy', 'Copy')}
                               className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
                             >
                               {copiedId === m.id ? (
-                                <Check className="w-3 h-3 text-emerald-500 keep-emerald" />
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 keep-emerald" />
                               ) : (
                                 <Copy className="w-3 h-3" />
                               )}
@@ -2506,18 +2528,18 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                       <div className="flex-1 min-w-0 space-y-2">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span className="font-semibold text-[var(--text-primary)]">
-                            PakLingo AI
+                            {t('brand.name', 'PakLingo AI')}
                           </span>
-                          <span className="text-[11px] text-[var(--text-muted)]">
-                            {detectedLangLabel} • {m.timestamp}
+                          <span className="text-[11px] text-[var(--text-secondary)]">
+                            <Bdi dir="auto">{detectedLangLabel}</Bdi> • <Bdi dir="ltr">{m.timestamp}</Bdi>
                           </span>
                           {isThisMessageActive && (
-                            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 keep-emerald">
+                            <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 keep-emerald">
                               {isLoadingAudio
-                                ? 'Preparing voice...'
+                                ? t('assistant.preparingVoice', 'Preparing voice...')
                                 : isPaused
-                                ? 'Paused'
-                                : 'Speaking'}
+                                ? t('assistant.pausedLabel', 'Paused')
+                                : t('assistant.speakingLabel', 'Speaking')}
                             </span>
                           )}
                         </div>
@@ -2525,8 +2547,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                         <div
                           dir={msgIsRTL ? 'rtl' : 'ltr'}
                           className={`${
-                            msgIsRTL ? 'text-right leading-[1.95]' : 'text-left leading-relaxed'
-                          } text-sm text-[var(--text-primary)] break-words overflow-hidden`}
+                            msgIsRTL ? 'leading-[1.95]' : 'leading-relaxed'
+                          } text-start text-sm text-[var(--text-primary)] break-words overflow-hidden`}
                         >
                           <FormattedMarkdown content={m.text} isRTL={msgIsRTL} />
 
@@ -2559,16 +2581,16 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                         </div>
 
                         {/* AI Response Actions */}
-                        <div className="flex flex-wrap items-center gap-1 pt-1 text-[11px] text-[var(--text-muted)]">
+                        <div className="flex flex-wrap items-center gap-1 pt-1 text-[11px] text-[var(--text-secondary)]">
                           <button
                             type="button"
                             onClick={() => handleCopy(m.text, m.id)}
                             className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            title={t('translator.copy', 'Copy response')}
+                            title={t('assistant.copyResponse', 'Copy response')}
                           >
                             {copiedId === m.id ? (
                               <>
-                                <Check className="w-3.5 h-3.5 text-emerald-500 keep-emerald" />
+                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 keep-emerald" />
                                 <span>{t('common.copied', 'Copied')}</span>
                               </>
                             ) : (
@@ -2610,11 +2632,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                             }
                             className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
                               feedback === 'up'
-                                ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 keep-emerald'
+                                ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 keep-emerald'
                                 : 'hover:text-[var(--text-primary)]'
                             }`}
-                            title="Helpful"
-                            aria-label="Mark response helpful"
+                            title={t('assistant.helpful', 'Helpful')}
+                            aria-label={t('assistant.helpful', 'Mark response helpful')}
                           >
                             <ThumbsUp className="w-3.5 h-3.5" />
                           </button>
@@ -2629,11 +2651,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                             }
                             className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
                               feedback === 'down'
-                                ? 'text-rose-600 dark:text-rose-400 bg-rose-500/10'
+                                ? 'text-rose-700 dark:text-rose-400 bg-rose-500/10'
                                 : 'hover:text-[var(--text-primary)]'
                             }`}
-                            title="Not helpful"
-                            aria-label="Mark response not helpful"
+                            title={t('assistant.notHelpful', 'Not helpful')}
+                            aria-label={t('assistant.notHelpful', 'Mark response not helpful')}
                           >
                             <ThumbsDown className="w-3.5 h-3.5" />
                           </button>
@@ -2643,7 +2665,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                               type="button"
                               onClick={() => handleListenMessage(m)}
                               className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                              title={`Listen in ${detectedLangLabel}`}
+                              title={t('assistant.speakMessage', 'Listen to response')}
                             >
                               <Volume2 className="w-3.5 h-3.5" />
                               <span>{t('translator.listen', 'Listen')}</span>
@@ -2657,11 +2679,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                                 className="px-2 py-1 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-text)] inline-flex items-center gap-1 cursor-pointer"
                               >
                                 {isPaused ? (
-                                  <Play className="w-3.5 h-3.5" />
+                                  <Play className="w-3.5 h-3.5 rtl:rotate-180" />
                                 ) : (
                                   <Pause className="w-3.5 h-3.5" />
                                 )}
-                                <span>{isPaused ? 'Resume' : 'Pause'}</span>
+                                <span>{isPaused ? t('assistant.resumeSpeaking', 'Resume') : t('assistant.pauseSpeaking', 'Pause')}</span>
                               </button>
                               <button
                                 type="button"
@@ -2669,7 +2691,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                                 className="px-2 py-1 rounded-md bg-rose-600 text-white inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Square className="w-3 h-3 fill-current" />
-                                <span>Stop</span>
+                                <span>{t('voice.stopBtn', 'Stop')}</span>
                               </button>
                             </>
                           )}
@@ -2678,8 +2700,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                             type="button"
                             onClick={() => handleReplayMessage(m)}
                             className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                            title="Replay audio"
-                            aria-label="Replay audio"
+                            title={t('voice.replayBtn', 'Replay audio')}
+                            aria-label={t('voice.replayBtn', 'Replay audio')}
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                           </button>
@@ -2689,17 +2711,17 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                             onClick={() => handleSaveResponseToLibrary(m, idx)}
                             disabled={isSavedToLib}
                             className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
-                            title={isSavedToLib ? 'Saved to Library' : 'Save to Library'}
+                            title={isSavedToLib ? t('assistant.saved', 'Saved to Library') : t('assistant.saveToLibrary', 'Save to Library')}
                           >
                             {isSavedToLib ? (
                               <>
-                                <Check className="w-3.5 h-3.5 text-emerald-500 keep-emerald" />
-                                <span>Saved</span>
+                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 keep-emerald" />
+                                <span>{t('assistant.saved', 'Saved')}</span>
                               </>
                             ) : (
                               <>
                                 <BookmarkPlus className="w-3.5 h-3.5" />
-                                <span>Save</span>
+                                <span>{t('assistant.saveToLibrary', 'Save')}</span>
                               </>
                             )}
                           </button>
@@ -2721,8 +2743,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>
                               {visibleVisuals[m.id]
-                                ? t('visual.hideVisual', 'Hide Visual')
-                                : t('visual.viewVisual', 'Visual')}
+                                ? t('common.close', 'Hide Visual')
+                                : t('visual.diagramTitle', 'Visual')}
                             </span>
                           </button>
                         </div>
@@ -2734,12 +2756,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               {isLoading && !regeneratingId && (
                 <div className="flex items-start gap-3 sm:gap-4">
                   <PakLingoMark size="sm" className="mt-0.5 shrink-0" />
-                  <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center gap-2">
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-primary)] flex items-center gap-2">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent-text)]" />
                     <span>
-                      {t('common.loading', 'Generating response in {lang}...', {
-                        lang: currentLanguage.name,
-                      })}
+                      {t('common.generating', 'Generating...')}
                     </span>
                   </div>
                 </div>
@@ -2747,20 +2767,20 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
               {isTranscribingAudio && (
                 <div className="flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-rose-500/15 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
                     <Mic className="w-4 h-4 animate-pulse" />
                   </div>
-                  <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center gap-2">
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-500" />
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-primary)] flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-600" />
                     <span>
-                      Transcribing your spoken {activeSpeechOption.label} audio...
+                      {t('assistant.transcribing', 'Transcribing speech...')}
                     </span>
                   </div>
                 </div>
               )}
 
               {error && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-between gap-3">
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{error}</span>
@@ -2769,7 +2789,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                     type="button"
                     onClick={() => setError(null)}
                     className="p-1 rounded hover:bg-rose-500/20 cursor-pointer"
-                    aria-label="Dismiss error"
+                    aria-label={t('common.close', 'Dismiss error')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>

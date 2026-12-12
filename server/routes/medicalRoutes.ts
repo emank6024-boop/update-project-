@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
+import { getGemini, callWithCandidateModels, getFastModelConfig, sendGeminiError } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
@@ -23,7 +23,11 @@ medicalRouter.post('/api/medical/ask', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo AI Medical Assistant providing public health education for Pakistani citizens.
@@ -53,10 +57,14 @@ ${getMedicalLanguageInstruction(language)}`;
     if (answer) {
       return res.json({ answer, text: answer, guidance: answer });
     }
-    return res.status(503).json({ error: 'Unable to process health question right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for your health question. Please retry.',
+    });
   } catch (err: any) {
     console.error('Medical Ask Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to process health question right now.' });
+    return sendGeminiError(res, err, 'Medical health question');
   }
 });
 
@@ -69,7 +77,11 @@ medicalRouter.post('/api/medical/symptoms', async (req: Request, res: Response) 
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo AI Medical Assistant specializing in symptom education and triage awareness for Pakistani citizens.
@@ -94,7 +106,7 @@ ${getMedicalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       22000
     );
@@ -102,10 +114,14 @@ ${getMedicalLanguageInstruction(language)}`;
     if (result) {
       return res.json({ result, triageResult: result, guidance: result, text: result, explanation: result });
     }
-    return res.status(503).json({ error: 'Unable to analyze symptoms right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for symptom analysis. Please retry.',
+    });
   } catch (err: any) {
     console.error('Medical Symptoms Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to analyze symptoms right now.' });
+    return sendGeminiError(res, err, 'Symptom analysis');
   }
 });
 
@@ -118,7 +134,11 @@ medicalRouter.post('/api/medical/triage', async (req: Request, res: Response) =>
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Medical Assistant, providing general health education and awareness for citizens in Pakistan.
@@ -138,7 +158,7 @@ ${getMedicalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       20000
     );
@@ -146,9 +166,14 @@ ${getMedicalLanguageInstruction(language)}`;
     if (triageResult) {
       return res.json({ triageResult, result: triageResult });
     }
-    return res.status(503).json({ error: 'Unable to analyze health symptoms right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for health triage. Please retry.',
+    });
   } catch (err: any) {
-    return res.status(503).json({ error: 'Unable to analyze health symptoms right now.' });
+    console.error('Medical Triage Error:', err?.message || err);
+    return sendGeminiError(res, err, 'Medical triage');
   }
 });
 
@@ -161,7 +186,11 @@ medicalRouter.post('/api/medical/medicine-info', async (req: Request, res: Respo
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo AI Medical Assistant providing educational drug information for medicines in Pakistan.
@@ -186,7 +215,7 @@ ${getMedicalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       22000
     );
@@ -194,10 +223,14 @@ ${getMedicalLanguageInstruction(language)}`;
     if (info) {
       return res.json({ info, text: info });
     }
-    return res.status(503).json({ error: 'Unable to fetch medicine information right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for medicine lookup. Please retry.',
+    });
   } catch (err: any) {
     console.error('Medicine Info Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to fetch medicine information right now.' });
+    return sendGeminiError(res, err, 'Medicine information lookup');
   }
 });
 
@@ -210,7 +243,11 @@ medicalRouter.post('/api/medical/prescription', async (req: Request, res: Respon
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Medical Prescription Reading Assistant.
@@ -256,7 +293,7 @@ ${getMedicalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       25000
     );
@@ -264,10 +301,14 @@ ${getMedicalLanguageInstruction(language)}`;
     if (explanation) {
       return res.json({ explanation });
     }
-    return res.status(503).json({ error: 'Unable to explain prescription right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for prescription analysis. Please retry.',
+    });
   } catch (err: any) {
     console.error('Prescription Explain Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to explain prescription right now.' });
+    return sendGeminiError(res, err, 'Prescription explanation');
   }
 });
 
@@ -276,7 +317,11 @@ medicalRouter.post('/api/medical/preventive', async (req: Request, res: Response
   const { topic, question, language = 'en' } = req.body;
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Preventive Health Specialist for Pakistan.
@@ -298,7 +343,7 @@ ${getMedicalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       22000
     );
@@ -306,10 +351,14 @@ ${getMedicalLanguageInstruction(language)}`;
     if (guidance) {
       return res.json({ guidance });
     }
-    return res.status(503).json({ error: 'Unable to generate preventive health guidance right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for preventive health guidance. Please retry.',
+    });
   } catch (err: any) {
     console.error('Preventive Health Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to generate preventive health guidance right now.' });
+    return sendGeminiError(res, err, 'Preventive health guidance');
   }
 });
 
@@ -322,7 +371,11 @@ medicalRouter.post('/api/medical/report', async (req: Request, res: Response) =>
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Medical Report Education Assistant for patients in Pakistan.
@@ -369,7 +422,7 @@ ${getMedicalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       25000
     );
@@ -378,9 +431,13 @@ ${getMedicalLanguageInstruction(language)}`;
     if (explanation) {
       return res.json({ explanation, text: explanation });
     }
-    return res.status(503).json({ error: 'Unable to explain medical report right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for medical report analysis. Please retry.',
+    });
   } catch (err: any) {
     console.error('Medical Report Explain Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to explain medical report right now.' });
+    return sendGeminiError(res, err, 'Medical report analysis');
   }
 });

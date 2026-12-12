@@ -31,6 +31,7 @@ import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { FacultyResource, getAuthHeaders, workspaceService } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi } from '../../utils/bidi';
 
 interface FacultyDashboardProps {
   onSelectPage: (page: PageId) => void;
@@ -99,28 +100,31 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
     return (
       <div className="w-full py-12 flex items-center justify-center" dir={isRTL ? 'rtl' : 'ltr'}>
         <div className="max-w-md w-full p-8 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-700 dark:text-amber-400 flex items-center justify-center mx-auto">
             <Lock className="w-7 h-7" />
           </div>
           <h2 className="text-lg font-extrabold text-[var(--text-primary)]">
-            Faculty Authoring Studio Restricted
+            {t('faculty.restrictedTitle', 'Faculty Authoring Studio Restricted')}
           </h2>
           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            Curriculum authoring, exam question bank generation, and grading rubrics are restricted to verified Faculty and Admin accounts.
+            {t(
+              'faculty.restrictedDesc',
+              'Curriculum authoring, exam question bank generation, and grading rubrics are restricted to verified Faculty and Admin accounts.'
+            )}
           </p>
           <button
             type="button"
             onClick={() => onSelectPage('student')}
             className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
           >
-            Return to Student Portal
+            {t('faculty.returnStudentBtn', 'Return to Student Portal')}
           </button>
         </div>
       </div>
     );
   }
 
-  const facultyName = user?.name || 'Educator';
+  const facultyName = user?.name || t('sidebar.roleFaculty', 'Faculty');
 
   const uniqueSubjectsCount = new Set(savedResources.map((r) => r.subject)).size;
   const lessonPlansCount = savedResources.filter((r) => r.toolType === 'lesson-plan').length;
@@ -130,28 +134,30 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
 
   const facultyStats = [
     {
-      label: t('faculty.savedLibrary', 'Saved Resources'),
+      label: t('faculty.savedLibrary', 'Saved Faculty Library'),
       value: `${savedResources.length}`,
       icon: BookOpen,
-      color: 'bg-emerald-500/10 text-emerald-600',
+      color: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
     },
     {
-      label: t('faculty.lessonPlans', 'Saved Lesson Plans'),
+      label: t('faculty.lessonPlans', 'Curriculum Plans'),
       value: `${lessonPlansCount}`,
       icon: Layers,
-      color: 'bg-blue-500/10 text-blue-600',
+      color: 'bg-blue-500/10 text-blue-700 dark:text-blue-400',
     },
     {
-      label: t('faculty.questionBank', 'Rubrics & Exams'),
+      label: t('faculty.questionBank', 'Exam Questions'),
       value: `${assessmentsCount}`,
       icon: ClipboardList,
-      color: 'bg-purple-500/10 text-purple-600',
+      color: 'bg-purple-500/10 text-purple-700 dark:text-purple-400',
     },
     {
       label: t('faculty.languagesSupported', 'Classroom Languages'),
-      value: `${SUPPORTED_LANGUAGES.length} Supported${uniqueSubjectsCount ? ` • ${uniqueSubjectsCount} Subjects` : ''}`,
+      value: `${SUPPORTED_LANGUAGES.length} ${t('faculty.supportedLabel', 'Supported')}${
+        uniqueSubjectsCount ? ` • ${uniqueSubjectsCount} ${t('faculty.subjectsLabel', 'Subjects')}` : ''
+      }`,
       icon: Presentation,
-      color: 'bg-amber-500/10 text-amber-600',
+      color: 'bg-amber-500/10 text-amber-700 dark:text-amber-400',
     },
   ];
 
@@ -180,7 +186,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || data.message || 'Faculty resource generation failed.');
+        throw new Error(data.message || data.error || t('common.error', 'Faculty resource generation failed.'));
       }
 
       setGeneratedTitle(data.title || `${subject}: ${topic.trim()}`);
@@ -191,7 +197,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         summary: `${toolType}: ${subject} — ${topic.trim()}`.slice(0, 80),
       });
     } catch (err: any) {
-      setError(err.message || 'Could not generate curriculum resource right now.');
+      setError(err.message || t('common.error', 'Could not generate curriculum resource right now.'));
     } finally {
       setIsGenerating(false);
     }
@@ -211,9 +217,9 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         content: generatedOutput,
       });
       setSavedResources((prev) => [resource, ...prev.filter((r) => r.id !== resource.id)]);
-      setSaveFeedback('Saved to Faculty Library');
+      setSaveFeedback(t('faculty.savedFeedback', 'Saved to Faculty Library'));
     } catch (err: any) {
-      setError(err.message || 'Failed to save faculty resource.');
+      setError(err.message || t('common.error', 'Failed to save faculty resource.'));
     } finally {
       setIsSaving(false);
     }
@@ -224,7 +230,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
       await workspaceService.deleteFacultyResource(id);
       setSavedResources((prev) => prev.filter((r) => r.id !== id));
     } catch (err: any) {
-      setError(err.message || 'Failed to delete saved resource.');
+      setError(err.message || t('common.error', 'Failed to delete saved resource.'));
     }
   };
 
@@ -249,12 +255,14 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   };
 
   const toolTabs: Array<{ id: FacultyToolType; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'lesson-plan', label: t('faculty.tabLessonPlan', 'Lesson Plan'), icon: Layers },
-    { id: 'rubric', label: t('faculty.tabRubric', 'Grading Rubric'), icon: FileSpreadsheet },
-    { id: 'question-bank', label: t('faculty.tabQuestionBank', 'Exam Question Bank'), icon: ClipboardList },
-    { id: 'lecture-outline', label: 'Lecture Outline', icon: Presentation },
-    { id: 'assignment', label: 'Assignment Sheet', icon: FileText },
+    { id: 'lesson-plan', label: t('faculty.tabLessonPlan', 'Lesson Plan Generator'), icon: Layers },
+    { id: 'rubric', label: t('faculty.tabRubric', 'Rubric & Assessment Maker'), icon: FileSpreadsheet },
+    { id: 'question-bank', label: t('faculty.tabQuestionBank', 'Board Exam Question Bank'), icon: ClipboardList },
+    { id: 'lecture-outline', label: t('faculty.tabLecture', 'Lecture Outline'), icon: Presentation },
+    { id: 'assignment', label: t('faculty.tabAssignment', 'Assignment Sheet'), icon: FileText },
   ];
+
+  const activeToolLabel = toolTabs.find((x) => x.id === toolType)?.label || '';
 
   return (
     <div className="w-full space-y-6 py-2" dir={isRTL ? 'rtl' : 'ltr'}>
@@ -267,9 +275,9 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)]">
-                {t('faculty.welcome', 'Faculty & Educator Lesson Plan Studio')}
+                {t('faculty.welcome', 'Teacher & Faculty')}
               </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[10px] font-bold">
                 <Sparkles className="w-3 h-3" />
                 <span>
                   {facultyName} • {currentLanguage.nativeName}
@@ -279,7 +287,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
               {t(
                 'faculty.subtitle',
-                'Curriculum authoring, exam question banks, grading rubrics, and saved faculty library in Pakistani languages'
+                'Curriculum authoring, lesson plan generation, and assessment tools for educators'
               )}
             </p>
           </div>
@@ -290,9 +298,9 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
           onClick={() => onSelectPage('student')}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-[var(--text-primary)] text-xs font-semibold shadow-xs transition-all cursor-pointer shrink-0"
         >
-          <GraduationCap className="w-4 h-4 text-emerald-600" />
+          <GraduationCap className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
           <span>{t('faculty.switchStudent', 'View Student Portal')}</span>
-          <ArrowRight className={`w-3.5 h-3.5 ${isRTL ? 'rotate-180' : ''}`} />
+          <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
         </button>
       </div>
 
@@ -337,7 +345,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
                 toolType === tab.id
                   ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
+                  : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -348,17 +356,17 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
       </div>
 
       {error && (
-        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center justify-between gap-2">
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs font-medium flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
+            <span dir="auto">{error}</span>
           </div>
           <button
             type="button"
             onClick={handleGenerate}
             className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
           >
-            Retry
+            {t('common.retry', 'Retry')}
           </button>
         </div>
       )}
@@ -368,7 +376,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         <div className="lg:col-span-4 space-y-5">
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
-              Configure {toolTabs.find((x) => x.id === toolType)?.label}
+              {t('faculty.configureTool', 'Configure {tool}', { tool: activeToolLabel })}
             </h3>
 
             <div className="space-y-1.5">
@@ -380,45 +388,47 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                 onChange={(e) => setSubject(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-indigo-500"
               >
-                <option value="Physics">Physics</option>
-                <option value="Mathematics">Mathematics</option>
-                <option value="Chemistry">Chemistry</option>
-                <option value="Biology">Biology</option>
-                <option value="Computer Science">Computer Science</option>
-                <option value="Pakistan Studies">Pakistan Studies</option>
-                <option value="English Language">English Language</option>
-                <option value="Urdu Adab">Urdu Adab</option>
+                <option value="Physics">{t('teacher.physics', 'Physics')}</option>
+                <option value="Mathematics">{t('teacher.math', 'Mathematics')}</option>
+                <option value="Chemistry">{t('teacher.chemistry', 'Chemistry')}</option>
+                <option value="Biology">{t('teacher.biology', 'Biology')}</option>
+                <option value="Computer Science">{t('teacher.computer', 'Computer Science')}</option>
+                <option value="Pakistan Studies">{t('student.pakStudies', 'Pakistan Studies')}</option>
+                <option value="English Language">{t('teacher.english', 'English')}</option>
+                <option value="Urdu Adab">{t('teacher.urdu', 'Urdu')}</option>
               </select>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                  {t('faculty.classLevel', 'Target Class')}
+                  {t('faculty.classLevel', 'Target Class / Board')}
                 </label>
                 <select
                   value={targetClass}
                   onChange={(e) => setTargetClass(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium"
                 >
-                  <option value="Class 9 (Matric Part 1)">Class 9 (Matric 1)</option>
-                  <option value="Class 10 (Matric Part 2)">Class 10 (Matric 2)</option>
-                  <option value="Class 11 (FSc / ICS Part 1)">Class 11 (FSc 1)</option>
-                  <option value="Class 12 (FSc / ICS Part 2)">Class 12 (FSc 2)</option>
-                  <option value="University Undergraduate">University</option>
+                  <option value="Class 9 (Matric Part 1)">{t('teacher.grade9', 'Class 9 (Matric Part 1)')}</option>
+                  <option value="Class 10 (Matric Part 2)">{t('teacher.grade10', 'Class 10 (Matric Part 2)')}</option>
+                  <option value="Class 11 (FSc / ICS Part 1)">{t('teacher.grade11', 'Class 11 (FSc Part 1)')}</option>
+                  <option value="Class 12 (FSc / ICS Part 2)">{t('teacher.grade12', 'Class 12 (FSc Part 2)')}</option>
+                  <option value="University Undergraduate">{t('teacher.gradeUni', 'University / O & A Levels')}</option>
                 </select>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-[var(--text-secondary)]">Difficulty</label>
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                  {t('faculty.difficultyLabel', 'Difficulty Level')}
+                </label>
                 <select
                   value={difficulty}
                   onChange={(e) => setDifficulty(e.target.value as any)}
                   className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium"
                 >
-                  <option value="Beginner">Beginner</option>
-                  <option value="Intermediate">Intermediate</option>
-                  <option value="Advanced">Advanced</option>
+                  <option value="Beginner">{t('teacher.diffEasy', 'Foundational')}</option>
+                  <option value="Intermediate">{t('teacher.diffMedium', 'Board Standard')}</option>
+                  <option value="Advanced">{t('teacher.diffHard', 'Challenge / Conceptual')}</option>
                 </select>
               </div>
             </div>
@@ -426,10 +436,11 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             {toolType === 'question-bank' && (
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                  MCQs Count
+                  {t('faculty.mcqCountLabel', 'MCQs Count')}
                 </label>
                 <input
                   type="number"
+                  dir="ltr"
                   min={2}
                   max={20}
                   value={questionCount}
@@ -446,16 +457,18 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               <div className="flex items-center gap-2">
                 <input
                   type="text"
+                  dir="auto"
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleGenerate()}
-                  placeholder="e.g., Electromagnetic Induction, Cell Division, Quadratic Formula"
-                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-indigo-500"
+                  placeholder={t('faculty.topicPlaceholder', 'e.g., Electromagnetic Induction, Cell Division, Quadratic Formula')}
+                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] font-medium focus:outline-none focus:border-indigo-500"
                 />
                 <button
                   type="button"
                   onClick={toggleListening}
                   disabled={isTranscribing}
+                  aria-label={t('assistant.listenControl', 'Voice Input')}
                   className={`px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border shrink-0 ${
                     isListening
                       ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
@@ -467,7 +480,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                   ) : isTranscribing ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Mic className="w-3.5 h-3.5 text-indigo-600" />
+                    <Mic className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-400" />
                   )}
                 </button>
               </div>
@@ -475,14 +488,15 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-[var(--text-secondary)]">
-                Instructor Notes / Classroom Requirements (Optional)
+                {t('faculty.notesLabel', 'Instructor Notes / Classroom Requirements (Optional)')}
               </label>
               <textarea
                 rows={2}
+                dir="auto"
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
-                placeholder="e.g., Include lab activity, FBISE SLO tags, or Urdu key terms..."
-                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] resize-none"
+                placeholder={t('faculty.notesPlaceholder', 'e.g., Include lab activity, FBISE SLO tags, or Urdu key terms...')}
+                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] resize-none"
               />
             </div>
 
@@ -495,12 +509,12 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               {isGenerating ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{t('faculty.generating', 'Generating Curriculum Material...')}</span>
+                  <span>{t('faculty.authoring', 'Authoring curriculum material...')}</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>{t('faculty.generateBtn', 'Generate Curriculum Resource')}</span>
+                  <span>{t('faculty.generateBtn', 'Generate Material')}</span>
                 </>
               )}
             </button>
@@ -509,26 +523,26 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
           {/* Saved Faculty Library */}
           <div className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                Saved Faculty Library ({savedResources.length})
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                {t('faculty.savedLibrary', 'Saved Faculty Library')} (<Bdi dir="ltr">{savedResources.length}</Bdi>)
               </h3>
               <button
                 type="button"
                 onClick={loadFacultyLibrary}
                 disabled={isLoadingLibrary}
-                className="text-xs text-indigo-600 hover:underline cursor-pointer flex items-center gap-1"
+                className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 hover:underline cursor-pointer flex items-center gap-1"
               >
                 <RefreshCw className={`w-3 h-3 ${isLoadingLibrary ? 'animate-spin' : ''}`} />
-                Refresh
+                <span>{t('faculty.refreshBtn', 'Refresh')}</span>
               </button>
             </div>
 
             {savedResources.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)] py-4 text-center">
-                Generated materials you save will appear here for reuse and export.
+              <p className="text-xs text-[var(--text-secondary)] py-4 text-center">
+                {t('faculty.emptyLibrary', 'Generated materials you save will appear here for reuse and export.')}
               </p>
             ) : (
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-72 overflow-y-auto pe-1">
                 {savedResources.map((res) => (
                   <div
                     key={res.id}
@@ -541,22 +555,23 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                         setGeneratedOutput(res.content);
                         setSubject(res.subject);
                         setTargetClass(res.grade);
-                        setSaveFeedback('Loaded from Faculty Library');
+                        setSaveFeedback(t('faculty.loadedFeedback', 'Loaded from Faculty Library'));
                       }}
                       className="flex-1 min-w-0 text-start cursor-pointer"
                     >
-                      <span className="text-xs font-bold text-[var(--text-primary)] block truncate">
+                      <span className="text-xs font-bold text-[var(--text-primary)] block truncate" dir="auto">
                         {res.title}
                       </span>
-                      <span className="text-[10px] text-[var(--text-muted)] block">
+                      <span className="text-[10px] text-[var(--text-secondary)] block">
                         {res.toolType} • {res.subject} • {res.grade}
                       </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteResource(res.id)}
-                      className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
-                      title="Delete resource"
+                      className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                      title={t('faculty.deleteResource', 'Delete resource')}
+                      aria-label={t('faculty.deleteResource', 'Delete resource')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -571,20 +586,20 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         <div className="lg:col-span-8 p-6 sm:p-7 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
             <div>
-              <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
+              <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]" dir="auto">
                 {generatedTitle || t('faculty.outputHeading', 'Curriculum Output & Teaching Resource')} (
                 {currentLanguage.nativeName})
               </h3>
               {saveFeedback && (
-                <span className="text-[11px] font-semibold text-emerald-600 inline-flex items-center gap-1 mt-0.5">
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 mt-0.5">
                   <BookmarkCheck className="w-3.5 h-3.5" />
-                  {saveFeedback}
+                  <span>{saveFeedback}</span>
                 </span>
               )}
             </div>
             {generatedOutput && (
               <div className="flex flex-wrap items-center gap-2">
-                <AudioControlBar text={generatedOutput} language={selectedLanguage} label="Listen" />
+                <AudioControlBar text={generatedOutput} language={selectedLanguage} label={t('voice.play', 'Listen')} />
                 <button
                   type="button"
                   onClick={handleSaveToLibrary}
@@ -592,22 +607,22 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
                   className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" />
-                  <span>{isSaving ? 'Saving...' : 'Save'}</span>
+                  <span>{isSaving ? t('faculty.saving', 'Saving...') : t('visual.save', 'Save')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleDownloadMarkdown}
-                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Export .md</span>
+                  <span>{t('faculty.exportMd', 'Export .md')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer flex items-center gap-1.5"
+                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer flex items-center gap-1.5"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied ? t('common.copied', 'Copied!') : t('common.copy', 'Copy')}</span>
                 </button>
               </div>
@@ -616,9 +631,9 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
 
           {isGenerating ? (
             <div className="py-20 text-center space-y-3">
-              <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto" />
+              <Loader2 className="w-8 h-8 animate-spin text-indigo-700 dark:text-indigo-400 mx-auto" />
               <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                Authoring {toolType} for {subject} ({targetClass})...
+                {t('faculty.authoring', 'Authoring curriculum material...')} ({activeToolLabel} • {subject})
               </p>
             </div>
           ) : generatedOutput ? (
@@ -627,11 +642,11 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             </div>
           ) : (
             <div className="py-20 text-center space-y-3">
-              <Presentation className="w-10 h-10 text-[var(--text-muted)] mx-auto opacity-40" />
-              <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
+              <Presentation className="w-10 h-10 text-[var(--text-secondary)] mx-auto opacity-50" />
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto">
                 {t(
                   'faculty.emptyPrompt',
-                  'Select a tool, subject, and curriculum topic to generate structured lesson plans, rubrics, lecture outlines, assignments, and board-style exam banks.'
+                  'Select a subject and enter your classroom chapter to produce lesson plans, rubrics, and SLO questions in Urdu and English.'
                 )}
               </p>
             </div>

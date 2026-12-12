@@ -31,6 +31,7 @@ import { SUPPORTED_LANGUAGES } from '../../data/languages';
 import { useLanguage } from '../../context/LanguageContext';
 import { getLanguageBCP47 } from '../../i18n';
 import { PakLingoLogo } from '../PakLingoLogo';
+import { Bdi } from '../../utils/bidi';
 
 interface HomeProps {
   onSelectPage: (page: PageId) => void;
@@ -97,7 +98,7 @@ export const Home: React.FC<HomeProps> = ({
 
   const startHeroCloudRecording = useCallback(async () => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setSearchNotice('Microphone access is not supported in this browser.');
+      setSearchNotice(t('assistant.voiceError', 'Voice recognition error. Please try again or type your message.'));
       return;
     }
     try {
@@ -141,15 +142,17 @@ export const Home: React.FC<HomeProps> = ({
               language: selectedLanguage,
             }),
           });
-          const data = await res.json();
-          if (res.ok && data.transcript?.trim()) {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setSearchNotice(data.message || data.error || t('assistant.voiceError', 'Voice recognition error.'));
+          } else if (data.transcript?.trim()) {
             setSearchQuery((prev) => `${prev ? prev + ' ' : ''}${data.transcript.trim()}`);
             setSearchNotice(null);
           } else {
-            setSearchNotice('Could not detect clear speech. Please try again or type your query.');
+            setSearchNotice(t('assistant.noSpeechDetected', 'No speech detected. Please speak clearly.'));
           }
         } catch {
-          setSearchNotice('Voice transcription failed. Please type your query.');
+          setSearchNotice(t('assistant.voiceError', 'Voice recognition error. Please try again or type your message.'));
         } finally {
           setIsTranscribing(false);
         }
@@ -159,12 +162,12 @@ export const Home: React.FC<HomeProps> = ({
     } catch (err: any) {
       setIsListening(false);
       if (err?.name === 'NotAllowedError') {
-        setSearchNotice('Microphone permission was denied. Please allow microphone access in browser settings.');
+        setSearchNotice(t('assistant.micDenied', 'Microphone access denied. Please allow microphone permissions.'));
       } else {
-        setSearchNotice('Unable to access microphone.');
+        setSearchNotice(t('assistant.voiceError', 'Voice recognition error. Please try again or type your message.'));
       }
     }
-  }, [selectedLanguage]);
+  }, [selectedLanguage, t]);
 
   const toggleHeroVoiceInput = async () => {
     setSearchNotice(null);
@@ -207,7 +210,7 @@ export const Home: React.FC<HomeProps> = ({
         if (event?.error === 'language-not-supported') {
           startHeroCloudRecording();
         } else if (event?.error === 'not-allowed') {
-          setSearchNotice('Microphone permission denied. Please allow microphone access.');
+          setSearchNotice(t('assistant.micDenied', 'Microphone access denied. Please allow microphone permissions.'));
         }
       };
       recognition.onend = () => setIsListening(false);
@@ -224,12 +227,12 @@ export const Home: React.FC<HomeProps> = ({
 
     const file = files[0];
     if (!file.type.startsWith('image/')) {
-      setSearchNotice('Please select a valid image file (PNG, JPG, WEBP).');
+      setSearchNotice(t('assistant.unsupportedImage', 'Please select a supported image (JPG, PNG, WebP, GIF).'));
       e.target.value = '';
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
-      setSearchNotice('Image size must be under 10 MB.');
+      setSearchNotice(t('assistant.imageTooLarge', 'Image size must be under 10 MB.'));
       e.target.value = '';
       return;
     }
@@ -263,7 +266,7 @@ export const Home: React.FC<HomeProps> = ({
 
     const file = files[0];
     if (file.size > 12 * 1024 * 1024) {
-      setSearchNotice('Document size must be under 12 MB.');
+      setSearchNotice(t('library.sizeLimit', 'File exceeds the 10 MB upload limit.'));
       e.target.value = '';
       return;
     }
@@ -385,7 +388,7 @@ export const Home: React.FC<HomeProps> = ({
         {!simpleMode && (
           <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed mb-6 font-normal">
             {t(
-              'hero.description',
+              'hero.subtitle',
               'PakLingo AI connects Pakistan’s diverse linguistic heritage with cutting-edge artificial intelligence. Ask questions by voice, upload images or documents, or translate across regional languages.'
             )}
           </p>
@@ -394,7 +397,7 @@ export const Home: React.FC<HomeProps> = ({
         {simpleMode && (
           <div className="w-full max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-6 text-start">
             {[
-              { id: 'ai-assistant' as PageId, label: t('nav.aiAssistant', 'AI Assistant'), icon: Bot },
+              { id: 'ai-assistant' as PageId, label: t('nav.assistant', 'AI Assistant'), icon: Bot },
               { id: 'translate' as PageId, label: t('nav.translator', 'Live Translator'), icon: Languages },
               { id: 'voice-assistant' as PageId, label: t('nav.voiceAssistant', 'Voice Assistant'), icon: Volume2 },
               { id: 'documents' as PageId, label: t('nav.documents', 'OCR Documents'), icon: FileText },
@@ -402,7 +405,7 @@ export const Home: React.FC<HomeProps> = ({
               { id: 'government' as PageId, label: t('module.government.title', 'Gov Services'), icon: Building2 },
               { id: 'farmer' as PageId, label: t('module.farmer.title', 'Farmer Help'), icon: Sprout },
               { id: 'legal' as PageId, label: t('module.legal.title', 'Legal Info'), icon: Scale },
-              { id: 'ai-teacher' as PageId, label: t('nav.aiTeacher', 'AI Teacher'), icon: GraduationCap },
+              { id: 'ai-teacher' as PageId, label: t('module.teacher.title', 'AI Teacher'), icon: GraduationCap },
             ].map((item) => {
               const IconComp = item.icon;
               return (
@@ -430,7 +433,7 @@ export const Home: React.FC<HomeProps> = ({
             accept="image/png,image/jpeg,image/webp,image/gif"
             onChange={handleHeroImageSelect}
             className="hidden"
-            aria-label="Upload image for AI search"
+            aria-label={t('assistant.uploadImage', 'Upload Image')}
           />
           <input
             ref={fileInputRef}
@@ -438,7 +441,7 @@ export const Home: React.FC<HomeProps> = ({
             accept=".pdf,.txt,.md,.csv,.json,application/pdf,text/*"
             onChange={handleHeroFileSelect}
             className="hidden"
-            aria-label="Attach document for AI search"
+            aria-label={t('assistant.uploadFile', 'Attach File')}
           />
 
           <form
@@ -471,7 +474,7 @@ export const Home: React.FC<HomeProps> = ({
                         setSearchAttachments((prev) => prev.filter((item) => item.id !== att.id))
                       }
                       className="p-0.5 rounded-full hover:bg-rose-600 hover:text-white text-[var(--text-secondary)] cursor-pointer"
-                      aria-label={`Remove ${att.name}`}
+                      aria-label={t('assistant.removeAttachment', 'Remove attachment')}
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -485,20 +488,21 @@ export const Home: React.FC<HomeProps> = ({
               <Search className="w-5 h-5 text-[var(--accent-text)] shrink-0" />
               <input
                 type="text"
+                dir="auto"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t(
                   'hero.searchPlaceholder',
-                  `Ask PakLingo AI anything in ${currentLanguage.nativeName} (${currentLanguage.name}), speak, or upload an image...`
+                  'Ask about NADRA, electricity bills, farming, or legal rights...'
                 )}
-                className="flex-1 min-w-0 bg-transparent text-sm sm:text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] placeholder:opacity-80 focus:outline-none font-medium"
+                className="flex-1 min-w-0 bg-transparent text-sm sm:text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none font-medium"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="p-1.5 rounded-full hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
-                  aria-label="Clear search query"
+                  aria-label={t('common.clear', 'Clear')}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -528,7 +532,7 @@ export const Home: React.FC<HomeProps> = ({
                   ) : isTranscribing ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      <span>{t('common.loading', 'Transcribing...')}</span>
+                      <span>{t('assistant.transcribing', 'Transcribing speech...')}</span>
                     </>
                   ) : (
                     <>
@@ -583,8 +587,8 @@ export const Home: React.FC<HomeProps> = ({
                   className="h-9 px-4 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t('common.askAI', 'Ask PakLingo AI')}</span>
-                  <Send className={`w-3.5 h-3.5 shrink-0 ${isRTL ? 'rotate-180' : ''}`} />
+                  <span>{t('hero.searchBtn', 'Ask PakLingo')}</span>
+                  <Send className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
                 </button>
               </div>
             </div>
@@ -601,6 +605,7 @@ export const Home: React.FC<HomeProps> = ({
                 type="button"
                 onClick={() => setSearchNotice(null)}
                 className="p-1 rounded hover:bg-[var(--surface-secondary)] cursor-pointer"
+                aria-label={t('common.close', 'Close')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -633,8 +638,8 @@ export const Home: React.FC<HomeProps> = ({
             className="h-10 inline-flex items-center gap-2 px-5 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <Bot className="w-4 h-4 shrink-0" />
-            <span>{t('nav.aiAssistant', 'Open Full AI Assistant')}</span>
-            <ArrowRight className={`w-4 h-4 shrink-0 ${isRTL ? 'rotate-180' : ''}`} />
+            <span>{t('hero.startAssistant', 'Start Assistant')}</span>
+            <ArrowRight className="w-4 h-4 shrink-0 rtl:rotate-180" />
           </button>
 
           <button
@@ -643,7 +648,7 @@ export const Home: React.FC<HomeProps> = ({
             className="h-10 inline-flex items-center gap-2 px-5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <Languages className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-            <span>{t('hero.getStarted', 'Launch Translator')}</span>
+            <span>{t('module.translate.action', 'Translate Now')}</span>
           </button>
         </div>
       </section>
@@ -677,11 +682,11 @@ export const Home: React.FC<HomeProps> = ({
                       ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] border-transparent shadow-xs'
                       : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-text)] border-[var(--border-strong)]'
                   }`}
-                  title={`Switch interface language to ${lang.name}`}
+                  title={`${t('nav.selectLanguage', 'Select Interface Language')}: ${lang.nativeName}`}
                 >
                   <span>{lang.flag}</span>
                   <span className="font-bold">{lang.nativeName}</span>
-                  <span className="text-[11px] opacity-85">({lang.name})</span>
+                  <Bdi dir="ltr" className="text-[11px] opacity-90">({lang.name})</Bdi>
                 </button>
               );
             })}
@@ -709,7 +714,7 @@ export const Home: React.FC<HomeProps> = ({
                 onClick={() => onSelectPage('ai-assistant')}
                 className="hover:text-[var(--accent-text)] cursor-pointer transition-colors"
               >
-                {t('nav.aiAssistant', 'AI Assistant')}
+                {t('nav.assistant', 'AI Assistant')}
               </button>
               <button
                 type="button"
@@ -771,7 +776,7 @@ export const Home: React.FC<HomeProps> = ({
 
             {/* Copyright */}
             <div className="text-[11px] text-[var(--text-secondary)]">
-              <span>© 2026 PakLingo AI. {t('footer.rights', 'Engineered for Pakistan.')}</span>
+              <span><Bdi dir="ltr">© 2026 PakLingo AI.</Bdi> {t('footer.rights', 'Engineered for Pakistan.')}</span>
             </div>
           </div>
         </div>

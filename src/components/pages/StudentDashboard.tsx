@@ -50,6 +50,7 @@ import {
   WorkspaceStudyPlan,
 } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi } from '../../utils/bidi';
 
 interface StudentDashboardProps {
   onSelectPage: (page: PageId) => void;
@@ -152,7 +153,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [copied, setCopied] = useState(false);
   const [noteSavedNotice, setNoteSavedNotice] = useState<string | null>(null);
 
-  // Real persisted workspace state (Notes, Study Plans, Quiz Results, Conversations)
   const [workspace, setWorkspace] = useState<WorkspaceState>({
     notes: [],
     studyPlans: [],
@@ -199,7 +199,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   }, []);
 
-  // Multi-question Practice Quiz state
   const [quizzes, setQuizzes] = useState<QuizQuestion[]>([]);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
   const [quizLoading, setQuizLoading] = useState(false);
@@ -207,7 +206,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [quizSavedId, setQuizSavedId] = useState<string | null>(null);
   const [quizSessionKey, setQuizSessionKey] = useState<string>('');
 
-  // Personal Notes CRUD state
   const [noteTitle, setNoteTitle] = useState('');
   const [noteSubject, setNoteSubject] = useState('General');
   const [noteContent, setNoteContent] = useState('');
@@ -215,7 +213,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [noteError, setNoteError] = useState<string | null>(null);
   const [isSavingNote, setIsSavingNote] = useState(false);
 
-  // Study Plan Manager CRUD state
   const [planTitle, setPlanTitle] = useState('');
   const [planSubject, setPlanSubject] = useState('Mathematics');
   const [planTasksInput, setPlanTasksInput] = useState('');
@@ -224,7 +221,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [aiPlanText, setAiPlanText] = useState<string | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
 
-  // History Pop-up Panel state
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'student' | 'teacher' | 'chat'>('all');
@@ -276,7 +272,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     { id: 'physics', value: 'Physics', name: t('teacher.physics', 'Physics') },
     { id: 'chemistry', value: 'Chemistry', name: t('teacher.chemistry', 'Chemistry') },
     { id: 'biology', value: 'Biology', name: t('teacher.biology', 'Biology') },
-    { id: 'cs', value: 'Computer Science', name: t('teacher.cs', 'Computer Science') },
+    { id: 'cs', value: 'Computer Science', name: t('teacher.computer', 'Computer Science') },
     { id: 'pakstudies', value: 'Pakistan Studies', name: t('student.pakStudies', 'Pakistan Studies') },
     { id: 'urdu', value: 'Urdu Adab', name: t('student.urduLiterature', 'Urdu Grammar & Literature') },
   ];
@@ -360,7 +356,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || errData.message || 'Could not generate study notes right now.');
+        throw new Error(errData.message || errData.error || t('common.error', 'Could not generate study notes right now.'));
       }
 
       let savedText = '';
@@ -382,7 +378,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             if (!line.startsWith('data:')) continue;
             try {
               const parsed = JSON.parse(line.replace(/^data:\s*/, ''));
-              if (parsed.error) throw new Error(parsed.error);
+              if (parsed.error || parsed.errorCode) throw new Error(parsed.message || parsed.error);
               if (parsed.chunk) {
                 fullText += parsed.chunk;
                 setGeneratedNotes(fullText);
@@ -406,7 +402,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       }
 
       if (!savedText) {
-        throw new Error('Study notes generation returned empty content. Please retry.');
+        throw new Error(t('common.error', 'Study notes generation returned empty content. Please retry.'));
       }
 
       const extractedFormulas = extractFormulasFromNotes(savedText);
@@ -459,7 +455,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         summary: `${subject}: ${targetTopic}`.slice(0, 80),
       });
     } catch (err: any) {
-      setStudyError(err.message || 'Unable to generate study notes right now. Please try again.');
+      setStudyError(err.message || t('common.error', 'Unable to generate study notes right now. Please try again.'));
     } finally {
       setIsGenerating(false);
     }
@@ -477,10 +473,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         },
         user?.id
       );
-      setNoteSavedNotice('Saved to My Notes');
+      setNoteSavedNotice(t('student.savedToNotesNotice', 'Saved to My Notes'));
       await refreshWorkspace();
     } catch (err: any) {
-      setStudyError(err.message || 'Could not save note.');
+      setStudyError(err.message || t('common.error', 'Could not save note.'));
     }
   };
 
@@ -504,19 +500,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       });
 
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || data.message || 'Quiz generation failed.');
+      if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Quiz generation failed.'));
 
       const list: QuizQuestion[] = Array.isArray(data.quizzes)
         ? data.quizzes
         : data.question
         ? [{ id: 'q1', question: data.question, options: data.options || [], correctIndex: data.correctIndex ?? 0, explanation: data.explanation || '' }]
         : [];
-      if (list.length === 0) throw new Error('No quiz questions returned. Please try again.');
+      if (list.length === 0) throw new Error(t('common.error', 'No quiz questions returned. Please try again.'));
 
       setQuizzes(list);
       setQuizSessionKey(`${Date.now()}`);
     } catch (err: any) {
-      setQuizError(err.message || 'Unable to generate practice quiz right now.');
+      setQuizError(err.message || t('common.error', 'Unable to generate practice quiz right now.'));
     } finally {
       setQuizLoading(false);
     }
@@ -573,7 +569,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     user?.id,
   ]);
 
-  // Notes CRUD handlers
   const handleSaveManualNote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteTitle.trim() || !noteContent.trim() || isSavingNote) return;
@@ -595,7 +590,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setEditingNoteId(undefined);
       await refreshWorkspace();
     } catch (err: any) {
-      setNoteError(err.message || 'Failed to save note.');
+      setNoteError(err.message || t('common.error', 'Failed to save note.'));
     } finally {
       setIsSavingNote(false);
     }
@@ -606,7 +601,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     await refreshWorkspace();
   };
 
-  // Study Plan CRUD handlers
   const handleCreateStudyPlan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!planTitle.trim() || isCreatingPlan) return;
@@ -640,7 +634,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setPlanTargetDate('');
       await refreshWorkspace();
     } catch (err: any) {
-      setPlanError(err.message || 'Failed to create study plan.');
+      setPlanError(err.message || t('common.error', 'Failed to create study plan.'));
     } finally {
       setIsCreatingPlan(false);
     }
@@ -664,11 +658,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Could not generate study plan.');
+      if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Could not generate study plan.'));
       const text = data.plan || data.answer || '';
       setAiPlanText(text);
     } catch (err: any) {
-      setPlanError(err.message || 'Failed to generate AI study plan.');
+      setPlanError(err.message || t('common.error', 'Failed to generate AI study plan.'));
     } finally {
       setIsCreatingPlan(false);
     }
@@ -716,7 +710,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  // Real Computed Metrics for Student Dashboard
   const totalQuizzes = workspace.quizResults.length;
   const averageQuizPct =
     totalQuizzes > 0
@@ -740,54 +733,58 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {/* REAL STUDENT STATS STRIP */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
             <StickyNote className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+            <Bdi dir="ltr" className="text-lg font-extrabold text-[var(--text-primary)] block">
               {workspace.notes.length}
+            </Bdi>
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              {t('student.savedNotesStat', 'Saved Study Notes')}
             </span>
-            <span className="text-[11px] text-[var(--text-secondary)]">Saved Study Notes</span>
           </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
             <CalendarDays className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+            <Bdi dir="ltr" className="text-lg font-extrabold text-[var(--text-primary)] block">
               {completedTasksCount}/{totalTasksCount}
-            </span>
+            </Bdi>
             <span className="text-[11px] text-[var(--text-secondary)]">
-              Study Plan Tasks ({workspace.studyPlans.length} Plans)
+              {t('student.planTasksStat', 'Study Plan Tasks')} ({t('student.plansCount', '{count} Plans', { count: workspace.studyPlans.length })})
             </span>
           </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-700 dark:text-purple-400 flex items-center justify-center shrink-0">
             <Award className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+            <Bdi dir="ltr" className="text-lg font-extrabold text-[var(--text-primary)] block">
               {totalQuizzes > 0 ? `${averageQuizPct}%` : '—'}
-            </span>
+            </Bdi>
             <span className="text-[11px] text-[var(--text-secondary)]">
-              Avg Quiz Score ({totalQuizzes} Completed)
+              {t('student.avgQuizStat', 'Avg Quiz Score')} ({t('student.completedCount', '{count} Completed', { count: totalQuizzes })})
             </span>
           </div>
         </div>
 
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
             <BookOpen className="w-5 h-5" />
           </div>
           <div>
-            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+            <Bdi dir="ltr" className="text-lg font-extrabold text-[var(--text-primary)] block">
               {studentHistory.length}
+            </Bdi>
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              {t('student.savedLessonsStat', 'Saved Lessons')}
             </span>
-            <span className="text-[11px] text-[var(--text-secondary)]">Saved Lessons</span>
           </div>
         </div>
       </div>
@@ -796,11 +793,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2 relative">
         <div className="flex flex-wrap items-center gap-2">
           {[
-            { id: 'study' as const, label: t('student.tabStudy', 'Topic Explainer'), icon: BookOpen },
+            { id: 'study' as const, label: t('student.tabStudy', 'Topic Explainer & Notes'), icon: BookOpen },
             { id: 'quiz' as const, label: t('student.tabQuiz', 'Practice Quiz'), icon: FileQuestion },
-            { id: 'notes' as const, label: `My Notes (${workspace.notes.length})`, icon: StickyNote },
-            { id: 'plans' as const, label: `Study Plans (${workspace.studyPlans.length})`, icon: CalendarDays },
-            { id: 'resources' as const, label: t('student.tabResources', 'Board Curricula'), icon: Library },
+            { id: 'notes' as const, label: `${t('student.tabNotes', 'My Study Notes')} (${workspace.notes.length})`, icon: StickyNote },
+            { id: 'plans' as const, label: `${t('student.tabPlans', 'Study Planner')} (${workspace.studyPlans.length})`, icon: CalendarDays },
+            { id: 'resources' as const, label: t('student.tabResources', 'Board Curricula & Guides'), icon: Library },
           ].map((tab) => {
             const Icon = tab.icon;
             return (
@@ -815,7 +812,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
                   activeTab === tab.id
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
+                    : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -831,58 +828,64 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
                 isHistoryOpen
                   ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
+                  : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] border border-[var(--border)]'
               }`}
             >
               <HistoryIcon className="w-3.5 h-3.5" />
-              <span>{t('common.history', 'History')}</span>
+              <span>{t('nav.history', 'History')}</span>
               {allHistoryItems.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                <Bdi dir="ltr" className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
                   {allHistoryItems.length}
-                </span>
+                </Bdi>
               )}
               <ChevronDown className={`w-3 h-3 transition-transform ${isHistoryOpen ? 'rotate-180' : ''}`} />
             </button>
 
             {isHistoryOpen && (
               <div
-                className={`absolute top-full mt-2 z-50 w-[92vw] sm:w-[480px] max-w-[95vw] ${
-                  isRTL ? 'right-0' : 'left-0'
-                } rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-2xl p-4 flex flex-col gap-3 max-h-[75vh] overflow-hidden`}
+                className="absolute top-full mt-2 z-50 w-[92vw] sm:w-[480px] max-w-[95vw] start-0 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-2xl p-4 flex flex-col gap-3 max-h-[75vh] overflow-hidden"
               >
                 <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
                   <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                    {t('history.title', 'Recent Learning History')}
+                    {t('student.historyTitle', 'Learning History')}
                   </h3>
-                  <button type="button" onClick={() => setIsHistoryOpen(false)} className="p-1 cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => setIsHistoryOpen(false)}
+                    aria-label={t('common.close', 'Close')}
+                    className="p-1 text-[var(--text-primary)] cursor-pointer"
+                  >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
+                    dir="auto"
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
-                    placeholder="Search saved lessons..."
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]"
+                    placeholder={t('student.searchLessonsPlaceholder', 'Search saved lessons...')}
+                    className="w-full ps-9 pe-3 py-2 text-xs rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
                   />
                 </div>
 
                 <div className="flex items-center gap-1.5 text-[11px]">
                   {[
-                    { id: 'all', label: 'All' },
-                    { id: 'student', label: 'Student' },
-                    { id: 'teacher', label: 'Teacher' },
-                    { id: 'chat', label: 'Chats' },
+                    { id: 'all', label: t('student.filterAll', 'All') },
+                    { id: 'student', label: t('student.filterStudent', 'Student') },
+                    { id: 'teacher', label: t('student.filterTeacher', 'Teacher') },
+                    { id: 'chat', label: t('student.filterChats', 'Chats') },
                   ].map((f) => (
                     <button
                       key={f.id}
                       type="button"
                       onClick={() => setHistoryFilter(f.id as any)}
-                      className={`px-2.5 py-1 rounded-lg cursor-pointer ${
-                        historyFilter === f.id ? 'bg-emerald-600 text-white' : 'bg-[var(--surface-secondary)]'
+                      className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer ${
+                        historyFilter === f.id
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--surface-secondary)] text-[var(--text-primary)]'
                       }`}
                     >
                       {f.label}
@@ -892,7 +895,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                 <div className="overflow-y-auto space-y-2 max-h-[45vh]">
                   {filteredHistory.length === 0 ? (
-                    <p className="text-xs text-center text-[var(--text-muted)] py-6">No saved items found.</p>
+                    <p className="text-xs text-center text-[var(--text-secondary)] py-6">
+                      {t('student.noSavedItems', 'No saved items found.')}
+                    </p>
                   ) : (
                     filteredHistory.map((item) => (
                       <div
@@ -901,17 +906,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] hover:border-emerald-500 cursor-pointer flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <span className="text-xs font-bold text-[var(--text-primary)] block truncate">
+                          <span className="text-xs font-bold text-[var(--text-primary)] block truncate" dir="auto">
                             {item.topic || item.query || item.title}
                           </span>
-                          <span className="text-[10px] text-[var(--text-muted)] block truncate">
+                          <span className="text-[10px] text-[var(--text-secondary)] block truncate">
                             {item.subject || item.module}
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={(e) => handleDeleteHistoryItem(item, e)}
-                          className="p-1 text-[var(--text-muted)] hover:text-rose-600 cursor-pointer"
+                          aria-label={t('common.delete', 'Delete')}
+                          className="p-1 text-[var(--text-secondary)] hover:text-rose-700 dark:hover:text-rose-400 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -930,8 +936,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-4 p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-              <Lightbulb className="w-4 h-4 text-emerald-600" />
-              <span>{t('student.studyConfig', 'Lesson & Study Configuration')}</span>
+              <Lightbulb className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+              <span>{t('student.studyConfig', 'Study Topic Configuration')}</span>
             </h3>
 
             <div className="space-y-1.5">
@@ -960,12 +966,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 onChange={(e) => setGradeLevel(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium"
               >
-                <option value="Middle School (Grades 6-8)">Middle School (Grades 6-8)</option>
-                <option value="Class 9 (SSC Part 1)">Class 9 (SSC Part 1)</option>
-                <option value="Class 10 (Matric / SSC Part 2)">Class 10 (Matric / SSC Part 2)</option>
-                <option value="Class 11 (FSc / ICS / FA Part 1)">Class 11 (FSc / ICS / FA Part 1)</option>
-                <option value="Class 12 (FSc / ICS / FA Part 2)">Class 12 (FSc / ICS / FA Part 2)</option>
-                <option value="University Undergraduate">University Undergraduate</option>
+                <option value="Middle School (Grades 6-8)">{t('teacher.gradeMiddle', 'Middle School (Class 6–8)')}</option>
+                <option value="Class 9 (SSC Part 1)">{t('teacher.grade9', 'Class 9 (Matric Part 1)')}</option>
+                <option value="Class 10 (Matric / SSC Part 2)">{t('teacher.grade10', 'Class 10 (Matric Part 2)')}</option>
+                <option value="Class 11 (FSc / ICS / FA Part 1)">{t('teacher.grade11', 'Class 11 (FSc Part 1)')}</option>
+                <option value="Class 12 (FSc / ICS / FA Part 2)">{t('teacher.grade12', 'Class 12 (FSc Part 2)')}</option>
+                <option value="University Undergraduate">{t('teacher.gradeUni', 'University / O & A Levels')}</option>
               </select>
             </div>
 
@@ -976,16 +982,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="flex items-center gap-2">
                 <input
                   type="text"
+                  dir="auto"
                   value={studyTopic}
                   onChange={(e) => setStudyTopic(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleGenerateStudyGuide()}
-                  placeholder="e.g., Photosynthesis, Newton's Laws"
-                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                  placeholder={t('student.topicPlaceholderExample', "e.g., Photosynthesis, Newton's Laws")}
+                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
                 />
                 <button
                   type="button"
                   onClick={toggleListening}
                   disabled={isTranscribing}
+                  aria-label={t('assistant.listenControl', 'Voice Input')}
                   className={`px-3 py-2.5 rounded-xl text-xs font-semibold border cursor-pointer shrink-0 ${
                     isListening
                       ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
@@ -997,7 +1005,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   ) : isTranscribing ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Mic className="w-3.5 h-3.5 text-emerald-600" />
+                    <Mic className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                   )}
                 </button>
               </div>
@@ -1012,19 +1020,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               {isGenerating ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{t('student.generating', 'Streaming Lesson Notes...')}</span>
+                  <span>{t('student.generating', 'Generating Notes...')}</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>{t('student.generateGuideBtn', 'Generate Lesson & Study Guide')}</span>
+                  <span>{t('student.generateGuideBtn', 'Generate Study Guide')}</span>
                 </>
               )}
             </button>
 
             <div className="pt-3 border-t border-[var(--border)] space-y-2">
-              <span className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider block">
-                Quick Lesson Topics:
+              <span className="text-[11px] font-bold text-[var(--text-secondary)] uppercase tracking-wider block">
+                {t('student.quickTopicsTitle', 'Quick Lesson Topics')}:
               </span>
               <div className="flex flex-wrap gap-1.5">
                 {quickTopics.map((qt, idx) => (
@@ -1035,7 +1043,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       setStudyTopic(qt);
                       handleGenerateStudyGuide(qt);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer text-start"
+                    dir="auto"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer text-start"
                   >
                     {qt}
                   </button>
@@ -1047,60 +1056,60 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className="lg:col-span-8 p-6 sm:p-7 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
               <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
-                {t('student.studyNotesHeading', 'Interactive Lesson & Study Guide')} ({currentLanguage.nativeName})
+                {t('student.studyNotesHeading', 'Generated Study Guide & Formulas')} ({currentLanguage.nativeName})
               </h3>
               {generatedNotes && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <AudioControlBar text={generatedNotes} language={selectedLanguage} label="Listen" />
+                  <AudioControlBar text={generatedNotes} language={selectedLanguage} label={t('voice.play', 'Listen')} />
                   <button
                     type="button"
                     onClick={handleSaveGeneratedToNotes}
                     className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
                   >
                     <BookmarkPlus className="w-3.5 h-3.5" />
-                    <span>{noteSavedNotice || 'Save to Notes'}</span>
+                    <span>{noteSavedNotice || t('student.saveToNotes', 'Save to Notes')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] cursor-pointer inline-flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer inline-flex items-center gap-1.5"
                   >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copied ? 'Copied!' : t('common.copy', 'Copy')}</span>
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copied ? t('common.copied', 'Copied!') : t('common.copy', 'Copy')}</span>
                   </button>
                 </div>
               )}
             </div>
 
             {studyError && (
-              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center justify-between gap-2">
+              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs font-medium flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{studyError}</span>
+                  <span dir="auto">{studyError}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleGenerateStudyGuide()}
                   className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
                 >
-                  Retry
+                  {t('common.retry', 'Retry')}
                 </button>
               </div>
             )}
 
             {isGenerating && !generatedNotes ? (
               <div className="py-20 text-center space-y-3">
-                <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" />
-                <p className="text-xs text-[var(--text-muted)]">
-                  Preparing curriculum breakdown for <strong>{studyTopic}</strong>...
+                <Loader2 className="w-8 h-8 animate-spin text-emerald-700 dark:text-emerald-400 mx-auto" />
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {t('student.preparingBreakdown', 'Preparing curriculum breakdown for')} <strong dir="auto">{studyTopic}</strong>...
                 </p>
               </div>
             ) : generatedNotes ? (
               <div className="space-y-4">
                 {currentFormulas.length > 0 && (
                   <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 space-y-2">
-                    <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider block">
-                      Key Formulas &amp; Board Identities:
+                    <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider block">
+                      {t('student.keyFormulas', 'Key Formulas')}:
                     </span>
                     <div className="flex flex-wrap gap-2">
                       {currentFormulas.map((f, i) => (
@@ -1133,9 +1142,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             ) : (
               <div className="py-16 text-center space-y-3">
-                <BookOpen className="w-10 h-10 text-[var(--text-muted)] mx-auto opacity-40" />
-                <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
-                  {t('student.emptyPrompt', 'Enter a topic or click a Quick Lesson Topic to stream study notes in your language.')}
+                <BookOpen className="w-10 h-10 text-[var(--text-secondary)] mx-auto opacity-50" />
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto">
+                  {t('student.emptyPrompt', 'Enter a topic on the left to receive customized study notes and concept breakdowns in your preferred language.')}
                 </p>
               </div>
             )}
@@ -1149,21 +1158,24 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
             <div>
               <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)]">
-                {t('student.quizTitle', 'Subject Practice Quiz')}
+                {t('student.quizTitle', 'Instant Subject Practice Quiz')}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
-                {subject} • {gradeLevel} • {currentLanguage.nativeName}
+                {subjectsList.find((s) => s.value === subject)?.name || subject} • {gradeLevel} • {currentLanguage.nativeName}
               </p>
             </div>
             <div className="flex items-center gap-2">
               {quizzes.length > 0 && (
-                <span className="px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
-                  Score: {correctQuizCount} / {quizzes.length}
+                <span className="px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
+                  {t('teacher.quizScore', 'Score: {score} / {total}', {
+                    score: correctQuizCount,
+                    total: quizzes.length,
+                  })}
                 </span>
               )}
               {quizSavedId && (
-                <span className="px-2.5 py-1 rounded-xl bg-blue-500/10 text-blue-600 text-[11px] font-bold">
-                  Score Saved
+                <span className="px-2.5 py-1 rounded-xl bg-blue-500/10 text-blue-700 dark:text-blue-400 text-[11px] font-bold">
+                  {t('student.scoreSaved', 'Score Saved')}
                 </span>
               )}
               <button
@@ -1173,31 +1185,33 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${quizLoading ? 'animate-spin' : ''}`} />
-                <span>{t('student.newQuestion', 'Generate New Quiz')}</span>
+                <span>{t('student.newQuestion', 'Next Question')}</span>
               </button>
             </div>
           </div>
 
           {quizError && (
-            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center justify-between gap-2">
+            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs font-medium flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{quizError}</span>
+                <span dir="auto">{quizError}</span>
               </div>
               <button
                 type="button"
                 onClick={handleGenerateQuiz}
                 className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
               >
-                Retry
+                {t('common.retry', 'Retry')}
               </button>
             </div>
           )}
 
           {quizLoading ? (
             <div className="py-12 text-center space-y-2">
-              <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" />
-              <p className="text-xs text-[var(--text-muted)]">Formulating board-style questions...</p>
+              <Loader2 className="w-8 h-8 animate-spin text-emerald-700 dark:text-emerald-400 mx-auto" />
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t('student.loadingQuiz', 'Formulating exam question in your language...')}
+              </p>
             </div>
           ) : quizzes.length > 0 ? (
             <div className="space-y-5">
@@ -1207,8 +1221,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 return (
                   <div key={qItem.id || qIdx} className="p-5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] space-y-3">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-bold text-[var(--text-primary)]">
-                        {qIdx + 1}. {qItem.question}
+                      <p className="text-sm font-bold text-[var(--text-primary)]" dir="auto">
+                        <Bdi dir="ltr">{qIdx + 1}.</Bdi> {qItem.question}
                       </p>
                       <AudioControlBar text={`${qItem.question}. ${qItem.options.join(', ')}`} language={selectedLanguage} compact />
                     </div>
@@ -1218,8 +1232,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                         const isSelectedOpt = chosen === optIdx;
                         let optClass = 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-primary)]';
                         if (isAnswered) {
-                          if (isCorrectOpt) optClass = 'bg-emerald-500/15 border-emerald-500 text-emerald-700 font-bold';
-                          else if (isSelectedOpt) optClass = 'bg-rose-500/15 border-rose-500 text-rose-700';
+                          if (isCorrectOpt) optClass = 'bg-emerald-500/15 border-emerald-500 text-emerald-800 dark:text-emerald-300 font-bold';
+                          else if (isSelectedOpt) optClass = 'bg-rose-500/15 border-rose-500 text-rose-800 dark:text-rose-300';
                         }
                         return (
                           <button
@@ -1228,15 +1242,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             onClick={() => setSelectedAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))}
                             className={`p-3.5 rounded-xl border text-xs sm:text-sm text-start flex items-center justify-between cursor-pointer ${optClass}`}
                           >
-                            <span>{opt}</span>
-                            {isAnswered && isCorrectOpt && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
-                            {isAnswered && isSelectedOpt && !isCorrectOpt && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
+                            <span dir="auto">{opt}</span>
+                            {isAnswered && isCorrectOpt && <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />}
+                            {isAnswered && isSelectedOpt && !isCorrectOpt && <XCircle className="w-4 h-4 text-rose-700 dark:text-rose-400 shrink-0" />}
                           </button>
                         );
                       })}
                     </div>
                     {isAnswered && qItem.explanation && (
-                      <p className="text-xs text-[var(--text-secondary)] p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                      <p className="text-xs text-[var(--text-primary)] p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]" dir="auto">
                         {qItem.explanation}
                       </p>
                     )}
@@ -1248,19 +1262,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
           {workspace.quizResults.length > 0 && (
             <div className="pt-4 border-t border-[var(--border)] space-y-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
-                Recent Quiz Performance
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                {t('student.recentQuizzes', 'Recent Quizzes')}
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {workspace.quizResults.slice(0, 6).map((qr) => (
                   <div key={qr.id} className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between text-xs">
                     <div className="min-w-0">
-                      <span className="font-bold text-[var(--text-primary)] block truncate">{qr.topic}</span>
-                      <span className="text-[10px] text-[var(--text-muted)]">{qr.subject}</span>
+                      <span className="font-bold text-[var(--text-primary)] block truncate" dir="auto">{qr.topic}</span>
+                      <span className="text-[10px] text-[var(--text-secondary)]">{qr.subject}</span>
                     </div>
-                    <span className="font-extrabold text-emerald-600 shrink-0">
+                    <Bdi dir="ltr" className="font-extrabold text-emerald-700 dark:text-emerald-400 shrink-0">
                       {qr.score}/{qr.totalQuestions}
-                    </span>
+                    </Bdi>
                   </div>
                 ))}
               </div>
@@ -1274,25 +1288,26 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form onSubmit={handleSaveManualNote} className="lg:col-span-4 p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
-              {editingNoteId ? 'Edit Study Note' : 'Create Study Note'}
+              {editingNoteId ? t('student.editNote', 'Edit Study Note') : t('student.createNote', 'Create Study Note')}
             </h3>
             {noteError && (
-              <div className="p-3 rounded-xl bg-rose-500/10 text-rose-600 text-xs">{noteError}</div>
+              <div className="p-3 rounded-xl bg-rose-500/10 text-rose-700 dark:text-rose-400 text-xs">{noteError}</div>
             )}
             <input
               type="text"
+              dir="auto"
               required
               value={noteTitle}
               onChange={(e) => setNoteTitle(e.target.value)}
-              placeholder="Note title (e.g., Newton's Second Law)"
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+              placeholder={t('student.noteTitlePlaceholder', "Note title (e.g., Newton's Second Law)")}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
             />
             <select
               value={noteSubject}
               onChange={(e) => setNoteSubject(e.target.value)}
               className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
             >
-              <option value="General">General</option>
+              <option value="General">{t('student.subjectGeneral', 'General')}</option>
               {subjectsList.map((s) => (
                 <option key={s.id} value={s.value}>
                   {s.name}
@@ -1302,10 +1317,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             <textarea
               required
               rows={6}
+              dir="auto"
               value={noteContent}
               onChange={(e) => setNoteContent(e.target.value)}
-              placeholder="Write your revision notes, formulas, or key definitions..."
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+              placeholder={t('student.noteContentPlaceholder', 'Write your revision notes, formulas, or key definitions...')}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
             />
             <div className="flex gap-2">
               <button
@@ -1313,7 +1329,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 disabled={isSavingNote}
                 className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
               >
-                {isSavingNote ? 'Saving...' : editingNoteId ? 'Update Note' : 'Save Note'}
+                {isSavingNote
+                  ? t('faculty.saving', 'Saving...')
+                  : editingNoteId
+                  ? t('student.updateNoteBtn', 'Update Note')
+                  : t('student.saveNoteBtn', 'Save Note')}
               </button>
               {editingNoteId && (
                 <button
@@ -1323,9 +1343,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     setNoteTitle('');
                     setNoteContent('');
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] text-xs font-semibold cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                 >
-                  Cancel
+                  {t('common.cancel', 'Cancel')}
                 </button>
               )}
             </div>
@@ -1334,9 +1354,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className="lg:col-span-8 space-y-3">
             {workspace.notes.length === 0 ? (
               <div className="p-12 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-2">
-                <StickyNote className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-40" />
+                <StickyNote className="w-8 h-8 text-[var(--text-secondary)] mx-auto opacity-50" />
                 <p className="text-xs text-[var(--text-secondary)]">
-                  No personal notes yet. Create one on the left or click "Save to Notes" from any generated lesson.
+                  {t('student.noNotesYet', 'No personal notes yet. Create one or click Save to Notes from any generated lesson.')}
                 </p>
               </div>
             ) : (
@@ -1344,10 +1364,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <div key={n.id} className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                         {n.subject}
                       </span>
-                      <h4 className="text-sm font-bold text-[var(--text-primary)]">{n.title}</h4>
+                      <h4 className="text-sm font-bold text-[var(--text-primary)]" dir="auto">{n.title}</h4>
                     </div>
                     <div className="flex items-center gap-2">
                       <AudioControlBar text={n.content} language={selectedLanguage} compact />
@@ -1359,14 +1379,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                           setNoteSubject(n.subject);
                           setNoteContent(n.content);
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] text-xs font-semibold cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                       >
-                        Edit
+                        {t('common.edit', 'Edit')}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteNote(n.id)}
-                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                        aria-label={t('common.delete', 'Delete')}
+                        className="p-1.5 rounded-lg text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1386,15 +1407,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {activeTab === 'plans' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form onSubmit={handleCreateStudyPlan} className="lg:col-span-4 p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
-            <h3 className="text-sm font-bold text-[var(--text-primary)]">Study Plan Builder</h3>
-            {planError && <div className="p-3 rounded-xl bg-rose-500/10 text-rose-600 text-xs">{planError}</div>}
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('student.planBuilderTitle', 'Study Plan Builder')}
+            </h3>
+            {planError && <div className="p-3 rounded-xl bg-rose-500/10 text-rose-700 dark:text-rose-400 text-xs">{planError}</div>}
             <input
               type="text"
+              dir="auto"
               required
               value={planTitle}
               onChange={(e) => setPlanTitle(e.target.value)}
-              placeholder="Plan Title (e.g., Physics Ch 12–14 Revision)"
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+              placeholder={t('student.planTitlePlaceholder', 'Plan Title (e.g., Physics Ch 12–14 Revision)')}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
             />
             <select
               value={planSubject}
@@ -1409,16 +1433,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </select>
             <input
               type="date"
+              dir="ltr"
               value={planTargetDate}
               onChange={(e) => setPlanTargetDate(e.target.value)}
               className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
             />
             <textarea
               rows={4}
+              dir="auto"
               value={planTasksInput}
               onChange={(e) => setPlanTasksInput(e.target.value)}
-              placeholder="Tasks (one per line), e.g.&#10;Read chapter summary&#10;Solve 10 numericals&#10;Take 4-question practice quiz"
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+              placeholder={t('student.planTasksPlaceholder', 'Tasks (one per line)...')}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
             />
             <div className="space-y-2">
               <button
@@ -1427,16 +1453,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Save Study Plan Checklist</span>
+                <span>{t('student.savePlanBtn', 'Save Study Plan Checklist')}</span>
               </button>
               <button
                 type="button"
                 onClick={handleGenerateAiStudyPlan}
                 disabled={isCreatingPlan}
-                className="w-full py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Generate AI Schedule for {planSubject}</span>
+                <Sparkles className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                <span>{t('student.genAiPlanBtn', 'Generate AI Schedule')} ({subjectsList.find((s) => s.value === planSubject)?.name || planSubject})</span>
               </button>
             </div>
           </form>
@@ -1445,13 +1471,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             {aiPlanText && (
               <div className="p-5 rounded-2xl bg-[var(--surface)] border border-emerald-500/30 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-emerald-600">AI-Generated Study Schedule</span>
+                  <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                    {t('student.aiScheduleTitle', 'AI-Generated Study Schedule')}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setAiPlanText(null)}
-                    className="text-xs text-[var(--text-muted)] cursor-pointer"
+                    className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
-                    Close
+                    {t('common.close', 'Close')}
                   </button>
                 </div>
                 <FormattedMarkdown content={aiPlanText} isRTL={isRTL} />
@@ -1460,9 +1488,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
             {workspace.studyPlans.length === 0 ? (
               <div className="p-12 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-2">
-                <CheckSquare className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-40" />
+                <CheckSquare className="w-8 h-8 text-[var(--text-secondary)] mx-auto opacity-50" />
                 <p className="text-xs text-[var(--text-secondary)]">
-                  No active study plans yet. Create a checklist on the left to track your board exam progress.
+                  {t('student.noPlansYet', 'No active study plans yet. Create a checklist to track your board exam progress.')}
                 </p>
               </div>
             ) : (
@@ -1473,17 +1501,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   <div key={plan.id} className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
-                          {plan.subject} {plan.targetDate ? `• Target: ${plan.targetDate}` : ''}
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                          {plan.subject} {plan.targetDate ? (
+                            <>
+                              • {t('student.planTargetLabel', 'Target')}: <Bdi dir="ltr">{plan.targetDate}</Bdi>
+                            </>
+                          ) : ''}
                         </span>
-                        <h4 className="text-sm font-bold text-[var(--text-primary)]">{plan.title}</h4>
+                        <h4 className="text-sm font-bold text-[var(--text-primary)]" dir="auto">{plan.title}</h4>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-emerald-600">{pct}%</span>
+                        <Bdi dir="ltr" className="text-xs font-bold text-emerald-700 dark:text-emerald-400">{pct}%</Bdi>
                         <button
                           type="button"
                           onClick={() => handleDeleteStudyPlan(plan.id)}
-                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                          aria-label={t('common.delete', 'Delete')}
+                          className="p-1.5 rounded-lg text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1506,7 +1539,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                             onChange={() => handleTogglePlanTask(plan, task.id)}
                             className="accent-emerald-600 w-4 h-4"
                           />
-                          <span className={task.done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}>
+                          <span dir="auto" className={task.done ? 'line-through text-[var(--text-secondary)]' : 'text-[var(--text-primary)]'}>
                             {task.text}
                           </span>
                         </label>
@@ -1524,47 +1557,53 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {activeTab === 'resources' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
-            <h4 className="text-sm font-bold text-[var(--text-primary)]">Federal Board (FBISE)</h4>
+            <h4 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('student.boardFbiseTitle', 'Federal Board (FBISE)')}
+            </h4>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Curriculum guides, student learning outcome (SLO) model papers, and bilingual past examinations.
+              {t('student.boardFbiseDesc', 'Curriculum guides, student learning outcome (SLO) model papers, and bilingual past examinations.')}
             </p>
             <button
               type="button"
               onClick={() => onSelectPage('teacher')}
-              className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <span>{t('student.askAboutBoard', 'Open AI Teacher Lessons')}</span>
-              <ArrowRight className={`w-3.5 h-3.5 ${isRTL ? 'rotate-180' : ''}`} />
+              <span>{t('student.askAboutBoard', 'Consult AI Tutor')}</span>
+              <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
             </button>
           </div>
 
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
-            <h4 className="text-sm font-bold text-[var(--text-primary)]">Punjab Boards (BISE)</h4>
+            <h4 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('student.boardPunjabTitle', 'Punjab Boards (BISE)')}
+            </h4>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Lahore, Rawalpindi, Faisalabad, and Multan boards textbooks with Punjabi &amp; Urdu lesson support.
+              {t('student.boardPunjabDesc', 'Lahore, Rawalpindi, Faisalabad, and Multan boards textbooks with Punjabi & Urdu lesson support.')}
             </p>
             <button
               type="button"
               onClick={() => onSelectPage('teacher')}
-              className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <span>{t('student.askAboutBoard', 'Open AI Teacher Lessons')}</span>
-              <ArrowRight className={`w-3.5 h-3.5 ${isRTL ? 'rotate-180' : ''}`} />
+              <span>{t('student.askAboutBoard', 'Consult AI Tutor')}</span>
+              <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
             </button>
           </div>
 
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
-            <h4 className="text-sm font-bold text-[var(--text-primary)]">Sindh, KPK &amp; Balochistan Boards</h4>
+            <h4 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('student.boardRegionalTitle', 'Sindh, KPK & Balochistan Boards')}
+            </h4>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Karachi, Hyderabad, Sukkur, Peshawar, Swat, and Quetta boards syllabus coverage with regional audio lessons.
+              {t('student.boardRegionalDesc', 'Karachi, Hyderabad, Sukkur, Peshawar, Swat, and Quetta boards syllabus coverage with regional audio lessons.')}
             </p>
             <button
               type="button"
               onClick={() => onSelectPage('teacher')}
-              className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 inline-flex items-center gap-1 cursor-pointer"
+              className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
             >
-              <span>{t('student.askAboutBoard', 'Open AI Teacher Lessons')}</span>
-              <ArrowRight className={`w-3.5 h-3.5 ${isRTL ? 'rotate-180' : ''}`} />
+              <span>{t('student.askAboutBoard', 'Consult AI Tutor')}</span>
+              <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
             </button>
           </div>
         </div>

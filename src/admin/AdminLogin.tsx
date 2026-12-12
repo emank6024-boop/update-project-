@@ -18,9 +18,14 @@ import { useAdminAuth } from './context/AdminAuthContext';
 import { AdminAPI } from './api';
 import { motion } from 'motion/react';
 import { PakLingoMark } from '../components/PakLingoLogo';
+import { useLanguage } from '../context/LanguageContext';
+import { SUPPORTED_LANGUAGES } from '../data/languages';
+import { LanguageCode } from '../types';
+import { Bdi } from '../utils/bidi';
 
 export const AdminLogin: React.FC = () => {
   const { login, setupPasscode, loginWithSessionToken, isLoading } = useAdminAuth();
+  const { t, isRTL, selectedLanguage, setSelectedLanguage } = useLanguage();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPasscode, setConfirmPasscode] = useState('');
@@ -63,7 +68,7 @@ export const AdminLogin: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) {
-      setError('Please enter both administrator email and passcode.');
+      setError(t('admin.errorEmailPasscodeRequired', 'Please enter both administrator email and passcode.'));
       return;
     }
 
@@ -71,17 +76,17 @@ export const AdminLogin: React.FC = () => {
 
     if (!passcodeConfigured) {
       if (password.length < 10) {
-        setError('Administrator passcode must be at least 10 characters long.');
+        setError(t('admin.errorPasscodeLength', 'Administrator passcode must be at least 10 characters long.'));
         return;
       }
       if (password !== confirmPasscode) {
-        setError('Passcodes do not match.');
+        setError(t('admin.errorPasscodeMismatch', 'Passcodes do not match.'));
         return;
       }
       try {
         await setupPasscode(email.trim(), password);
       } catch (err: any) {
-        setError(err.message || 'Initial administrator setup failed.');
+        setError(err.message || t('admin.errorSetupFailed', 'Initial administrator setup failed.'));
       }
       return;
     }
@@ -89,7 +94,7 @@ export const AdminLogin: React.FC = () => {
     try {
       await login(email.trim(), password);
     } catch (err: any) {
-      setError(err.message || 'Authentication failed. Please check administrator credentials.');
+      setError(err.message || t('admin.errorAuthFailed', 'Authentication failed. Please check administrator credentials.'));
     }
   };
 
@@ -98,24 +103,41 @@ export const AdminLogin: React.FC = () => {
     try {
       const token = localStorage.getItem('paklingo_auth_token');
       if (!token) {
-        setError('No active signed-in account token found in this browser.');
+        setError(t('admin.errorNoSessionToken', 'No active signed-in account token found in this browser.'));
         setHasUserSessionToken(false);
         return;
       }
       await loginWithSessionToken(token);
     } catch (err: any) {
-      setError(err.message || 'Your signed-in account does not have administrator privileges.');
+      setError(err.message || t('admin.errorNoPrivileges', 'Your signed-in account does not have administrator privileges.'));
     }
   };
 
   return (
     <div
       id="admin-login-screen"
+      dir={isRTL ? 'rtl' : 'ltr'}
       className="min-h-screen w-full flex flex-col items-center justify-center p-4 sm:p-6 bg-[var(--app-bg)] text-[var(--text-primary)] relative"
     >
+      {/* Top-end Language Selector */}
+      <div className="absolute top-4 end-4 z-20">
+        <select
+          value={selectedLanguage}
+          onChange={(e) => setSelectedLanguage(e.target.value as LanguageCode)}
+          aria-label={t('nav.selectLanguage', 'Select Language')}
+          className="px-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-medium text-[var(--text-primary)] shadow-xs focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
+        >
+          {SUPPORTED_LANGUAGES.map((lang) => (
+            <option key={lang.code} value={lang.code}>
+              {lang.nativeName}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Background Accent Gradients */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[700px] h-[500px] bg-[var(--accent)]/10 blur-[130px] rounded-full" />
+        <div className="absolute -top-40 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 w-[700px] h-[500px] bg-[var(--accent)]/10 blur-[130px] rounded-full" />
       </div>
 
       <motion.div
@@ -130,14 +152,16 @@ export const AdminLogin: React.FC = () => {
             <PakLingoMark size="xl" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-            {!passcodeConfigured ? 'Initial Admin Setup' : 'Administrative Gateway'}
+            {!passcodeConfigured
+              ? t('admin.loginSetupTitle', 'Initial Admin Setup')
+              : t('admin.loginGateway', 'Administrative Gateway')}
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-xs mx-auto">
-            PakLingo AI Operations & Oversight Portal
+            {t('admin.loginPortalSub', 'PakLingo AI Operations & Oversight Portal')}
           </p>
-          <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface)] border border-[var(--border)] text-[var(--text-muted)]">
+          <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--surface)] border border-[var(--border)] text-[var(--text-secondary)]">
             <Lock className="w-3 h-3 text-[var(--accent)]" />
-            <span>Restricted Access • Server Authorized</span>
+            <span>{t('admin.loginRestricted', 'Restricted Access • Server Authorized')}</span>
           </div>
         </div>
 
@@ -147,10 +171,16 @@ export const AdminLogin: React.FC = () => {
             <div className="p-3.5 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-xs text-[var(--text-primary)] flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <div className="font-bold">First-Run Administrator Configuration</div>
+                <div className="font-bold">{t('admin.firstRunTitle', 'First-Run Administrator Configuration')}</div>
                 <p className="text-[11px] text-[var(--text-secondary)]">
-                  No administrator passcode is configured yet. Create a strong passcode (10+ characters) using the owner account
-                  {primaryAdminEmail ? ` (${primaryAdminEmail})` : ''}.
+                  {t('admin.firstRunDesc', 'No administrator passcode is configured yet. Create a strong passcode (10+ characters) using the owner account')}
+                  {primaryAdminEmail ? (
+                    <>
+                      {' '}
+                      (<Bdi dir="ltr">{primaryAdminEmail}</Bdi>)
+                    </>
+                  ) : null}
+                  .
                 </p>
               </div>
             </div>
@@ -160,10 +190,10 @@ export const AdminLogin: React.FC = () => {
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
-              className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-start gap-2.5"
+              className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 text-xs flex items-start gap-2.5"
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{error}</span>
+              <span dir="auto">{error}</span>
             </motion.div>
           )}
 
@@ -173,20 +203,21 @@ export const AdminLogin: React.FC = () => {
                 htmlFor="admin-email-input"
                 className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5"
               >
-                Administrator Email
+                {t('admin.emailLabel', 'Administrator Email')}
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[var(--text-muted)]">
+                <div className="absolute inset-y-0 start-0 ps-3.5 flex items-center pointer-events-none text-[var(--text-secondary)]">
                   <Mail className="w-4 h-4" />
                 </div>
                 <input
                   id="admin-email-input"
                   type="email"
+                  dir="ltr"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={primaryAdminEmail || 'owner@example.com'}
                   required
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
+                  className="w-full ps-10 pe-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                 />
               </div>
             </div>
@@ -196,21 +227,24 @@ export const AdminLogin: React.FC = () => {
                 htmlFor="admin-password-input"
                 className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5"
               >
-                {!passcodeConfigured ? 'Create Security Passcode (min 10 chars)' : 'Security Passcode'}
+                {!passcodeConfigured
+                  ? t('admin.createPasscodeLabel', 'Create Security Passcode (min 10 chars)')
+                  : t('admin.passcodeLabel', 'Security Passcode')}
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[var(--text-muted)]">
+                <div className="absolute inset-y-0 start-0 ps-3.5 flex items-center pointer-events-none text-[var(--text-secondary)]">
                   <Key className="w-4 h-4" />
                 </div>
                 <input
                   id="admin-password-input"
                   type="password"
+                  dir="ltr"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••••••"
                   minLength={!passcodeConfigured ? 10 : undefined}
                   required
-                  className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
+                  className="w-full ps-10 pe-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                 />
               </div>
             </div>
@@ -221,21 +255,22 @@ export const AdminLogin: React.FC = () => {
                   htmlFor="admin-confirm-password-input"
                   className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1.5"
                 >
-                  Confirm Passcode
+                  {t('admin.confirmPasscodeLabel', 'Confirm Passcode')}
                 </label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[var(--text-muted)]">
+                  <div className="absolute inset-y-0 start-0 ps-3.5 flex items-center pointer-events-none text-[var(--text-secondary)]">
                     <Key className="w-4 h-4" />
                   </div>
                   <input
                     id="admin-confirm-password-input"
                     type="password"
+                    dir="ltr"
                     value={confirmPasscode}
                     onChange={(e) => setConfirmPasscode(e.target.value)}
                     placeholder="••••••••••••••••"
                     minLength={10}
                     required
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
+                    className="w-full ps-10 pe-3.5 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                   />
                 </div>
               </div>
@@ -248,13 +283,15 @@ export const AdminLogin: React.FC = () => {
               className="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50"
             >
               {isLoading ? (
-                <span>Verifying Authorization...</span>
+                <span>{t('admin.verifyingBtn', 'Verifying Authorization...')}</span>
               ) : (
                 <>
                   <span>
-                    {!passcodeConfigured ? 'Configure Passcode & Enter' : 'Sign In as Administrator'}
+                    {!passcodeConfigured
+                      ? t('admin.setupBtn', 'Configure Passcode & Enter')
+                      : t('admin.signInBtn', 'Sign In as Administrator')}
                   </span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                 </>
               )}
             </button>
@@ -262,8 +299,8 @@ export const AdminLogin: React.FC = () => {
 
           {hasUserSessionToken && (
             <div className="pt-4 border-t border-[var(--border)] space-y-2">
-              <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">
-                Verified Account Session
+              <div className="text-[11px] font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
+                {t('admin.verifiedAccountSession', 'Verified Account Session')}
               </div>
               <button
                 type="button"
@@ -273,7 +310,7 @@ export const AdminLogin: React.FC = () => {
                 className="w-full py-2.5 px-4 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] hover:border-[var(--accent)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
               >
                 <UserCheck className="w-4 h-4 text-[var(--accent-text)]" />
-                <span>Continue with Signed-In Admin Account</span>
+                <span>{t('admin.sessionBtn', 'Continue with Signed-In Admin Account')}</span>
               </button>
             </div>
           )}
@@ -283,10 +320,10 @@ export const AdminLogin: React.FC = () => {
         <div className="text-center mt-5">
           <a
             href="/"
-            className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Return to User Public Interface</span>
+            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+            <span>{t('admin.returnPublic', 'Return to User Public Interface')}</span>
           </a>
         </div>
       </motion.div>

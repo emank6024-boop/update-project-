@@ -111,7 +111,9 @@ export function useSpeechRecognition({
             }),
           });
           const data = await res.json().catch(() => ({}));
-          if (res.ok && data.transcript?.trim()) {
+          if (!res.ok) {
+            setError(data.message || data.error || 'Voice transcription service is unavailable.');
+          } else if (data.transcript?.trim()) {
             onTranscriptRef.current(data.transcript.trim());
             setError(null);
           } else {

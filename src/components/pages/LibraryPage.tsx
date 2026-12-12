@@ -35,6 +35,7 @@ import {
   renameLocalChatConversation,
 } from '../../lib/firestoreService';
 import { FormattedMarkdown } from '../FormattedMarkdown';
+import { Bdi } from '../../utils/bidi';
 
 interface LibraryPageProps {
   onOpenConversation?: (conversationId: string) => void;
@@ -98,10 +99,20 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       // 1. Uploaded Documents, PDFs, Saved Images, Saved AI Responses
       for (const item of (state.libraryItems || []) as WorkspaceLibraryItem[]) {
         let bucket: UnifiedLibraryEntry['filterBucket'] = 'documents';
-        if (item.itemType === 'image') bucket = 'images';
-        else if (item.itemType === 'ai-response') bucket = 'responses';
-        else if (item.itemType === 'note') bucket = 'notes';
-        else if (item.itemType === 'learning-material') bucket = 'materials';
+        let typeLabel = t('library.typeDocument', 'Document');
+        if (item.itemType === 'image') {
+          bucket = 'images';
+          typeLabel = t('library.typeImage', 'Saved Image');
+        } else if (item.itemType === 'ai-response') {
+          bucket = 'responses';
+          typeLabel = t('library.typeResponse', 'Saved Response');
+        } else if (item.itemType === 'note') {
+          bucket = 'notes';
+          typeLabel = t('library.typeNote', 'Note');
+        } else if (item.itemType === 'learning-material') {
+          bucket = 'materials';
+          typeLabel = t('library.typeMaterial', 'Faculty Material');
+        }
 
         list.push({
           key: `lib_${item.id}`,
@@ -109,7 +120,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           sourceKind: 'libraryItem',
           filterBucket: bucket,
           title: item.title,
-          subtitle: `${item.itemType.replace('-', ' ')} • ${item.subject || 'General'}`,
+          subtitle: item.subject ? `${typeLabel} • ${item.subject}` : typeLabel,
           content: item.content,
           dataUrl: item.dataUrl,
           mimeType: item.mimeType,
@@ -132,8 +143,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           sourceKind: 'image',
           filterBucket: 'images',
           title: img.title || img.prompt,
-          subtitle: img.sourceName ? `Image • ${img.sourceName}` : 'Saved Image',
-          content: `Prompt: ${img.prompt}`,
+          subtitle: img.sourceName
+            ? `${t('library.typeImage', 'Image')} • ${img.sourceName}`
+            : t('library.typeImage', 'Saved Image'),
+          content: img.prompt,
           dataUrl: img.imageUrl,
           mimeType: 'image/png',
           updatedAt: img.createdAt,
@@ -150,7 +163,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           sourceKind: 'note',
           filterBucket: 'notes',
           title: note.title,
-          subtitle: `Note • ${note.subject || 'General'}`,
+          subtitle: note.subject
+            ? `${t('library.typeNote', 'Note')} • ${note.subject}`
+            : t('library.typeNote', 'Note'),
           content: note.content,
           language: note.language,
           updatedAt: note.updatedAt || note.createdAt,
@@ -165,12 +180,12 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         const lastBot = [...(conv.messages || [])].reverse().find((m) => m.sender === 'assistant');
         const transcript = (conv.messages || [])
           .filter((m) => m.id !== 'welcome' && !m.id.startsWith('welcome_'))
-          .map((m) => `**${m.sender === 'user' ? 'You' : 'PakLingo AI'}:**\n${m.text}`)
+          .map((m) => `**${m.sender === 'user' ? 'User' : 'PakLingo AI'}:**\n${m.text}`)
           .join('\n\n---\n\n');
         convMap.set(conv.id, {
           id: conv.id,
-          title: conv.title || 'Conversation',
-          subtitle: conv.subtitle || lastBot?.text?.slice(0, 90) || 'Saved Conversation',
+          title: conv.title || t('library.typeConversation', 'Conversation'),
+          subtitle: conv.subtitle || lastBot?.text?.slice(0, 90) || t('history.savedConversation', 'Saved Conversation'),
           content: transcript,
           language: conv.language,
           updatedAt: conv.updatedAt || conv.createdAt,
@@ -181,13 +196,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         const transcript = Array.isArray(conv.messages)
           ? conv.messages
               .filter((m: any) => m.id !== 'welcome' && !String(m.id || '').startsWith('welcome_'))
-              .map((m: any) => `**${m.sender === 'user' ? 'You' : 'PakLingo AI'}:**\n${m.text}`)
+              .map((m: any) => `**${m.sender === 'user' ? 'User' : 'PakLingo AI'}:**\n${m.text}`)
               .join('\n\n---\n\n')
           : conv.resultText || '';
         convMap.set(conv.id, {
           id: conv.id,
-          title: conv.title || 'Conversation',
-          subtitle: conv.subtitle || 'Saved Conversation',
+          title: conv.title || t('library.typeConversation', 'Conversation'),
+          subtitle: conv.subtitle || t('history.savedConversation', 'Saved Conversation'),
           content: transcript,
           language: conv.language,
           updatedAt: conv.updatedAt || conv.createdAt,
@@ -200,7 +215,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           sourceKind: 'conversation',
           filterBucket: 'conversations',
           title: conv.title,
-          subtitle: `Conversation • ${conv.subtitle}`,
+          subtitle: `${t('library.typeConversation', 'Conversation')} • ${conv.subtitle}`,
           content: conv.content,
           language: conv.language,
           updatedAt: conv.updatedAt,
@@ -220,8 +235,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           sourceKind: 'studyPlan',
           filterBucket: 'materials',
           title: plan.title,
-          subtitle: `Study Plan • ${plan.subject} (${plan.grade})`,
-          content: taskList || 'No tasks listed.',
+          subtitle: `${t('library.typeStudyPlan', 'Study Plan')} • ${plan.subject} (${plan.grade})`,
+          content: taskList,
           updatedAt: plan.updatedAt || plan.createdAt,
           canRename: false,
           canDelete: true,
@@ -235,7 +250,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           sourceKind: 'facultyResource',
           filterBucket: 'materials',
           title: resItem.title,
-          subtitle: `Faculty Material • ${resItem.subject} (${resItem.grade})`,
+          subtitle: `${t('library.typeMaterial', 'Faculty Material')} • ${resItem.subject} (${resItem.grade})`,
           content: resItem.content,
           language: resItem.language,
           updatedAt: resItem.createdAt,
@@ -249,11 +264,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       );
       setEntries(list);
     } catch (err: any) {
-      setError(err?.message || 'Unable to load Library items.');
+      setError(err?.message || t('common.error', 'Unable to load Library items.'));
     } finally {
       setIsLoading(false);
     }
-  }, [user?.id, user?.role]);
+  }, [user?.id, user?.role, t]);
 
   useEffect(() => {
     loadLibrary();
@@ -266,7 +281,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
     setError(null);
     if (file.size > 10 * 1024 * 1024) {
-      setError(`"${file.name}" exceeds the 10 MB upload limit.`);
+      setError(t('library.sizeLimit', 'File exceeds the 10 MB upload limit.'));
       return;
     }
 
@@ -276,7 +291,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       file.type.startsWith('text/') || /\.(txt|md|csv|json|log)$/i.test(file.name);
 
     if (!isImage && !isPdf && !isText) {
-      setError('Supported formats: JPG, PNG, WebP, GIF, PDF, TXT, MD, CSV.');
+      setError(t('library.unsupportedFormat', 'Supported formats: JPG, PNG, WebP, GIF, PDF, TXT, MD, CSV.'));
       return;
     }
 
@@ -398,13 +413,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   };
 
   const tabs: Array<{ id: LibraryFilterTab; label: string }> = [
-    { id: 'all', label: 'All' },
-    { id: 'documents', label: 'Documents & PDFs' },
-    { id: 'images', label: 'Images' },
-    { id: 'responses', label: 'Saved Responses' },
-    { id: 'notes', label: 'Notes' },
-    { id: 'conversations', label: 'Conversations' },
-    { id: 'materials', label: 'Learning Materials' },
+    { id: 'all', label: t('library.tabAll', 'All') },
+    { id: 'documents', label: t('library.tabDocuments', 'Documents & PDFs') },
+    { id: 'images', label: t('library.tabImages', 'Images') },
+    { id: 'responses', label: t('library.tabResponses', 'Saved Responses') },
+    { id: 'notes', label: t('library.tabNotes', 'Notes') },
+    { id: 'conversations', label: t('library.tabConversations', 'Conversations') },
+    { id: 'materials', label: t('library.tabMaterials', 'Learning Materials') },
   ];
 
   const filteredEntries = useMemo(() => {
@@ -445,7 +460,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,.gif,application/pdf,text/plain,image/*"
         onChange={handleUploadFile}
         className="hidden"
-        aria-label="Upload document or image to Library"
+        aria-label={t('library.uploadDoc', 'Upload document or image to Library')}
       />
 
       {/* Header */}
@@ -454,8 +469,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           <h2 className="text-lg font-bold text-[var(--text-primary)]">
             {t('sidebar.library', 'Library')}
           </h2>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            Your saved documents, PDFs, AI responses, study notes, and conversations.
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            {t('library.subtitle', 'Your saved documents, PDFs, AI responses, study notes, and conversations.')}
           </p>
         </div>
 
@@ -466,7 +481,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           className="px-3.5 py-2 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
         >
           <Upload className="w-3.5 h-3.5" />
-          <span>{isUploading ? 'Uploading...' : 'Upload Document'}</span>
+          <span>{isUploading ? t('library.uploading', 'Uploading...') : t('library.uploadDoc', 'Upload Document')}</span>
         </button>
       </div>
 
@@ -479,7 +494,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           <button
             type="button"
             onClick={() => setError(null)}
-            aria-label="Dismiss error"
+            aria-label={t('common.close', 'Dismiss error')}
             className="p-1 rounded hover:bg-rose-500/15 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -490,21 +505,22 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       {/* Search & Filter Tabs */}
       <div className="space-y-3">
         <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
+            dir="auto"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search library items..."
-            aria-label="Search library items"
-            className="w-full ps-9 pe-8 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-primary)]"
+            placeholder={t('library.searchPlaceholder', 'Search library items...')}
+            aria-label={t('library.searchPlaceholder', 'Search library items')}
+            className="w-full ps-9 pe-8 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
-              aria-label="Clear search"
-              className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label={t('common.clear', 'Clear search')}
+              className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -522,7 +538,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer border ${
                   active
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)] border-[var(--accent-border)] font-semibold'
-                    : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:bg-[var(--surface-hover)]'
+                    : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {tab.label}
@@ -544,12 +560,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         </div>
       ) : filteredEntries.length === 0 ? (
         <div className="py-14 px-4 text-center rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)]">
-          <Library className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2 opacity-60" />
+          <Library className="w-8 h-8 text-[var(--text-secondary)] mx-auto mb-2 opacity-70" />
           <p className="text-sm font-semibold text-[var(--text-primary)]">
-            {search || activeTab !== 'all' ? 'No matching items found' : 'Your Library is empty'}
+            {search || activeTab !== 'all'
+              ? t('library.emptyFiltered', 'No matching items found')
+              : t('library.emptyDefault', 'Your Library is empty')}
           </p>
-          <p className="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
-            Upload a document or PDF, save helpful AI responses from chat, or create notes and study plans to keep everything organized here.
+          <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-md mx-auto">
+            {t('library.emptyHint', 'Upload a document or PDF, save helpful AI responses from chat, or create notes and study plans to keep everything organized here.')}
           </p>
         </div>
       ) : (
@@ -574,6 +592,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       <div className="flex items-center gap-1.5 max-w-md">
                         <input
                           type="text"
+                          dir="auto"
                           value={editingTitle}
                           onChange={(e) => setEditingTitle(e.target.value)}
                           onKeyDown={(e) => {
@@ -586,13 +605,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                             }
                           }}
                           autoFocus
-                          className="flex-1 min-w-0 px-2 py-1 rounded border border-[var(--accent)] bg-[var(--input-bg)] text-xs text-[var(--text-primary)]"
+                          className="flex-1 min-w-0 px-2 py-1 rounded border border-[var(--accent)] bg-[var(--input-bg)] text-xs text-[var(--text-primary)] text-start"
                         />
                         <button
                           type="button"
                           onClick={() => handleRenameSubmit(entry)}
                           className="p-1 rounded bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] cursor-pointer"
-                          aria-label="Save new title"
+                          aria-label={t('common.save', 'Save new title')}
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
@@ -602,8 +621,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                             setEditingKey(null);
                             setEditingTitle('');
                           }}
-                          className="p-1 rounded border border-[var(--border)] text-[var(--text-muted)] cursor-pointer"
-                          aria-label="Cancel rename"
+                          className="p-1 rounded border border-[var(--border)] text-[var(--text-secondary)] cursor-pointer"
+                          aria-label={t('common.cancel', 'Cancel rename')}
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -614,14 +633,16 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         onClick={() => setViewingEntry(entry)}
                         className="text-start min-w-0 w-full cursor-pointer group"
                       >
-                        <p className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] truncate">
+                        <p className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] truncate" dir="auto">
                           {entry.title}
                         </p>
-                        <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                        <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5" dir="auto">
                           {entry.subtitle} •{' '}
-                          {entry.updatedAt
-                            ? new Date(entry.updatedAt).toLocaleDateString()
-                            : 'Saved'}
+                          <Bdi dir="ltr">
+                            {entry.updatedAt
+                              ? new Date(entry.updatedAt).toLocaleDateString()
+                              : t('library.savedLabel', 'Saved')}
+                          </Bdi>
                         </p>
                       </button>
                     )}
@@ -635,7 +656,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    <span>Open</span>
+                    <span>{t('library.open', 'Open')}</span>
                   </button>
 
                   {entry.sourceKind === 'conversation' && onOpenConversation && (
@@ -644,17 +665,17 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       onClick={() => onOpenConversation(entry.id)}
                       className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--accent-text)] inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Chat</span>
+                      <ExternalLink className="w-3.5 h-3.5 rtl:rotate-180" />
+                      <span className="hidden sm:inline">{t('library.chatBtn', 'Chat')}</span>
                     </button>
                   )}
 
                   <button
                     type="button"
                     onClick={() => handleDownloadEntry(entry)}
-                    title="Download"
-                    aria-label={`Download ${entry.title}`}
-                    className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] cursor-pointer"
+                    title={t('common.download', 'Download')}
+                    aria-label={t('common.download', 'Download')}
+                    className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>
@@ -667,9 +688,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         setEditingKey(entry.key);
                         setEditingTitle(entry.title);
                       }}
-                      title="Rename"
-                      aria-label={`Rename ${entry.title}`}
-                      className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] cursor-pointer"
+                      title={t('common.rename', 'Rename')}
+                      aria-label={t('common.rename', 'Rename')}
+                      className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -683,23 +704,23 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                           onClick={() => handleDeleteEntry(entry)}
                           className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-700 cursor-pointer"
                         >
-                          Confirm
+                          {t('common.confirm', 'Confirm')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteKey(null)}
-                          className="px-2 py-1 rounded bg-[var(--surface-secondary)] text-[var(--text-secondary)] text-[10px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
+                          className="px-2 py-1 rounded bg-[var(--surface-secondary)] text-[var(--text-primary)] text-[10px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
                         >
-                          Cancel
+                          {t('common.cancel', 'Cancel')}
                         </button>
                       </div>
                     ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteKey(entry.key)}
-                        title="Delete"
-                        aria-label={`Delete ${entry.title}`}
-                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                        title={t('common.delete', 'Delete')}
+                        aria-label={t('common.delete', 'Delete')}
+                        className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -723,10 +744,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           >
             <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate" dir="auto">
                   {viewingEntry.title}
                 </h3>
-                <p className="text-[11px] text-[var(--text-muted)] truncate">
+                <p className="text-[11px] text-[var(--text-secondary)] truncate" dir="auto">
                   {viewingEntry.subtitle}
                 </p>
               </div>
@@ -741,7 +762,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     }}
                     className="px-3 py-1.5 rounded-lg bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold cursor-pointer"
                   >
-                    Open in Chat
+                    {t('library.openInChat', 'Open in Chat')}
                   </button>
                 )}
                 <button
@@ -750,13 +771,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download</span>
+                  <span>{t('common.download', 'Download')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewingEntry(null)}
-                  aria-label="Close item viewer"
-                  className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-muted)] cursor-pointer"
+                  aria-label={t('common.close', 'Close item viewer')}
+                  className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>

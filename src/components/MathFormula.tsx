@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { renderKaTeXSafely, formatTextForClipboard } from '../utils/mathFormatter';
+import { useLanguage } from '../context/LanguageContext';
 
 interface MathFormulaProps {
   formula: string;
@@ -8,22 +9,17 @@ interface MathFormulaProps {
   showCopy?: boolean;
 }
 
-/**
- * Renders mathematical equations, quadratic formulas, chemical reactions,
- * and scientific identities using KaTeX without displaying raw code, hashtags,
- * curly brackets, dollar signs, backslashes, or LaTeX syntax.
- */
 export const MathFormula: React.FC<MathFormulaProps> = ({
   formula,
   isBlock = false,
   className = '',
   showCopy = false,
 }) => {
+  const { t } = useLanguage();
   const [copied, setCopied] = React.useState(false);
 
   const cleanFormula = useMemo(() => {
     if (!formula) return '';
-    // Strip hashtags, wrapping dollar signs, or markdown ticks
     return formula
       .replace(/^#+\s*/g, '')
       .replace(/^`+|`+$/g, '')
@@ -57,11 +53,15 @@ export const MathFormula: React.FC<MathFormulaProps> = ({
     >
       {renderedHtml ? (
         <span
-          className="math-rendered font-sans text-sm sm:text-base text-[var(--text-primary)]"
+          dir="ltr"
+          className="ltr-isolate math-rendered font-sans text-sm sm:text-base text-[var(--text-primary)]"
           dangerouslySetInnerHTML={{ __html: renderedHtml }}
         />
       ) : (
-        <span className="font-mono text-xs sm:text-sm text-[var(--text-primary)] bg-[var(--surface)] px-2 py-0.5 rounded border border-[var(--border)]">
+        <span
+          dir="ltr"
+          className="ltr-isolate font-mono text-xs sm:text-sm text-[var(--text-primary)] bg-[var(--surface)] px-2 py-0.5 rounded border border-[var(--border)]"
+        >
           {fallbackReadable}
         </span>
       )}
@@ -70,13 +70,13 @@ export const MathFormula: React.FC<MathFormulaProps> = ({
         <button
           type="button"
           onClick={handleCopy}
-          title="Copy readable formula"
+          title={t('math.copyFormula', 'Copy readable formula')}
           className="opacity-0 group-hover:opacity-100 transition-opacity p-1 text-[var(--text-muted)] hover:text-emerald-600 rounded cursor-pointer"
         >
           {copied ? (
-            <span className="text-[10px] text-emerald-600 font-bold">Copied!</span>
+            <span className="text-[10px] text-emerald-600 font-bold">{t('common.copied', 'Copied!')}</span>
           ) : (
-            <span className="text-[10px]">Copy</span>
+            <span className="text-[10px]">{t('common.copy', 'Copy')}</span>
           )}
         </button>
       )}

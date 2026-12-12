@@ -39,6 +39,60 @@ export function resolveEffectiveLanguage(userMessage: string, selectedLanguage =
   }
 
   const sample = userMessage.slice(0, 600).trim();
+
+  // 0. Honor explicit user requests to reply in a specific language (e.g., "answer in Pashto", "in English", "اردو میں جواب دیں")
+  const explicitRules: Array<{ pattern: RegExp; code: string }> = [
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+english\b|\bin\s+english\s+please\b|انگریزی\s+میں/i,
+      code: 'en',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+roman\s*urdu\b|\bin\s+roman\s*urdu\b/i,
+      code: 'roman_ur',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+urdu\b|\bin\s+urdu\s+please\b|اردو\s+میں\s+(?:جواب|لکھ|بتا|سمجھا)/i,
+      code: 'ur',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+pashto\b|\bin\s+pashto\b|پښتو\s+کې/i,
+      code: 'ps',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+sindhi\b|\bin\s+sindhi\b|سنڌي\s+۾/i,
+      code: 'sd',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+punjabi\b|\bin\s+punjabi\b|پنجابی\s+(?:وچ|میں)/i,
+      code: 'pa',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+balochi\b|\bin\s+balochi\b|بلوچی\s+(?:تہا|ءَ)/i,
+      code: 'bal',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+saraiki\b|\bin\s+saraiki\b|سرائیکی\s+وچ/i,
+      code: 'skr',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+hindko\b|\bin\s+hindko\b|ہندکو\s+(?:وچ|چ)/i,
+      code: 'hnd',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+kashmiri\b|\bin\s+kashmiri\b|کشمیری\s+منز/i,
+      code: 'ks',
+    },
+    {
+      pattern: /\b(?:reply|respond|answer|write|explain|speak|translate)\s+(?:to\s+me\s+)?in\s+brahui\b|\bin\s+brahui\b|براہوئی\s+ٹی/i,
+      code: 'brh',
+    },
+  ];
+  for (const rule of explicitRules) {
+    if (rule.pattern.test(sample)) {
+      return rule.code;
+    }
+  }
+
   const arabicMatches = sample.match(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g);
   const latinMatches = sample.match(/[A-Za-z]/g);
   const arabicCount = arabicMatches ? arabicMatches.length : 0;

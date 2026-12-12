@@ -121,6 +121,20 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   const canAccessFaculty = user?.role === 'faculty' || user?.role === 'admin';
   const isAdminUser = user?.role === 'admin';
 
+  const getRoleLabel = (role?: string) => {
+    switch (role) {
+      case 'faculty':
+        return t('sidebar.roleFaculty', 'Faculty');
+      case 'admin':
+        return t('sidebar.roleAdmin', 'Admin');
+      case 'user':
+      case 'citizen':
+        return t('sidebar.roleCitizen', 'Citizen');
+      default:
+        return t('sidebar.roleStudent', 'Student');
+    }
+  };
+
   const toggleGroup = (key: keyof typeof openGroups) => {
     setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -334,7 +348,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         {item.restrictedLock && (
           <Lock
             className="w-3 h-3 shrink-0 text-[var(--text-muted)]"
-            aria-label="Faculty or Admin role required"
+            aria-label={t('auth.facultyRoleNote', 'Faculty or Admin role required')}
           />
         )}
       </button>
@@ -364,6 +378,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               >
                 <input
                   type="text"
+                  dir="auto"
                   value={editingTitle}
                   onChange={(e) => setEditingTitle(e.target.value)}
                   onKeyDown={(e) => {
@@ -376,15 +391,15 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     }
                   }}
                   autoFocus
-                  aria-label="Rename conversation"
+                  aria-label={t('sidebar.renameConversation', 'Rename conversation')}
                   className="flex-1 min-w-0 bg-transparent text-xs text-[var(--text-primary)] px-1.5 py-1 rounded border-0 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => submitRename(conv.id)}
                   className="p-1 rounded hover:bg-[var(--surface-hover)] text-[var(--accent-text)] cursor-pointer"
-                  title="Save title"
-                  aria-label="Save conversation title"
+                  title={t('common.save', 'Save')}
+                  aria-label={t('common.save', 'Save')}
                 >
                   <Check className="w-3.5 h-3.5" />
                 </button>
@@ -395,8 +410,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     setEditingTitle('');
                   }}
                   className="p-1 rounded hover:bg-[var(--surface-hover)] text-[var(--text-muted)] cursor-pointer"
-                  title="Cancel rename"
-                  aria-label="Cancel rename"
+                  title={t('sidebar.cancelAction', 'Cancel')}
+                  aria-label={t('sidebar.cancelAction', 'Cancel')}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -432,7 +447,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     isSelected ? 'text-[var(--accent-text)]' : 'text-[var(--text-muted)]'
                   }`}
                 />
-                <span className="truncate">{conv.title || 'New Conversation'}</span>
+                <span dir="auto" className="truncate">{conv.title || t('assistant.newChat', 'New Conversation')}</span>
               </div>
 
               {isConfirmingDelete ? (
@@ -448,14 +463,14 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                     }}
                     className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-700 cursor-pointer"
                   >
-                    Delete
+                    {t('common.delete', 'Delete')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteId(null)}
                     className="px-1.5 py-0.5 rounded bg-[var(--surface-secondary)] text-[var(--text-secondary)] text-[10px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
                   >
-                    Cancel
+                    {t('sidebar.cancelAction', 'Cancel')}
                   </button>
                 </div>
               ) : (
@@ -463,8 +478,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   <button
                     type="button"
                     onClick={(e) => startRename(conv, e)}
-                    title="Rename conversation"
-                    aria-label={`Rename ${conv.title}`}
+                    title={t('common.edit', 'Rename')}
+                    aria-label={`${t('common.edit', 'Rename')} ${conv.title}`}
                     className="p-1 rounded hover:bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                   >
                     <Pencil className="w-3 h-3" />
@@ -475,8 +490,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                       e.stopPropagation();
                       setConfirmDeleteId(conv.id);
                     }}
-                    title="Delete conversation"
-                    aria-label={`Delete ${conv.title}`}
+                    title={t('common.delete', 'Delete')}
+                    aria-label={`${t('common.delete', 'Delete')} ${conv.title}`}
                     className="p-1 rounded hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-600 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -502,16 +517,12 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
       )}
 
       <aside
-        aria-label="Workspace Navigation Sidebar"
+        aria-label={t('sidebar.aiModules', 'Workspace Navigation Sidebar')}
         dir={isRTL ? 'rtl' : 'ltr'}
-        className={`fixed lg:static inset-y-0 ${
-          isRTL ? 'right-0' : 'left-0'
-        } z-50 lg:z-20 flex flex-col h-dvh shrink-0 bg-[#f8fafc] dark:bg-[#0b1526] border-e border-[var(--border)] transition-all duration-200 overflow-hidden ${
+        className={`fixed lg:static inset-y-0 start-0 z-50 lg:z-20 flex flex-col h-dvh shrink-0 bg-[#f8fafc] dark:bg-[#0b1526] border-e border-[var(--border)] transition-all duration-200 overflow-hidden ${
           isMobileOpen
             ? 'translate-x-0 w-[268px]'
-            : isRTL
-            ? 'translate-x-full lg:translate-x-0'
-            : '-translate-x-full lg:translate-x-0'
+            : '-translate-x-full rtl:translate-x-full lg:translate-x-0 rtl:lg:translate-x-0'
         } ${isCollapsedDesktop ? 'lg:w-0 lg:border-e-0' : 'lg:w-[260px]'}`}
       >
         {/* Top Brand + Collapse Control */}
@@ -520,7 +531,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             type="button"
             onClick={handleNewChatClick}
             className="flex items-center min-w-0 cursor-pointer text-start"
-            aria-label="PakLingo AI New Chat"
+            aria-label={t('assistant.newChat', 'New Chat')}
           >
             <PakLingoLogo size="sm" showTagline={false} />
           </button>
@@ -529,17 +540,17 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             <button
               type="button"
               onClick={onToggleCollapseDesktop}
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
+              title={t('topbar.closeSidebar', 'Collapse sidebar')}
+              aria-label={t('topbar.closeSidebar', 'Collapse sidebar')}
               className="hidden lg:inline-flex p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
             >
-              <PanelLeftClose className="w-4 h-4" />
+              <PanelLeftClose className="w-4 h-4 rtl:rotate-180" />
             </button>
             <button
               type="button"
               onClick={onCloseMobile}
-              title="Close menu"
-              aria-label="Close navigation menu"
+              title={t('common.close', 'Close')}
+              aria-label={t('topbar.closeSidebar', 'Close navigation menu')}
               className="lg:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -607,7 +618,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               {openGroups.aiModules ? (
                 <ChevronDown className="w-3.5 h-3.5" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
               )}
             </button>
             {openGroups.aiModules && (
@@ -626,7 +637,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               {openGroups.languageComm ? (
                 <ChevronDown className="w-3.5 h-3.5" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
               )}
             </button>
             {openGroups.languageComm && (
@@ -645,7 +656,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               {openGroups.docsLearning ? (
                 <ChevronDown className="w-3.5 h-3.5" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
               )}
             </button>
             {openGroups.docsLearning && (
@@ -664,7 +675,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               {openGroups.management ? (
                 <ChevronDown className="w-3.5 h-3.5" />
               ) : (
-                <ChevronRight className="w-3.5 h-3.5" />
+                <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
               )}
             </button>
             {openGroups.management && (
@@ -694,17 +705,18 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
+                dir="auto"
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
                 placeholder={t('sidebar.searchChats', 'Search chats...')}
-                aria-label="Search recent conversations"
+                aria-label={t('sidebar.searchChats', 'Search recent conversations')}
                 className="w-full ps-8 pe-7 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)]"
               />
               {historySearch && (
                 <button
                   type="button"
                   onClick={() => setHistorySearch('')}
-                  aria-label="Clear search"
+                  aria-label={t('common.clear', 'Clear search')}
                   className="absolute end-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-3 h-3" />
@@ -751,11 +763,11 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   {user.name.charAt(0).toUpperCase()}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                  <p dir="auto" className="text-xs font-semibold text-[var(--text-primary)] truncate">
                     {user.name}
                   </p>
-                  <p className="text-[11px] text-[var(--text-muted)] truncate capitalize">
-                    {user.role || 'student'}
+                  <p className="text-[11px] text-[var(--text-muted)] truncate">
+                    {getRoleLabel(user.role)}
                   </p>
                 </div>
               </button>
@@ -763,11 +775,11 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <button
                 type="button"
                 onClick={logout}
-                title="Sign Out"
-                aria-label="Sign Out"
+                title={t('nav.logout', 'Sign Out')}
+                aria-label={t('nav.logout', 'Sign Out')}
                 className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-4 h-4 rtl:rotate-180" />
               </button>
             </div>
           ) : (
@@ -783,7 +795,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                 <UserIcon className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                 <span className="truncate">{t('nav.signIn', 'Sign In / Create Account')}</span>
               </span>
-              <LogIn className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+              <LogIn className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 rtl:rotate-180" />
             </button>
           )}
         </div>

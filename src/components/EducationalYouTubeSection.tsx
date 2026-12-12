@@ -98,15 +98,17 @@ export const EducationalYouTubeSection: React.FC<EducationalYouTubeSectionProps>
           </div>
           <div>
             <h4 className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
-              {t('resources.youtubeTitle', 'Educational Video Lessons')}
+              {t('resources.youtubeHeading', 'Recommended Educational Videos')}
             </h4>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              {t('resources.youtubeSubtitle', 'Verified tutorials & concept explanations for')} <span className="font-semibold text-emerald-600 dark:text-emerald-400">{topic}</span>
+              {t('resources.forTopic', 'for {topic}').split('{topic}')[0]}
+              <bdi dir="auto" className="font-semibold text-emerald-700 dark:text-emerald-400">{topic}</bdi>
+              {t('resources.forTopic', 'for {topic}').split('{topic}')[1] || ''}
             </p>
           </div>
         </div>
-        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-red-600/10 text-red-600 dark:text-red-400 border border-red-600/20">
-          YouTube
+        <span dir="ltr" className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-red-600/10 text-red-700 dark:text-red-400 border border-red-600/20">
+          {t('resources.youtubeLabel', 'YouTube')}
         </span>
       </div>
 
@@ -139,7 +141,6 @@ export const EducationalYouTubeSection: React.FC<EducationalYouTubeSectionProps>
                   loading="lazy"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   onError={(e) => {
-                    // Fallback to high quality or standard default
                     const target = e.currentTarget;
                     if (!target.src.includes('mqdefault')) {
                       target.src = `https://img.youtube.com/vi/${video.id}/mqdefault.jpg`;
@@ -148,19 +149,19 @@ export const EducationalYouTubeSection: React.FC<EducationalYouTubeSectionProps>
                 />
                 <div className="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors flex items-center justify-center">
                   <div className="w-9 h-9 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                    <Play className="w-4 h-4 fill-current ms-0.5 rtl:rotate-180" />
                   </div>
                 </div>
               </div>
 
               {/* Title & Channel Info */}
               <div className="p-2.5 flex-1 flex flex-col justify-between space-y-1">
-                <h5 className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2 leading-snug group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors">
+                <h5 dir="auto" className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2 leading-snug group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors text-start">
                   {video.title}
                 </h5>
                 <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] pt-1">
-                  <span className="truncate max-w-[140px] font-medium">
-                    {video.channel || 'Educational Resource'}
+                  <span dir="auto" className="truncate max-w-[140px] font-medium">
+                    {video.channel || t('resources.eduResource', 'Educational Resource')}
                   </span>
                   <ExternalLink className="w-3 h-3 text-[var(--text-muted)] group-hover:text-red-600 transition-colors shrink-0" />
                 </div>

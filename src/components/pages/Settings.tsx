@@ -28,6 +28,7 @@ import {
 } from '../../context/ThemeContext';
 import { useVoiceSettings } from '../../context/VoiceSettingsContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { Bdi } from '../../utils/bidi';
 
 interface SettingsProps {
   selectedLanguage: LanguageCode;
@@ -229,11 +230,11 @@ export const Settings: React.FC<SettingsProps> = ({
             <label className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider">
               {t('settings.presetColors', 'Preset Accent Colors')}
             </label>
-            <span className="text-[11px] font-medium text-[var(--text-muted)]">
-              Active:{' '}
+            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+              {t('settings.activeAccent', 'Active:')}{' '}
               <strong className="text-[var(--text-primary)]">
                 {accentId === 'custom'
-                  ? `Custom (${accentColor.toUpperCase()})`
+                  ? <>{t('settings.customAccentLabel', 'Custom')} (<Bdi dir="ltr">{accentColor.toUpperCase()}</Bdi>)</>
                   : ACCENT_PRESETS.find((p) => p.id === accentId)?.name || 'Emerald Green'}
               </strong>
             </span>
@@ -241,7 +242,7 @@ export const Settings: React.FC<SettingsProps> = ({
 
           <div
             role="radiogroup"
-            aria-label="Preset Accent Colors"
+            aria-label={t('settings.presetColors', 'Preset Accent Colors')}
             className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-4 gap-3 min-w-0"
           >
             {ACCENT_PRESETS.map((preset) => {
@@ -252,7 +253,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   type="button"
                   role="radio"
                   aria-checked={isSelected}
-                  aria-label={`${preset.name} accent color (${preset.hex})`}
+                  aria-label={`${preset.name} (${preset.hex})`}
                   onClick={() => setAccentPreset(preset.id)}
                   className={`p-3 rounded-xl border text-start transition-all cursor-pointer flex items-center justify-between gap-2.5 ${
                     isSelected
@@ -273,14 +274,14 @@ export const Settings: React.FC<SettingsProps> = ({
                       <div className="text-xs font-bold text-[var(--text-primary)] truncate">
                         {preset.name}
                       </div>
-                      <div className="text-[10px] font-mono text-[var(--text-muted)] uppercase">
+                      <Bdi dir="ltr" className="text-[10px] font-mono text-[var(--text-secondary)] uppercase block">
                         {preset.hex}
-                      </div>
+                      </Bdi>
                     </div>
                   </div>
                   {isSelected && (
                     <span className="text-[10px] font-bold text-[var(--accent-text)] shrink-0">
-                      Active
+                      {t('common.active', 'Active')}
                     </span>
                   )}
                 </button>
@@ -300,7 +301,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 <Pipette className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                 <span>{t('settings.customColorPicker', 'Custom Accent Color Picker (HEX)')}</span>
               </label>
-              <p className="text-[11px] text-[var(--text-muted)]">
+              <p className="text-[11px] text-[var(--text-secondary)]">
                 {t(
                   'settings.customColorDesc',
                   'Pick any color from the spectrum or enter a 6-digit HEX code. Contrast is automatically protected.'
@@ -313,7 +314,7 @@ export const Settings: React.FC<SettingsProps> = ({
               <label
                 htmlFor="native-color-picker"
                 className="relative flex items-center justify-center w-10 h-10 rounded-xl border-2 border-[var(--border)] cursor-pointer overflow-hidden shadow-xs shrink-0"
-                title="Click to open color spectrum picker"
+                title={t('settings.customColorPicker', 'Click to open color spectrum picker')}
               >
                 <input
                   id="native-color-picker"
@@ -323,7 +324,7 @@ export const Settings: React.FC<SettingsProps> = ({
                     setCustomAccentColor(e.target.value);
                     setHexDraft(e.target.value.toUpperCase());
                   }}
-                  aria-label="Choose custom accent color"
+                  aria-label={t('settings.customColorPicker', 'Choose custom accent color')}
                   className="keep-custom absolute -inset-2 w-14 h-14 cursor-pointer border-0 p-0 bg-transparent"
                 />
               </label>
@@ -333,19 +334,20 @@ export const Settings: React.FC<SettingsProps> = ({
                 <input
                   id="custom-hex-input"
                   type="text"
+                  dir="ltr"
                   value={hexDraft}
                   onChange={handleHexInputChange}
                   onBlur={handleHexInputBlur}
                   maxLength={7}
                   placeholder="#059669"
-                  aria-label="Custom HEX color code"
-                  className="w-28 px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs font-mono font-bold text-[var(--text-primary)] uppercase tracking-wider"
+                  aria-label={t('settings.customColorPicker', 'Custom HEX color code')}
+                  className="w-28 px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs font-mono font-bold text-[var(--text-primary)] text-start uppercase tracking-wider"
                 />
               </div>
 
               {accentId === 'custom' && (
                 <span className="px-2.5 py-1 rounded-lg bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] text-[10px] font-bold">
-                  Custom Active
+                  {t('settings.customActive', 'Custom Active')}
                 </span>
               )}
             </div>
@@ -356,18 +358,18 @@ export const Settings: React.FC<SettingsProps> = ({
             <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
               <ShieldCheck className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
               <span>
-                Button Contrast:{' '}
-                <strong className="text-[var(--text-primary)]">
+                {t('settings.buttonContrast', 'Button Contrast')}:{' '}
+                <Bdi dir="ltr" className="text-[var(--text-primary)] font-bold">
                   {contrastInfo.buttonContrastRatio}:1
-                </strong>{' '}
-                • Text Accent Contrast:{' '}
-                <strong className="text-[var(--text-primary)]">
+                </Bdi>{' '}
+                • {t('settings.textContrast', 'Text Accent Contrast')}:{' '}
+                <Bdi dir="ltr" className="text-[var(--text-primary)] font-bold">
                   {contrastInfo.textContrastRatio}:1
-                </strong>{' '}
-                (WCAG AA ≥ 4.5:1)
+                </Bdi>{' '}
+                (<Bdi dir="ltr">WCAG AA ≥ 4.5:1</Bdi>)
                 {contrastInfo.wasAdjusted && (
-                  <span className="ml-1.5 text-[var(--accent-text)] font-semibold">
-                    • Auto-optimized for legibility
+                  <span className="ms-1.5 text-[var(--accent-text)] font-semibold">
+                    • {t('settings.autoOptimized', 'Auto-optimized for legibility')}
                   </span>
                 )}
               </span>
@@ -382,7 +384,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   color: contrastInfo.buttonText,
                 }}
               >
-                Primary Button
+                {t('settings.primaryButton', 'Primary Button')}
               </span>
               <span
                 className="px-2.5 py-1 rounded-lg text-[11px] font-bold border"
@@ -392,16 +394,16 @@ export const Settings: React.FC<SettingsProps> = ({
                   borderColor: contrastInfo.accentBorder,
                 }}
               >
-                Active Badge
+                {t('settings.activeBadge', 'Active Badge')}
               </span>
               <span className="keep-emerald px-2 py-1 rounded-lg bg-[#10b981]/12 text-[#047857] dark:text-[#34d399] text-[10px] font-bold">
-                Success
+                {t('settings.successBadge', 'Success')}
               </span>
-              <span className="px-2 py-1 rounded-lg bg-amber-500/12 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
-                Warning
+              <span className="px-2 py-1 rounded-lg bg-amber-500/12 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                {t('settings.warningBadge', 'Warning')}
               </span>
-              <span className="px-2 py-1 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 text-[10px] font-bold">
-                Error
+              <span className="px-2 py-1 rounded-lg bg-rose-500/12 text-rose-700 dark:text-rose-400 text-[10px] font-bold">
+                {t('settings.errorBadge', 'Error')}
               </span>
             </div>
           </div>
@@ -482,15 +484,15 @@ export const Settings: React.FC<SettingsProps> = ({
               type="button"
               role="switch"
               aria-checked={highContrast}
-              aria-label="Toggle High Contrast Mode"
+              aria-label={t('settings.highContrast', 'Toggle High Contrast Mode')}
               onClick={onToggleHighContrast}
               className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer ${
-                highContrast ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+                highContrast ? 'bg-[var(--button-primary-bg)]' : 'bg-slate-400 dark:bg-slate-700'
               }`}
             >
               <div
                 className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                  highContrast ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                  highContrast ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>
@@ -502,7 +504,7 @@ export const Settings: React.FC<SettingsProps> = ({
               <div className="text-xs font-bold text-[var(--text-primary)]">
                 {t('settings.simpleMode', 'Simplified Interface Mode')}
               </div>
-              <div className="text-[11px] text-[var(--text-muted)]">
+              <div className="text-[11px] text-[var(--text-secondary)]">
                 {t(
                   'settings.simpleModeDesc',
                   'Hides decorative elements and shows large touch-friendly buttons for elder citizens'
@@ -513,15 +515,15 @@ export const Settings: React.FC<SettingsProps> = ({
               type="button"
               role="switch"
               aria-checked={simpleMode}
-              aria-label="Toggle Simplified Interface Mode"
+              aria-label={t('settings.simpleMode', 'Toggle Simplified Interface Mode')}
               onClick={onToggleSimpleMode}
               className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer ${
-                simpleMode ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+                simpleMode ? 'bg-[var(--button-primary-bg)]' : 'bg-slate-400 dark:bg-slate-700'
               }`}
             >
               <div
                 className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                  simpleMode ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                  simpleMode ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>
@@ -533,16 +535,16 @@ export const Settings: React.FC<SettingsProps> = ({
               <div className="text-xs font-bold text-[var(--text-primary)]">
                 {t('settings.fontSize', 'Text Size')}
               </div>
-              <div className="text-[11px] text-[var(--text-muted)]">
-                Adjust readable typography scale across all pages
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                {t('settings.fontSizeDesc', 'Adjust readable typography scale across all pages')}
               </div>
             </div>
             <div className="inline-flex items-center p-1 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] gap-1">
               {([
-                { id: 'sm', label: 'Small' },
-                { id: 'md', label: 'Medium' },
-                { id: 'lg', label: 'Large' },
-                { id: 'xl', label: 'Extra Large' },
+                { id: 'sm', label: t('settings.sizeLabelSm', 'Small') },
+                { id: 'md', label: t('settings.sizeLabelMd', 'Medium') },
+                { id: 'lg', label: t('settings.sizeLabelLg', 'Large') },
+                { id: 'xl', label: t('settings.sizeLabelXl', 'Extra Large') },
               ] as const).map((opt) => (
                 <button
                   key={opt.id}
@@ -570,7 +572,7 @@ export const Settings: React.FC<SettingsProps> = ({
               <div className="text-xs font-bold text-[var(--text-primary)]">
                 {t('settings.reducedMotion', 'Reduced Motion')}
               </div>
-              <div className="text-[11px] text-[var(--text-muted)]">
+              <div className="text-[11px] text-[var(--text-secondary)]">
                 {t(
                   'settings.reducedMotionDesc',
                   'Disables decorative animations and transitions for visual comfort'
@@ -581,18 +583,18 @@ export const Settings: React.FC<SettingsProps> = ({
               type="button"
               role="switch"
               aria-checked={reducedMotion}
-              aria-label="Toggle Reduced Motion"
+              aria-label={t('settings.reducedMotion', 'Toggle Reduced Motion')}
               onClick={() => {
                 onUpdateAccessibility?.({ reducedMotion: !reducedMotion });
                 showConfirmation(t('settings.saveSuccess', 'Settings updated successfully.'));
               }}
               className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                reducedMotion ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+                reducedMotion ? 'bg-[var(--button-primary-bg)]' : 'bg-slate-400 dark:bg-slate-700'
               }`}
             >
               <div
                 className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                  reducedMotion ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                  reducedMotion ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>
@@ -604,7 +606,7 @@ export const Settings: React.FC<SettingsProps> = ({
               <div className="text-xs font-bold text-[var(--text-primary)]">
                 {t('settings.screenReaderMode', 'Screen Reader Focus Mode')}
               </div>
-              <div className="text-[11px] text-[var(--text-muted)]">
+              <div className="text-[11px] text-[var(--text-secondary)]">
                 {t(
                   'settings.screenReaderModeDesc',
                   'Strengthens keyboard focus outlines and assistive landmark clarity'
@@ -615,18 +617,18 @@ export const Settings: React.FC<SettingsProps> = ({
               type="button"
               role="switch"
               aria-checked={screenReaderMode}
-              aria-label="Toggle Screen Reader Focus Mode"
+              aria-label={t('settings.screenReaderMode', 'Toggle Screen Reader Focus Mode')}
               onClick={() => {
                 onUpdateAccessibility?.({ screenReaderMode: !screenReaderMode });
                 showConfirmation(t('settings.saveSuccess', 'Settings updated successfully.'));
               }}
               className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                screenReaderMode ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+                screenReaderMode ? 'bg-[var(--button-primary-bg)]' : 'bg-slate-400 dark:bg-slate-700'
               }`}
             >
               <div
                 className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                  screenReaderMode ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                  screenReaderMode ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
                 }`}
               />
             </button>
@@ -639,7 +641,7 @@ export const Settings: React.FC<SettingsProps> = ({
                 <div className="text-xs font-bold text-[var(--text-primary)]">
                   {t('settings.voiceFeedback', 'Voice Feedback on Interactions')}
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
+                <div className="text-[11px] text-[var(--text-secondary)]">
                   {t(
                     'settings.voiceFeedbackDesc',
                     'Audibly narrates confirmations and key responses when supported'
@@ -651,18 +653,18 @@ export const Settings: React.FC<SettingsProps> = ({
                   type="button"
                   role="switch"
                   aria-checked={voiceFeedback}
-                  aria-label="Toggle Voice Feedback"
+                  aria-label={t('settings.voiceFeedback', 'Toggle Voice Feedback')}
                   onClick={() => {
                     onUpdateAccessibility?.({ voiceFeedback: !voiceFeedback });
                     showConfirmation(t('settings.saveSuccess', 'Settings updated successfully.'));
                   }}
                   className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                    voiceFeedback ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+                    voiceFeedback ? 'bg-[var(--button-primary-bg)]' : 'bg-slate-400 dark:bg-slate-700'
                   }`}
                 >
                   <div
                     className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                      voiceFeedback ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                      voiceFeedback ? 'translate-x-5 rtl:-translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
@@ -679,7 +681,7 @@ export const Settings: React.FC<SettingsProps> = ({
             <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]">
               <label htmlFor="settings-speech-rate" className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                 <Volume2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                <span>{t('settings.speechRate', 'Speech Rate')}: {speechRate.toFixed(1)}x</span>
+                <span>{t('settings.speechRate', 'Speech Rate')}: <Bdi dir="ltr">{speechRate.toFixed(1)}x</Bdi></span>
               </label>
               <input
                 id="settings-speech-rate"

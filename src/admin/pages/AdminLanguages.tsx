@@ -8,8 +8,11 @@ import { Globe, Languages, RefreshCw, AlertCircle, BarChart2 } from 'lucide-reac
 import { AdminAPI } from '../api';
 import { AnalyticsData } from '../types';
 import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { useLanguage } from '../../context/LanguageContext';
+import { Bdi } from '../../utils/bidi';
 
 export const AdminLanguages: React.FC = () => {
+  const { t } = useLanguage();
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -21,7 +24,7 @@ export const AdminLanguages: React.FC = () => {
       const res = await AdminAPI.getAnalytics('all');
       setData(res);
     } catch (err: any) {
-      setError(err.message || 'Failed to load language metrics.');
+      setError(err.message || t('admin.errorLoadLangMetrics', 'Failed to load language metrics.'));
     } finally {
       setIsLoading(false);
     }
@@ -35,13 +38,17 @@ export const AdminLanguages: React.FC = () => {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] gap-3">
         <RefreshCw className="w-8 h-8 text-[var(--accent)] animate-spin" />
-        <p className="text-xs text-[var(--text-secondary)] font-medium">Computing language distribution...</p>
+        <p className="text-xs text-[var(--text-secondary)] font-medium">
+          {t('admin.loadingLangDistribution', 'Computing language distribution...')}
+        </p>
       </div>
     );
   }
 
   const liveLangStats = data?.languageUsageStats || [];
   const totalRequests = liveLangStats.reduce((sum, item) => sum + (item.requestCount || 0), 0);
+  const rtlCount = SUPPORTED_LANGUAGES.filter((l) => l.script === 'rtl').length;
+  const ltrCount = SUPPORTED_LANGUAGES.filter((l) => l.script === 'ltr').length;
 
   return (
     <div id="admin-languages-page" className="space-y-6">
@@ -50,10 +57,12 @@ export const AdminLanguages: React.FC = () => {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[var(--text-primary)] flex items-center gap-2">
             <Globe className="w-6 h-6 text-[var(--accent)]" />
-            <span>Pakistani Language Analytics</span>
+            <span>{t('admin.languagesHeading', 'Pakistani Language Analytics')}</span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Live telemetry across all {SUPPORTED_LANGUAGES.length} supported Pakistani and official languages
+            {t('admin.languagesSub', 'Live telemetry across all {count} supported Pakistani and official languages', {
+              count: SUPPORTED_LANGUAGES.length,
+            })}
           </p>
         </div>
 
@@ -63,24 +72,29 @@ export const AdminLanguages: React.FC = () => {
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold hover:opacity-95 transition-all cursor-pointer shadow-xs disabled:opacity-50"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
+          <span>{t('admin.refresh', 'Refresh')}</span>
         </button>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-400 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+          <span dir="auto">{error}</span>
         </div>
       )}
 
       {/* Live Language Share Cards Grid */}
       {liveLangStats.length === 0 ? (
         <div className="p-8 rounded-2xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-2">
-          <Languages className="w-8 h-8 text-[var(--text-muted)] mx-auto" />
-          <div className="text-sm font-bold text-[var(--text-primary)]">No Language Telemetry Recorded Yet</div>
+          <Languages className="w-8 h-8 text-[var(--text-secondary)] mx-auto" />
+          <div className="text-sm font-bold text-[var(--text-primary)]">
+            {t('admin.noLangTelemetryTitle', 'No Language Telemetry Recorded Yet')}
+          </div>
           <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-            Live request shares will populate here automatically as authenticated users run queries, translations, and document scans across the platform.
+            {t(
+              'admin.noLangTelemetryDesc',
+              'Live request shares will populate here automatically as authenticated users run queries, translations, and document scans across the platform.'
+            )}
           </p>
         </div>
       ) : (
@@ -93,17 +107,19 @@ export const AdminLanguages: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-xs font-bold text-[var(--text-primary)]">{lang.name}</span>
-                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--surface-secondary)] border border-[var(--border)] uppercase font-semibold text-[var(--text-muted)]">
-                    {lang.code}
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--surface-secondary)] border border-[var(--border)] uppercase font-semibold text-[var(--text-secondary)]">
+                    <Bdi dir="ltr">{lang.code}</Bdi>
                   </span>
                 </div>
-                <div className="text-xl font-bold text-[var(--accent)] mt-0.5">{lang.native}</div>
+                <div dir="auto" className="text-xl font-bold text-[var(--accent)] mt-0.5">{lang.native}</div>
               </div>
 
               <div className="mt-4 pt-3 border-t border-[var(--border)] space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--text-muted)]">Share of Total</span>
-                  <span className="font-bold text-[var(--text-primary)] font-mono">{lang.share}%</span>
+                  <span className="text-[var(--text-secondary)]">{t('admin.shareOfTotal', 'Share of Total')}</span>
+                  <span className="font-bold text-[var(--text-primary)] font-mono">
+                    <Bdi dir="ltr">{lang.share}%</Bdi>
+                  </span>
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
                   <div
@@ -111,8 +127,8 @@ export const AdminLanguages: React.FC = () => {
                     style={{ width: `${lang.share}%` }}
                   />
                 </div>
-                <div className="text-[10px] text-[var(--text-muted)]">
-                  {lang.requestCount.toLocaleString()} recorded requests
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  <Bdi dir="ltr">{lang.requestCount.toLocaleString()}</Bdi> {t('admin.requestsUnit', 'requests')}
                 </div>
               </div>
             </div>
@@ -120,22 +136,22 @@ export const AdminLanguages: React.FC = () => {
         </div>
       )}
 
-      {/* Supported Language Matrix (Real Configuration & Live Counts) */}
+      {/* Supported Language Matrix */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs">
           <div className="flex items-center justify-between mb-4 pb-2 border-b border-[var(--border)]">
             <div className="flex items-center gap-2">
               <Languages className="w-4 h-4 text-[var(--accent)]" />
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                Supported Platform Languages ({SUPPORTED_LANGUAGES.length})
+                {t('admin.supportedLanguagesTitle', 'Supported Platform Languages')} (<Bdi dir="ltr">{SUPPORTED_LANGUAGES.length}</Bdi>)
               </h3>
             </div>
-            <span className="text-[11px] font-mono text-[var(--text-muted)]">
-              {totalRequests.toLocaleString()} total tracked
+            <span className="text-[11px] font-mono text-[var(--text-secondary)]">
+              <Bdi dir="ltr">{totalRequests.toLocaleString()}</Bdi> {t('admin.totalTrackedUnit', 'tracked')}
             </span>
           </div>
 
-          <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+          <div className="space-y-2.5 max-h-96 overflow-y-auto pe-1">
             {SUPPORTED_LANGUAGES.map((lang) => {
               const stat = liveLangStats.find((s) => s.code === lang.code);
               return (
@@ -144,22 +160,22 @@ export const AdminLanguages: React.FC = () => {
                   className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-base">{lang.flag || '🇵🇰'}</span>
+                    <span className="text-base shrink-0">{lang.flag || '🇵🇰'}</span>
                     <div className="min-w-0">
-                      <div className="font-semibold text-[var(--text-primary)] truncate">
-                        {lang.nativeName} ({lang.name})
+                      <div dir="auto" className="font-semibold text-[var(--text-primary)] truncate">
+                        {lang.nativeName} (<Bdi dir="ltr">{lang.name}</Bdi>)
                       </div>
-                      <div className="text-[10px] text-[var(--text-muted)]">
-                        {lang.region} • {lang.script.toUpperCase()}
+                      <div className="text-[10px] text-[var(--text-secondary)]">
+                        {lang.region} • <Bdi dir="ltr">{lang.script.toUpperCase()}</Bdi>
                       </div>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="text-end shrink-0">
                     <div className="font-mono font-bold text-[var(--text-primary)]">
-                      {(stat?.requestCount || 0).toLocaleString()} requests
+                      <Bdi dir="ltr">{(stat?.requestCount || 0).toLocaleString()}</Bdi> {t('admin.requestsUnit', 'requests')}
                     </div>
-                    <div className="text-[10px] text-[var(--text-muted)]">
-                      {stat ? `${stat.share}% share` : '0% share'}
+                    <div className="text-[10px] text-[var(--text-secondary)]">
+                      <Bdi dir="ltr">{stat ? `${stat.share}%` : '0%'}</Bdi>
                     </div>
                   </div>
                 </div>
@@ -172,21 +188,34 @@ export const AdminLanguages: React.FC = () => {
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-4">
           <div className="flex items-center gap-2 pb-2 border-b border-[var(--border)]">
             <BarChart2 className="w-4 h-4 text-[var(--accent)]" />
-            <h3 className="text-sm font-bold text-[var(--text-primary)]">Script & Telemetry Architecture</h3>
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('admin.scriptArchTitle', 'Script & Telemetry Architecture')}
+            </h3>
           </div>
 
           <div className="space-y-3 text-xs text-[var(--text-secondary)]">
             <div className="p-3.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]">
-              <div className="font-bold text-[var(--text-primary)] mb-1">RTL & LTR Script Coverage</div>
+              <div className="font-bold text-[var(--text-primary)] mb-1">
+                {t('admin.rtlLtrCoverageTitle', 'RTL & LTR Script Coverage')}
+              </div>
               <p className="leading-relaxed">
-                {SUPPORTED_LANGUAGES.filter((l) => l.script === 'rtl').length} RTL languages (Urdu, Punjabi, Sindhi, Pashto, Balochi, Saraiki, Hindko, Kashmiri, Brahui) and {SUPPORTED_LANGUAGES.filter((l) => l.script === 'ltr').length} LTR languages (English, Roman Urdu) are active with full directional UI mirroring.
+                {t(
+                  'admin.rtlLtrCoverageDesc',
+                  '{rtlCount} RTL languages and {ltrCount} LTR languages are active with full directional UI mirroring.',
+                  { rtlCount, ltrCount }
+                )}
               </p>
             </div>
 
             <div className="p-3.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]">
-              <div className="font-bold text-[var(--text-primary)] mb-1">Live Telemetry Attribution</div>
+              <div className="font-bold text-[var(--text-primary)] mb-1">
+                {t('admin.liveTelemetryTitle', 'Live Telemetry Attribution')}
+              </div>
               <p className="leading-relaxed">
-                Counts shown above reflect strictly persisted server telemetry events from `/api/telemetry/*` rather than static estimates.
+                {t(
+                  'admin.liveTelemetryDesc',
+                  'Counts shown above reflect strictly persisted server telemetry events rather than static estimates.'
+                )}
               </p>
             </div>
           </div>

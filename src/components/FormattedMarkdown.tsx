@@ -9,6 +9,7 @@ import {
   normalizeMathInMarkdown,
   renderKaTeXSafely,
 } from '../utils/mathFormatter';
+import { useLanguage } from '../context/LanguageContext';
 
 interface FormattedMarkdownProps {
   content: string;
@@ -23,6 +24,7 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
   isRTL = false,
   renderHeadingAction,
 }) => {
+  const { t } = useLanguage();
   const [copiedFormula, setCopiedFormula] = useState<string | null>(null);
 
   const handleCopyFormula = (rawText: string) => {
@@ -40,9 +42,9 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
 
   return (
     <div
-      dir={isRTL ? 'rtl' : 'ltr'}
-      className={`prose prose-sm sm:prose-base dark:prose-invert max-w-none text-[var(--text-primary)] ${
-        isRTL ? 'text-right leading-[1.95]' : 'text-left leading-relaxed'
+      dir="auto"
+      className={`bidi-auto prose prose-sm sm:prose-base dark:prose-invert max-w-none text-[var(--text-primary)] text-start ${
+        isRTL ? 'leading-[1.85]' : 'leading-relaxed'
       } ${className}`}
     >
       <ReactMarkdown
@@ -60,12 +62,12 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
         ]}
         components={{
           h1: ({ children }) => (
-            <h2 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] mt-4 mb-2">
+            <h2 dir="auto" className="bidi-auto text-lg sm:text-xl font-extrabold text-[var(--text-primary)] mt-4 mb-2 text-start">
               {children}
             </h2>
           ),
           h2: ({ children }) => (
-            <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)] mt-3.5 mb-1.5">
+            <h3 dir="auto" className="bidi-auto text-base sm:text-lg font-bold text-[var(--text-primary)] mt-3.5 mb-1.5 text-start">
               {children}
             </h3>
           ),
@@ -74,7 +76,7 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
             const actionNode = renderHeadingAction ? renderHeadingAction(headingText) : null;
             return (
               <div className="flex items-center justify-between gap-2 mt-4 mb-1.5">
-                <h3 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)] m-0">
+                <h3 dir="auto" className="bidi-auto text-base sm:text-lg font-extrabold text-[var(--text-primary)] m-0 text-start">
                   {children}
                 </h3>
                 {actionNode && <div className="shrink-0">{actionNode}</div>}
@@ -82,45 +84,38 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
             );
           },
           h4: ({ children }) => (
-            <h4 className="text-sm sm:text-base font-bold text-[var(--text-primary)] mt-3 mb-1">
+            <h4 dir="auto" className="bidi-auto text-sm sm:text-base font-bold text-[var(--text-primary)] mt-3 mb-1 text-start">
               {children}
             </h4>
           ),
           p: ({ children }) => (
-            <p className="mb-3.5 mt-0 text-[var(--text-primary)] leading-relaxed text-sm sm:text-base">
+            <p dir="auto" className="bidi-auto mb-3.5 mt-0 text-[var(--text-primary)] leading-relaxed text-sm sm:text-base text-start">
               {children}
             </p>
           ),
           hr: () => null,
           ul: ({ children }) => (
-            <ul
-              className={`mb-3 mt-1.5 space-y-1 list-disc ${
-                isRTL ? 'pr-5' : 'pl-5'
-              } text-[var(--text-primary)] text-sm sm:text-base`}
-            >
+            <ul className="mb-3 mt-1.5 space-y-1 list-disc ps-5 text-[var(--text-primary)] text-sm sm:text-base">
               {children}
             </ul>
           ),
           ol: ({ children }) => (
-            <ol
-              className={`mb-3 mt-1.5 space-y-1 list-decimal ${
-                isRTL ? 'pr-5' : 'pl-5'
-              } text-[var(--text-primary)] font-medium text-sm sm:text-base`}
-            >
+            <ol className="mb-3 mt-1.5 space-y-1 list-decimal ps-5 text-[var(--text-primary)] font-medium text-sm sm:text-base">
               {children}
             </ol>
           ),
           li: ({ children }) => (
-            <li className="leading-relaxed text-[var(--text-primary)] mb-0.5">{children}</li>
+            <li dir="auto" className="bidi-auto leading-relaxed text-[var(--text-primary)] mb-0.5 text-start">
+              {children}
+            </li>
           ),
           strong: ({ children }) => (
             <strong className="font-bold text-[var(--text-primary)]">{children}</strong>
           ),
           blockquote: ({ children }) => (
             <blockquote
-              className={`my-3 p-3.5 rounded-xl bg-[var(--surface-secondary)] border-[var(--accent)] ${
-                isRTL ? 'border-r-4' : 'border-l-4'
-              } text-xs sm:text-sm text-[var(--text-secondary)] shadow-2xs`}
+              dir="auto"
+              className="bidi-auto my-3 p-3.5 rounded-xl bg-[var(--surface-secondary)] border-[var(--accent)] border-s-4 text-xs sm:text-sm text-[var(--text-secondary)] shadow-2xs text-start"
             >
               {children}
             </blockquote>
@@ -136,12 +131,12 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
             </thead>
           ),
           th: ({ children }) => (
-            <th className="px-3.5 py-2.5 font-bold text-start border-r last:border-r-0 border-[var(--border)]">
+            <th dir="auto" className="px-3.5 py-2.5 font-bold text-start border-e last:border-e-0 border-[var(--border)]">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="px-3.5 py-2.5 border-t border-r last:border-r-0 border-[var(--border)] text-[var(--text-primary)]">
+            <td dir="auto" className="px-3.5 py-2.5 border-t border-e last:border-e-0 border-[var(--border)] text-[var(--text-primary)] text-start">
               {children}
             </td>
           ),
@@ -180,18 +175,18 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
                   <button
                     type="button"
                     onClick={() => handleCopyFormula(textContent)}
-                    className="absolute top-2.5 right-2.5 px-2 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] text-[11px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs border border-[var(--border)]"
-                    title="Copy formula"
+                    className="absolute top-2.5 end-2.5 px-2 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] text-[11px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs border border-[var(--border)]"
+                    title={t('math.copyFormula', 'Copy formula')}
                   >
                     {copiedFormula === textContent ? (
                       <>
                         <Check className="w-3 h-3 text-emerald-500" />
-                        <span>Copied</span>
+                        <span>{t('common.copied', 'Copied')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-3 h-3" />
-                        <span>Copy</span>
+                        <span>{t('common.copy', 'Copy')}</span>
                       </>
                     )}
                   </button>
@@ -211,18 +206,18 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
                   <button
                     type="button"
                     onClick={() => handleCopyFormula(textContent)}
-                    className="absolute top-2.5 right-2.5 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs"
-                    title="Copy code or formula"
+                    className="absolute top-2.5 end-2.5 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs"
+                    title={t('math.copyFormula', 'Copy code or formula')}
                   >
                     {copiedFormula === textContent ? (
                       <>
                         <Check className="w-3 h-3 text-emerald-400" />
-                        <span>Copied</span>
+                        <span>{t('common.copied', 'Copied')}</span>
                       </>
                     ) : (
                       <>
                         <Copy className="w-3 h-3" />
-                        <span>Copy</span>
+                        <span>{t('common.copy', 'Copy')}</span>
                       </>
                     )}
                   </button>
@@ -231,7 +226,10 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
             }
 
             return (
-              <code className="px-1.5 py-0.5 rounded-md bg-[var(--surface-secondary)] border border-[var(--border)] font-mono text-[11px] text-[var(--accent-text)]">
+              <code
+                dir="ltr"
+                className="ltr-isolate px-1.5 py-0.5 rounded-md bg-[var(--surface-secondary)] border border-[var(--border)] font-mono text-[11px] text-[var(--accent-text)]"
+              >
                 {children}
               </code>
             );

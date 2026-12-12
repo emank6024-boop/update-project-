@@ -17,19 +17,12 @@ import { LanguageCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { workspaceService, WorkspaceImageItem } from '../../lib/workspaceService';
+import { Bdi } from '../../utils/bidi';
 
 interface ImagesPageProps {
   selectedLanguage: LanguageCode;
   onImageSavedToLibrary?: () => void;
 }
-
-const IMAGE_CATEGORIES = [
-  { value: 'general', label: 'General' },
-  { value: 'student', label: 'Science & Study Diagrams' },
-  { value: 'medical', label: 'Biology & Health' },
-  { value: 'farmer', label: 'Agriculture & Crops' },
-  { value: 'heritage', label: 'History & Heritage' },
-];
 
 const ASPECT_RATIOS: Array<'4:3' | '1:1' | '16:9' | '3:4'> = ['4:3', '1:1', '16:9', '3:4'];
 
@@ -39,6 +32,14 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
 }) => {
   const { user } = useAuth();
   const { isRTL, t } = useLanguage();
+
+  const imageCategories = [
+    { value: 'general', label: t('images.catGeneral', 'General') },
+    { value: 'student', label: t('images.catStudent', 'Science & Study Diagrams') },
+    { value: 'medical', label: t('images.catMedical', 'Biology & Health') },
+    { value: 'farmer', label: t('images.catFarmer', 'Agriculture & Crops') },
+    { value: 'heritage', label: t('images.catHeritage', 'History & Heritage') },
+  ];
 
   const [prompt, setPrompt] = useState('');
   const [category, setCategory] = useState('student');
@@ -96,7 +97,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
         throw new Error(
           data.message ||
             data.error ||
-            'No matching verified image or diagram was found for this query. Try a more specific topic.'
+            t('images.notFoundError', 'No matching verified image or diagram was found for this query.')
         );
       }
 
@@ -119,7 +120,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
       }
       setLightboxItem(saved);
     } catch (err: any) {
-      setError(err?.message || 'Unable to find or load an image for this prompt.');
+      setError(err?.message || t('images.notFoundError', 'Unable to find or load an image for this prompt.'));
     } finally {
       setIsGenerating(false);
     }
@@ -160,7 +161,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
       setSavedLibraryIds((prev) => ({ ...prev, [item.id]: true }));
       onImageSavedToLibrary?.();
     } catch (err: any) {
-      setError(err?.message || 'Could not save image to Library.');
+      setError(err?.message || t('common.error', 'Could not save image to Library.'));
     }
   };
 
@@ -176,10 +177,22 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
   }, [images, historyFilter]);
 
   const starterTopics = [
-    'Plant cell structure labeled diagram',
-    'Human heart circulation anatomy',
-    'Periodic table of elements',
-    'Photosynthesis process diagram',
+    {
+      label: t('images.topicCell', 'Plant cell structure labeled diagram'),
+      query: 'Plant cell structure labeled diagram',
+    },
+    {
+      label: t('images.topicHeart', 'Human heart circulation anatomy'),
+      query: 'Human heart circulation anatomy',
+    },
+    {
+      label: t('images.topicPeriodic', 'Periodic table of elements'),
+      query: 'Periodic table of elements',
+    },
+    {
+      label: t('images.topicPhoto', 'Photosynthesis process diagram'),
+      query: 'Photosynthesis process diagram',
+    },
   ];
 
   return (
@@ -190,12 +203,12 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
           <h2 className="text-lg font-bold text-[var(--text-primary)]">
             {t('sidebar.images', 'Images')}
           </h2>
-          <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            Find educational diagrams, scientific illustrations, and save visuals to your workspace.
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            {t('images.subtitle', 'Find educational diagrams, scientific illustrations, and save visuals to your workspace.')}
           </p>
         </div>
-        <span className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
-          {images.length} {images.length === 1 ? 'saved image' : 'saved images'}
+        <span className="text-xs font-medium text-[var(--text-secondary)] tabular-nums">
+          {t('images.savedCount', '{count} saved images', { count: images.length })}
         </span>
       </div>
 
@@ -209,11 +222,12 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
             <Sparkles className="w-4 h-4 text-[var(--accent-text)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
+              dir="auto"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Describe a diagram or visual (e.g., DNA double helix, Ohm's law circuit, plant cell)..."
-              aria-label="Image search or diagram prompt"
-              className="w-full ps-9 pe-3 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-sm text-[var(--text-primary)]"
+              placeholder={t('images.promptPlaceholder', 'Describe a diagram or visual...')}
+              aria-label={t('images.promptPlaceholder', 'Image search or diagram prompt')}
+              className="w-full ps-9 pe-3 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start"
             />
           </div>
           <button
@@ -224,12 +238,12 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
             {isGenerating ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>Searching...</span>
+                <span>{t('images.searching', 'Searching...')}</span>
               </>
             ) : (
               <>
                 <ImageIcon className="w-4 h-4" />
-                <span>Find Image</span>
+                <span>{t('images.findImage', 'Find Image')}</span>
               </>
             )}
           </button>
@@ -240,10 +254,10 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              aria-label="Image category"
+              aria-label={t('images.catGeneral', 'Image category')}
               className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
             >
-              {IMAGE_CATEGORIES.map((c) => (
+              {imageCategories.map((c) => (
                 <option key={c.value} value={c.value}>
                   {c.label}
                 </option>
@@ -253,12 +267,12 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
             <select
               value={aspectRatio}
               onChange={(e) => setAspectRatio(e.target.value as any)}
-              aria-label="Aspect ratio"
+              aria-label={t('images.ratioLabel', 'Ratio', { ratio: aspectRatio })}
               className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
             >
               {ASPECT_RATIOS.map((r) => (
                 <option key={r} value={r}>
-                  Ratio {r}
+                  {t('images.ratioLabel', 'Ratio {ratio}', { ratio: r })}
                 </option>
               ))}
             </select>
@@ -267,13 +281,13 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             {starterTopics.map((topic) => (
               <button
-                key={topic}
+                key={topic.query}
                 type="button"
-                onClick={() => handleGenerateImage(undefined, topic)}
+                onClick={() => handleGenerateImage(undefined, topic.query)}
                 disabled={isGenerating}
-                className="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-45"
+                className="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-45"
               >
-                {topic}
+                {topic.label}
               </button>
             ))}
           </div>
@@ -290,7 +304,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
           <button
             type="button"
             onClick={() => setError(null)}
-            aria-label="Dismiss error"
+            aria-label={t('common.close', 'Dismiss error')}
             className="p-1 rounded hover:bg-rose-500/15 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -301,21 +315,22 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
       {/* Search Filter over Saved Images */}
       {images.length > 0 && (
         <div className="relative max-w-sm">
-          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
+            dir="auto"
             value={historyFilter}
             onChange={(e) => setHistoryFilter(e.target.value)}
-            placeholder="Filter saved images by title or prompt..."
-            aria-label="Filter saved images"
-            className="w-full ps-8 pe-7 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-primary)]"
+            placeholder={t('images.filterPlaceholder', 'Filter saved images by title or prompt...')}
+            aria-label={t('images.filterPlaceholder', 'Filter saved images')}
+            className="w-full ps-8 pe-7 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start"
           />
           {historyFilter && (
             <button
               type="button"
               onClick={() => setHistoryFilter('')}
-              aria-label="Clear filter"
-              className="absolute end-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              aria-label={t('common.clear', 'Clear filter')}
+              className="absolute end-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -335,14 +350,16 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
         </div>
       ) : filteredImages.length === 0 ? (
         <div className="py-14 px-4 text-center rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)]">
-          <ImageIcon className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2 opacity-60" />
+          <ImageIcon className="w-8 h-8 text-[var(--text-secondary)] mx-auto mb-2 opacity-70" />
           <p className="text-sm font-semibold text-[var(--text-primary)]">
-            {historyFilter ? 'No matching images in your history' : 'No saved images yet'}
-          </p>
-          <p className="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
             {historyFilter
-              ? 'Try clearing your search filter or search for a new diagram above.'
-              : 'Enter a topic above or click a starter suggestion to find and save diagrams here.'}
+              ? t('images.emptyFiltered', 'No matching images in your history')
+              : t('images.emptyDefault', 'No saved images yet')}
+          </p>
+          <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-md mx-auto">
+            {historyFilter
+              ? t('images.emptyFilteredHint', 'Try clearing your search filter or search for a new diagram above.')
+              : t('images.emptyDefaultHint', 'Enter a topic above or click a starter suggestion to find and save diagrams here.')}
           </p>
         </div>
       ) : (
@@ -363,9 +380,9 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                 >
                   {isFailed ? (
                     <div className="p-4 text-center space-y-1">
-                      <ImageIcon className="w-6 h-6 text-[var(--text-muted)] mx-auto opacity-60" />
-                      <p className="text-[11px] text-[var(--text-muted)]">
-                        Preview unavailable from source host
+                      <ImageIcon className="w-6 h-6 text-[var(--text-secondary)] mx-auto opacity-70" />
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        {t('images.previewUnavailable', 'Preview unavailable from source host')}
                       </p>
                     </div>
                   ) : (
@@ -378,17 +395,17 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                       className="w-full h-full object-contain p-2 transition-opacity group-hover:opacity-90"
                     />
                   )}
-                  <span className="absolute top-2 end-2 p-1.5 rounded-lg bg-black/65 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                  <span className="absolute top-2 end-2 p-1.5 rounded-lg bg-black/70 text-white opacity-0 group-hover:opacity-100 transition-opacity">
                     <Maximize2 className="w-3.5 h-3.5" />
                   </span>
                 </div>
 
                 <div className="p-3 flex-1 flex flex-col justify-between gap-2.5 border-t border-[var(--border)]">
                   <div className="min-w-0">
-                    <h3 className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2">
+                    <h3 className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2 text-start" dir="auto">
                       {item.title}
                     </h3>
-                    <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                    <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5 text-start" dir="auto">
                       {item.prompt}
                     </p>
                   </div>
@@ -399,8 +416,8 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                         type="button"
                         onClick={() => handleDownload(item)}
                         className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                        title="Download image"
-                        aria-label={`Download ${item.title}`}
+                        title={t('images.download', 'Download image')}
+                        aria-label={t('images.download', 'Download image')}
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -409,11 +426,11 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                         onClick={() => handleSaveToLibrary(item)}
                         disabled={isSavedToLib}
                         className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] cursor-pointer disabled:opacity-60"
-                        title={isSavedToLib ? 'Saved to Library' : 'Save to Library'}
-                        aria-label={`Save ${item.title} to Library`}
+                        title={isSavedToLib ? t('images.savedToLib', 'Saved to Library') : t('images.saveToLib', 'Save to Library')}
+                        aria-label={t('images.saveToLib', 'Save to Library')}
                       >
                         {isSavedToLib ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-500 keep-emerald" />
+                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 keep-emerald" />
                         ) : (
                           <BookmarkPlus className="w-3.5 h-3.5" />
                         )}
@@ -427,23 +444,23 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                           onClick={() => handleDeleteImage(item.id)}
                           className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-700 cursor-pointer"
                         >
-                          Confirm
+                          {t('common.confirm', 'Confirm')}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="px-2 py-1 rounded bg-[var(--surface-secondary)] text-[var(--text-secondary)] text-[10px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
+                          className="px-2 py-1 rounded bg-[var(--surface-secondary)] text-[var(--text-primary)] text-[10px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
                         >
-                          Cancel
+                          {t('common.cancel', 'Cancel')}
                         </button>
                       </div>
                     ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(item.id)}
-                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
-                        title="Delete image"
-                        aria-label={`Delete ${item.title}`}
+                        className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        title={t('common.delete', 'Delete image')}
+                        aria-label={t('common.delete', 'Delete image')}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -468,12 +485,12 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
           >
             <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate" dir="auto">
                   {lightboxItem.title}
                 </h3>
                 {lightboxItem.sourceName && (
-                  <p className="text-[11px] text-[var(--text-muted)] truncate">
-                    Source: {lightboxItem.sourceName}
+                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                    {t('images.sourceLabel', 'Source')}: <Bdi dir="ltr">{lightboxItem.sourceName}</Bdi>
                   </p>
                 )}
               </div>
@@ -486,7 +503,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                     className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Source</span>
+                    <span className="hidden sm:inline">{t('images.sourceLabel', 'Source')}</span>
                   </a>
                 )}
                 <button
@@ -495,13 +512,13 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                   className="px-2.5 py-1.5 rounded-lg bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download</span>
+                  <span>{t('images.download', 'Download')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLightboxItem(null)}
-                  aria-label="Close image lightbox"
-                  className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-muted)] cursor-pointer"
+                  aria-label={t('common.close', 'Close image lightbox')}
+                  className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>

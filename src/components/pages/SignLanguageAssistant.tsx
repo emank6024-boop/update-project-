@@ -18,6 +18,7 @@ import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
+import { Bdi, detectTextDir } from '../../utils/bidi';
 
 interface SignLanguageAssistantProps {
   selectedLanguage: LanguageCode;
@@ -43,11 +44,11 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
   const streamRef = useRef<MediaStream | null>(null);
 
   const commonSigns = [
-    'السلام علیکم (Greetings)',
-    'شکریہ (Thank you)',
-    'پانی چاہیے (Want water)',
-    'ہسپتال کہاں ہے؟ (Where is hospital?)',
-    'مدد چاہیے (Need help)',
+    t('psl.phraseGreet', 'Assalam-o-Alaikum (Greetings)'),
+    t('psl.phraseThanks', 'Thank you'),
+    t('psl.phraseWater', 'Need water'),
+    t('psl.phraseHospital', 'Where is the hospital?'),
+    t('psl.phraseHelp', 'Need help'),
   ];
 
   const stopCamera = useCallback(() => {
@@ -61,7 +62,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
   const handleOpenCamera = async () => {
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError('Camera capture is not supported in this browser. Please upload a photo instead.');
+      setError(t('psl.errCameraUnsupported', 'Camera capture is not supported in this browser. Please upload a photo instead.'));
       return;
     }
     try {
@@ -76,8 +77,8 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
     } catch (err: any) {
       setError(
         err?.name === 'NotAllowedError'
-          ? 'Camera permission denied. You can upload a hand-sign photo below instead.'
-          : 'Could not open webcam. Please upload a photo.'
+          ? t('psl.errCameraDenied', 'Camera permission denied. You can upload a hand-sign photo below instead.')
+          : t('psl.errCameraOpen', 'Could not open webcam. Please upload a photo.')
       );
     }
   };
@@ -102,12 +103,12 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
     const file = e.target.files?.[0];
     if (!file) return;
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-      setError('Please upload a JPG, PNG, WebP, or GIF image showing a hand gesture.');
+      setError(t('psl.errImageFormat', 'Please upload a JPG, PNG, WebP, or GIF image showing a hand gesture.'));
       e.target.value = '';
       return;
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      setError('Image exceeds the 10 MB limit.');
+      setError(t('psl.errImageSize', 'Image exceeds the 10 MB limit.'));
       e.target.value = '';
       return;
     }
@@ -136,7 +137,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
         });
 
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || t('common.error', 'Sign language lookup failed.'));
+        if (!res.ok) throw new Error(data.message || data.error || t('psl.errLookupFailed', 'Sign language lookup failed.'));
         setResult(data);
         Telemetry.trackEvent('psl_breakdown', {
           feature: 'sign_language',
@@ -144,7 +145,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
           summary: query.slice(0, 80),
         });
       } catch (err: any) {
-        setError(err.message || t('common.error', 'Error processing sign language breakdown.'));
+        setError(err.message || t('psl.errLookupProcess', 'Error processing sign language breakdown.'));
       } finally {
         setIsLoading(false);
       }
@@ -170,7 +171,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
       });
 
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Unable to analyze sign gesture right now.');
+      if (!res.ok) throw new Error(data.message || data.error || t('psl.errAnalyzeFailed', 'Unable to analyze sign gesture right now.'));
       setVisionResult(data);
       Telemetry.trackEvent('psl_vision_analyze', {
         feature: 'sign_language',
@@ -178,7 +179,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
         summary: data.signName || 'Sign Gesture Analysis',
       });
     } catch (err: any) {
-      setError(err.message || 'Sign recognition failed.');
+      setError(err.message || t('psl.errRecognitionFailed', 'Sign recognition failed.'));
     } finally {
       setIsLoading(false);
     }
@@ -200,22 +201,22 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
   return (
     <div className="w-full space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       <div className="flex items-center gap-3">
-        <div className="w-12 h-12 rounded-2xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center border border-teal-500/20">
+        <div className="w-12 h-12 rounded-2xl bg-teal-500/10 text-teal-700 dark:text-teal-400 flex items-center justify-center border border-teal-500/20">
           <HandHelping className="w-6 h-6" />
         </div>
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('psl.title', 'Pakistan Sign Language (PSL) Assistant')}
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300 font-bold">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-800 dark:text-teal-300 font-bold">
               {currentLanguage.nativeName}
             </span>
           </div>
           <p className="text-xs text-[var(--text-secondary)]">
             {t(
               'psl.subtitle',
-              'Interactive PSL gesture breakdown, step-by-step signing guides, and sign photo recognition'
+              'Interactive PSL dictionary, fingerspelling alphabet, and visual accessibility communication tools'
             )}
           </p>
         </div>
@@ -233,10 +234,10 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
           className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
             activeMode === 'lookup'
               ? 'bg-teal-600 text-white'
-              : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text-secondary)]'
+              : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)]'
           }`}
         >
-          Text / Speech to PSL Breakdown
+          {t('psl.tabBreakdown', 'Text / Speech to PSL Breakdown')}
         </button>
         <button
           type="button"
@@ -247,18 +248,18 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
           className={`px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5 ${
             activeMode === 'vision'
               ? 'bg-teal-600 text-white'
-              : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text-secondary)]'
+              : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)]'
           }`}
         >
           <Camera className="w-3.5 h-3.5" />
-          <span>Sign Image / Camera Recognition</span>
+          <span>{t('psl.tabRecognition', 'Sign Image / Camera Recognition')}</span>
         </button>
       </div>
 
       {(error || sttError) && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center gap-2">
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-400 text-xs font-medium flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{error || sttError}</span>
+          <span dir="auto">{error || sttError}</span>
         </div>
       )}
 
@@ -266,8 +267,8 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
       {activeMode === 'lookup' && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-[var(--text-muted)]">
-              {t('psl.commonPhrases', 'Common Phrases')}:
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+              {t('psl.commonPhrases', 'Everyday Greetings & Emergency Phrases')}:
             </span>
             {commonSigns.map((sign, idx) => (
               <button
@@ -277,7 +278,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                   setText(sign);
                   handleLookup(sign);
                 }}
-                className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-secondary)] font-medium transition-all cursor-pointer shadow-2xs"
+                className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium transition-all cursor-pointer shadow-2xs"
               >
                 {sign}
               </button>
@@ -288,11 +289,12 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
+                dir="auto"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleLookup()}
                 placeholder={t('psl.searchPlaceholder', 'Search word or phrase in PSL...')}
-                className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden"
+                className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
               />
               <button
                 type="button"
@@ -312,11 +314,11 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                 ) : isTranscribing ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>{t('common.loading', 'Transcribing...')}</span>
+                    <span>{t('assistant.transcribing', 'Transcribing speech...')}</span>
                   </>
                 ) : (
                   <>
-                    <Mic className="w-3.5 h-3.5 text-teal-600" />
+                    <Mic className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
                     <span>{t('assistant.mic', 'Mic')}</span>
                   </>
                 )}
@@ -328,7 +330,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                 className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
               >
                 {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                <span>{t('common.search', 'Lookup')}</span>
+                <span>{t('psl.searchBtn', 'Search Sign')}</span>
               </button>
             </div>
           </div>
@@ -337,10 +339,13 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
             <div className="p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-sm space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
                 <div>
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-teal-600">
-                    {result.meaningHeader || 'PSL Breakdown'}
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+                    {result.meaningHeader || t('psl.breakdownHeader', 'PSL Breakdown')}
                   </span>
-                  <h3 className="text-base font-bold text-[var(--text-primary)]">
+                  <h3
+                    className="text-base font-bold text-[var(--text-primary)]"
+                    dir={detectTextDir(result.originalText || text, isRTL ? 'rtl' : 'ltr')}
+                  >
                     {result.originalText || text}
                   </h3>
                 </div>
@@ -352,12 +357,15 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
               </div>
 
               {result.pslGloss && (
-                <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/20 text-xs font-mono font-bold text-teal-800 dark:text-teal-200">
-                  PSL Gloss Sequence: {result.pslGloss}
+                <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/20 text-xs font-mono font-bold text-teal-900 dark:text-teal-200">
+                  {t('psl.glossSequence', 'PSL Gloss Sequence:')} <Bdi dir="ltr">{result.pslGloss}</Bdi>
                 </div>
               )}
 
-              <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-secondary)]">
+              <p
+                className="text-xs sm:text-sm leading-relaxed text-[var(--text-primary)]"
+                dir={detectTextDir(result.meaning || result.explanation || '', isRTL ? 'rtl' : 'ltr')}
+              >
                 {result.meaning || result.explanation}
               </p>
 
@@ -366,21 +374,21 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                   {result.signs.map((sign: any, idx: number) => (
                     <div
                       key={idx}
-                      className="p-4 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] space-y-2 text-xs"
+                      className="p-4 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] space-y-2 text-xs text-[var(--text-primary)]"
                     >
                       <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
-                        <span className="font-bold text-sm text-[var(--text-primary)]">
+                        <span className="font-bold text-sm text-[var(--text-primary)]" dir="auto">
                           {sign.word} {sign.urdu ? `(${sign.urdu})` : ''}
                         </span>
-                        <span className="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300 text-[10px] font-bold">
-                          Sign #{idx + 1}
+                        <span className="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-800 dark:text-teal-300 text-[10px] font-bold">
+                          {t('psl.signNumber', 'Sign #{num}', { num: idx + 1 })}
                         </span>
                       </div>
-                      <p><strong>Hand Shape:</strong> {sign.handShape}</p>
-                      <p><strong>Location:</strong> {sign.location}</p>
-                      <p><strong>Movement:</strong> {sign.movement}</p>
-                      <p><strong>Expression:</strong> {sign.facialExpression}</p>
-                      <p className="text-teal-700 dark:text-teal-300 font-medium pt-1">
+                      <p dir="auto"><strong>{t('psl.handShape', 'Hand Shape')}:</strong> {sign.handShape}</p>
+                      <p dir="auto"><strong>{t('psl.location', 'Location')}:</strong> {sign.location}</p>
+                      <p dir="auto"><strong>{t('psl.movement', 'Movement')}:</strong> {sign.movement}</p>
+                      <p dir="auto"><strong>{t('psl.expression', 'Expression')}:</strong> {sign.facialExpression}</p>
+                      <p className="text-teal-800 dark:text-teal-300 font-medium pt-1" dir="auto">
                         {sign.instruction}
                       </p>
                     </div>
@@ -389,8 +397,8 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
               )}
 
               {result.practiceTip && (
-                <div className="p-3.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-secondary)]">
-                  <strong>Practice Tip:</strong> {result.practiceTip}
+                <div className="p-3.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]" dir="auto">
+                  <strong>{t('psl.practiceTip', 'Practice Tip')}:</strong> {result.practiceTip}
                 </div>
               )}
             </div>
@@ -403,9 +411,9 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
         <div className="space-y-4">
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <div className="flex flex-wrap items-center gap-3">
-              <label className="px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold flex items-center gap-2 cursor-pointer">
-                <Upload className="w-4 h-4 text-teal-600" />
-                <span>Upload Sign Photo (JPG/PNG)</span>
+              <label className="px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2 cursor-pointer">
+                <Upload className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                <span>{t('psl.uploadSignPhoto', 'Upload Sign Photo')} (<Bdi dir="ltr">JPG/PNG</Bdi>)</span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp,image/gif"
@@ -420,7 +428,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                 className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
               >
                 <Camera className="w-4 h-4" />
-                <span>{cameraOpen ? 'Close Camera' : 'Use Webcam Snapshot'}</span>
+                <span>{cameraOpen ? t('psl.closeCamera', 'Close Camera') : t('psl.useWebcam', 'Use Webcam Snapshot')}</span>
               </button>
             </div>
 
@@ -438,7 +446,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                   onClick={handleCaptureSnapshot}
                   className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
                 >
-                  Capture Hand Gesture
+                  {t('psl.captureGesture', 'Capture Hand Gesture')}
                 </button>
               </div>
             )}
@@ -447,7 +455,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
               <div className="relative inline-block">
                 <img
                   src={signImageBase64}
-                  alt="Sign gesture preview"
+                  alt={t('psl.uploadSignPhoto', 'Sign gesture preview')}
                   className="max-h-60 rounded-2xl border border-[var(--border)]"
                 />
                 <button
@@ -456,7 +464,8 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                     setSignImageBase64(null);
                     setVisionResult(null);
                   }}
-                  className="absolute -top-2 -right-2 p-1 rounded-full bg-rose-600 text-white cursor-pointer"
+                  aria-label={t('common.close', 'Close')}
+                  className="absolute -top-2 -end-2 p-1 rounded-full bg-rose-600 text-white cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -465,10 +474,11 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
 
             <input
               type="text"
+              dir="auto"
               value={signNotes}
               onChange={(e) => setSignNotes(e.target.value)}
-              placeholder="Optional context (e.g., Asking about greeting or alphabet letter)..."
-              className="w-full px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+              placeholder={t('psl.visionPlaceholder', 'Optional hint (e.g., greeting, hospital, emergency)...')}
+              className="w-full px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
             />
 
             <button
@@ -478,7 +488,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
               className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
             >
               {isLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <HandHelping className="w-4 h-4" />}
-              <span>Identify PSL Sign</span>
+              <span>{t('psl.identifySign', 'Identify PSL Sign')}</span>
             </button>
           </div>
 
@@ -487,14 +497,14 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
                 <div className="flex items-center gap-2">
                   <CheckCircle2
-                    className={`w-5 h-5 ${visionResult.identified ? 'text-emerald-600' : 'text-amber-600'}`}
+                    className={`w-5 h-5 ${visionResult.identified ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}
                   />
                   <div>
-                    <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                    <h3 className="text-sm font-bold text-[var(--text-primary)]" dir="auto">
                       {visionResult.signName}
                     </h3>
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      Confidence: {visionResult.confidence}
+                    <span className="text-[11px] text-[var(--text-secondary)]">
+                      {t('psl.confidence', 'Confidence:')} <Bdi dir="ltr">{visionResult.confidence}</Bdi>
                     </span>
                   </div>
                 </div>
@@ -511,13 +521,13 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
               />
 
               {visionResult.gestureDescription && (
-                <p className="text-xs text-[var(--text-secondary)]">
-                  <strong>Observed Handshape:</strong> {visionResult.gestureDescription}
+                <p className="text-xs text-[var(--text-primary)]" dir="auto">
+                  <strong>{t('psl.observedHandshape', 'Observed Handshape:')}</strong> {visionResult.gestureDescription}
                 </p>
               )}
               {visionResult.tips && (
-                <p className="text-xs text-teal-700 dark:text-teal-300">
-                  <strong>Guidance:</strong> {visionResult.tips}
+                <p className="text-xs text-teal-800 dark:text-teal-300" dir="auto">
+                  <strong>{t('psl.guidance', 'Guidance:')}</strong> {visionResult.tips}
                 </p>
               )}
             </div>

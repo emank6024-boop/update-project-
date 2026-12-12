@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
+import { getGemini, callWithCandidateModels, getFastModelConfig, sendGeminiError } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
@@ -25,7 +25,11 @@ legalRouter.post('/api/legal/ask', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Legal Assistant, providing civic legal literacy and statutory awareness for Pakistani citizens.
@@ -67,10 +71,14 @@ ${getLegalLanguageInstruction(language)}`;
         text: legalResponse,
       });
     }
-    return res.status(503).json({ error: 'Unable to process legal question right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for your legal question. Please retry.',
+    });
   } catch (err: any) {
     console.error('Legal Ask Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to process legal question right now.' });
+    return sendGeminiError(res, err, 'Legal question');
   }
 });
 
@@ -83,7 +91,11 @@ legalRouter.post('/api/legal/explain-document', async (req: Request, res: Respon
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Legal Document Specialist for Pakistani legal documents and contracts.
@@ -131,7 +143,7 @@ ${getLegalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       25000
     );
@@ -139,10 +151,14 @@ ${getLegalLanguageInstruction(language)}`;
     if (explanation) {
       return res.json({ explanation });
     }
-    return res.status(503).json({ error: 'Unable to explain legal document right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for legal document analysis. Please retry.',
+    });
   } catch (err: any) {
     console.error('Legal Document Explanation Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to explain legal document right now.' });
+    return sendGeminiError(res, err, 'Legal document explanation');
   }
 });
 
@@ -155,7 +171,11 @@ legalRouter.post('/api/legal/contract', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Contract Review & Clause Explanation Specialist for Pakistan.
@@ -201,7 +221,7 @@ ${getLegalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       25000
     );
@@ -209,10 +229,14 @@ ${getLegalLanguageInstruction(language)}`;
     if (contractExplanation) {
       return res.json({ contractExplanation });
     }
-    return res.status(503).json({ error: 'Unable to explain contract right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for contract review. Please retry.',
+    });
   } catch (err: any) {
     console.error('Contract Explanation Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to explain contract right now.' });
+    return sendGeminiError(res, err, 'Contract review');
   }
 });
 
@@ -225,7 +249,11 @@ legalRouter.post('/api/legal/property', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Property & Land Records Specialist for Pakistan.
@@ -259,7 +287,7 @@ ${getLegalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       22000
     );
@@ -267,10 +295,14 @@ ${getLegalLanguageInstruction(language)}`;
     if (propertyGuidance) {
       return res.json({ propertyGuidance });
     }
-    return res.status(503).json({ error: 'Unable to provide property guidance right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for property guidance. Please retry.',
+    });
   } catch (err: any) {
     console.error('Property Guidance Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to provide property guidance right now.' });
+    return sendGeminiError(res, err, 'Property guidance');
   }
 });
 
@@ -283,7 +315,11 @@ legalRouter.post('/api/legal/court-notice', async (req: Request, res: Response) 
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Court Notice & Summons Specialist for Pakistani courts.
@@ -330,7 +366,7 @@ ${getLegalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       25000
     );
@@ -338,10 +374,14 @@ ${getLegalLanguageInstruction(language)}`;
     if (noticeExplanation) {
       return res.json({ noticeExplanation });
     }
-    return res.status(503).json({ error: 'Unable to explain court notice right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for court notice analysis. Please retry.',
+    });
   } catch (err: any) {
     console.error('Court Notice Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to explain court notice right now.' });
+    return sendGeminiError(res, err, 'Court notice explanation');
   }
 });
 
@@ -354,7 +394,11 @@ legalRouter.post('/api/legal/rights', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Civic Rights & Legal Awareness Specialist for Pakistan.
@@ -383,7 +427,7 @@ ${getLegalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       22000
     );
@@ -391,10 +435,14 @@ ${getLegalLanguageInstruction(language)}`;
     if (rightsInfo) {
       return res.json({ rightsInfo });
     }
-    return res.status(503).json({ error: 'Unable to fetch legal rights information right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for legal rights lookup. Please retry.',
+    });
   } catch (err: any) {
     console.error('Legal Rights Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to fetch legal rights information right now.' });
+    return sendGeminiError(res, err, 'Legal rights lookup');
   }
 });
 
@@ -407,7 +455,11 @@ legalRouter.post('/api/legal/terms', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Legal Glossary Specialist for Pakistani law, revenue, and court terminology.
@@ -433,7 +485,7 @@ ${getLegalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       20000
     );
@@ -441,10 +493,14 @@ ${getLegalLanguageInstruction(language)}`;
     if (definition) {
       return res.json({ definition });
     }
-    return res.status(503).json({ error: 'Unable to explain legal term right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for legal term lookup. Please retry.',
+    });
   } catch (err: any) {
     console.error('Legal Term Error:', err?.message || err);
-    return res.status(503).json({ error: 'Unable to explain legal term right now.' });
+    return sendGeminiError(res, err, 'Legal term explanation');
   }
 });
 
@@ -457,7 +513,11 @@ legalRouter.post('/api/legal/query', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      message: 'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+    });
   }
 
   const systemInstruction = `You are the PakLingo Legal Assistant for Pakistani citizens.
@@ -478,7 +538,7 @@ ${getLegalLanguageInstruction(language)}`;
         ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: { systemInstruction },
+          config: getFastModelConfig(modelName, { systemInstruction }),
         }),
       20000
     );
@@ -486,8 +546,13 @@ ${getLegalLanguageInstruction(language)}`;
     if (legalResponse) {
       return res.json({ legalResponse });
     }
-    return res.status(503).json({ error: 'Unable to process legal query right now.' });
+    return res.status(502).json({
+      error: 'EMPTY_AI_RESPONSE',
+      code: 'EMPTY_AI_RESPONSE',
+      message: 'Gemini returned an empty response for legal query. Please retry.',
+    });
   } catch (err: any) {
-    return res.status(503).json({ error: 'Unable to process legal query right now.' });
+    console.error('Legal Query Error:', err?.message || err);
+    return sendGeminiError(res, err, 'Legal query');
   }
 });

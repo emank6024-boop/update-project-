@@ -19,6 +19,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { SUPPORTED_LANGUAGES } from '../../data/languages';
 import { loadAllFeaturesHistory, FeatureHistoryItem } from '../../lib/firestoreService';
 import { workspaceService, WorkspaceState } from '../../lib/workspaceService';
+import { Bdi } from '../../utils/bidi';
 
 interface DashboardProps {
   onSelectPage: (page: PageId) => void;
@@ -50,7 +51,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
     };
   }, [user?.id]);
 
-  const userName = user?.name || (user?.isDemo ? 'Demo User' : 'Citizen');
+  const userName = user?.name || (user?.isDemo ? t('sidebar.demoUser', 'Demo User') : t('sidebar.roleCitizen', 'Citizen'));
 
   // Compute real deduplicated metrics
   const mergedMap = new Map<string, { id: string; title: string; subtitle: string; module: string; timestamp: number }>();
@@ -58,7 +59,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
   for (const item of localHistory) {
     mergedMap.set(item.id, {
       id: item.id,
-      title: item.title || item.query || 'Saved Session',
+      title: item.title || item.query || t('history.savedSession', 'Saved Session'),
       subtitle: item.subtitle || item.module,
       module: item.module || 'chat',
       timestamp: Date.parse(item.createdAt || '') || 0,
@@ -69,7 +70,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
     if (!mergedMap.has(conv.id)) {
       mergedMap.set(conv.id, {
         id: conv.id,
-        title: conv.title || 'Saved Conversation',
+        title: conv.title || t('history.savedConversation', 'Saved Conversation'),
         subtitle: conv.subtitle || conv.module,
         module: conv.module || 'chat',
         timestamp: Date.parse(conv.updatedAt || conv.createdAt) || Date.now(),
@@ -169,11 +170,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
             <Globe2 className="w-4 h-4" />
           </div>
           <div className="flex flex-col">
-            <span className="text-[10px] text-[var(--text-muted)] font-semibold uppercase tracking-wider">
+            <span className="text-[10px] text-[var(--text-secondary)] font-semibold uppercase tracking-wider">
               {t('dashboard.activeLanguage', 'Active Language')}
             </span>
             <span className="text-xs font-bold text-[var(--text-primary)]">
-              {currentLanguage.nativeName} ({currentLanguage.name})
+              {currentLanguage.nativeName} (<Bdi dir="ltr">{currentLanguage.name}</Bdi>)
             </span>
           </div>
         </div>
@@ -182,35 +183,35 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
       {/* 2. REAL COMPUTED STATS ROW */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
-          <span className="text-xs text-[var(--text-muted)] font-medium">
+          <span className="text-xs text-[var(--text-secondary)] font-medium">
             {t('dashboard.totalChats', 'Conversations')}
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {chatConversationsCount}
+          <div className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
+            <Bdi dir="ltr">{chatConversationsCount}</Bdi>
           </div>
         </div>
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
-          <span className="text-xs text-[var(--text-muted)] font-medium">
-            Notes &amp; Study Plans
+          <span className="text-xs text-[var(--text-secondary)] font-medium">
+            {t('history.notesPlans', 'Notes & Study Plans')}
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {savedStudyArtifactsCount}
+          <div className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
+            <Bdi dir="ltr">{savedStudyArtifactsCount}</Bdi>
           </div>
         </div>
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
-          <span className="text-xs text-[var(--text-muted)] font-medium">
+          <span className="text-xs text-[var(--text-secondary)] font-medium">
             {t('dashboard.savedQueries', 'Saved Inquiries')}
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {allActivities.length}
+          <div className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
+            <Bdi dir="ltr">{allActivities.length}</Bdi>
           </div>
         </div>
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
-          <span className="text-xs text-[var(--text-muted)] font-medium">
-            Languages / Quizzes
+          <span className="text-xs text-[var(--text-secondary)] font-medium">
+            {t('history.languagesQuizzes', 'Languages / Quizzes')}
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {SUPPORTED_LANGUAGES.length} / {completedQuizzesCount}
+          <div className="text-2xl font-extrabold text-emerald-700 dark:text-emerald-400">
+            <Bdi dir="ltr">{SUPPORTED_LANGUAGES.length} / {completedQuizzesCount}</Bdi>
           </div>
         </div>
       </div>
@@ -223,9 +224,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
           </h2>
           <button
             onClick={() => onSelectPage('history')}
-            className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 cursor-pointer"
+            className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
           >
-            {t('nav.history', 'View Full History')}
+            {t('nav.history', 'History')}
           </button>
         </div>
 
@@ -253,11 +254,9 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
                   </div>
                 </div>
 
-                <div className="pt-2 flex items-center justify-end text-xs font-semibold text-emerald-600 group-hover:text-emerald-700">
+                <div className="pt-2 flex items-center justify-end text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                   <ArrowRight
-                    className={`w-4 h-4 transition-transform group-hover:translate-x-1 ${
-                      isRTL ? 'rotate-180 group-hover:-translate-x-1' : ''
-                    }`}
+                    className="w-4 h-4 transition-transform rtl:rotate-180 group-hover:translate-x-1 rtl:group-hover:-translate-x-1"
                   />
                 </div>
               </div>
@@ -270,12 +269,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
       <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
-            <Clock className="w-4 h-4 text-emerald-600" />
+            <Clock className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
             <span>{t('dashboard.recentActivity', 'Recent Activity')}</span>
           </h2>
           <button
             onClick={() => onSelectPage('history')}
-            className="text-xs font-semibold text-emerald-600 hover:underline cursor-pointer"
+            className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
           >
             {t('nav.history', 'History')}
           </button>
@@ -283,16 +282,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
 
         {allActivities.length === 0 ? (
           <div className="py-8 text-center space-y-3">
-            <BookOpen className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-40" />
+            <BookOpen className="w-8 h-8 text-[var(--text-secondary)] mx-auto opacity-60" />
             <p className="text-xs text-[var(--text-secondary)]">
-              No saved activity yet. Start a conversation, lesson, or civic inquiry above to see your history here.
+              {t(
+                'dashboard.noActivityDesc',
+                'Start asking questions, translating documents, or exploring civic guides to see your history here.'
+              )}
             </p>
             <button
               type="button"
               onClick={() => onSelectPage('chat')}
               className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
             >
-              Open AI Assistant
+              {t('module.chat.action', 'Open Assistant')}
             </button>
           </div>
         ) : (
@@ -304,18 +306,18 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
                 className="py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--surface-secondary)] px-2 rounded-xl transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <MessageSquare className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
                   <div className="min-w-0">
-                    <span className="font-semibold text-[var(--text-primary)] block truncate">
+                    <span className="font-semibold text-[var(--text-primary)] block truncate" dir="auto">
                       {act.title}
                     </span>
-                    <span className="text-[11px] text-[var(--text-muted)] block truncate">
-                      {act.module.toUpperCase()} • {act.subtitle}
+                    <span className="text-[11px] text-[var(--text-secondary)] block truncate" dir="auto">
+                      <Bdi dir="ltr">{act.module.toUpperCase()}</Bdi> • {act.subtitle}
                     </span>
                   </div>
                 </div>
-                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                  {act.timestamp ? new Date(act.timestamp).toLocaleDateString() : 'Recent'}
+                <span className="text-[11px] text-[var(--text-secondary)] shrink-0">
+                  {act.timestamp ? <Bdi dir="ltr">{new Date(act.timestamp).toLocaleDateString()}</Bdi> : t('history.recent', 'Recent')}
                 </span>
               </div>
             ))}

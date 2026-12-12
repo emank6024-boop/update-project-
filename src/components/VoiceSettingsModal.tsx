@@ -63,7 +63,7 @@ export const VoiceSettingsModal: React.FC = () => {
               closeVoiceModal();
             }}
             className="p-1.5 rounded-lg hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-            aria-label="Close"
+            aria-label={t('common.close', 'Close')}
           >
             <X className="w-5 h-5" />
           </button>
@@ -78,9 +78,11 @@ export const VoiceSettingsModal: React.FC = () => {
           )}
           <div className="space-y-0.5">
             <span className="font-semibold text-[var(--text-primary)]">
-              {support.isSupported ? 'Native Audio Supported' : 'Speech Engine Notice'}
+              {support.isSupported
+                ? t('voiceSettings.nativeSupported', 'Native Audio Supported')
+                : t('voiceSettings.engineNotice', 'Speech Engine Notice')}
             </span>
-            <p className="text-[11px] text-[var(--text-muted)]">{support.message}</p>
+            <p className="text-[11px] text-[var(--text-secondary)]">{support.message}</p>
           </div>
         </div>
 
@@ -101,13 +103,15 @@ export const VoiceSettingsModal: React.FC = () => {
             <button
               type="button"
               onClick={() => updateVoiceSettings({ enabled: !voiceSettings.enabled })}
+              aria-pressed={voiceSettings.enabled}
+              aria-label={t('settings.voiceFeedback', 'Enable Voice Feedback')}
               className={`w-12 h-6 flex items-center rounded-full p-1 transition-colors cursor-pointer ${
-                voiceSettings.enabled ? 'bg-emerald-600' : 'bg-gray-300 dark:bg-gray-700'
+                voiceSettings.enabled ? 'bg-emerald-600' : 'bg-slate-400 dark:bg-slate-700'
               }`}
             >
               <div
                 className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
-                  voiceSettings.enabled ? (isRTL ? '-translate-x-6' : 'translate-x-6') : 'translate-x-0'
+                  voiceSettings.enabled ? 'translate-x-6 rtl:-translate-x-6' : 'translate-x-0'
                 }`}
               />
             </button>
@@ -118,7 +122,7 @@ export const VoiceSettingsModal: React.FC = () => {
               <span className="text-[var(--text-secondary)]">
                 {t('settings.speechRate', 'Speech Rate')}
               </span>
-              <span className="font-semibold text-emerald-600">{voiceSettings.rate}x</span>
+              <span dir="ltr" className="font-semibold text-emerald-700 dark:text-emerald-400">{voiceSettings.rate}x</span>
             </div>
             <input
               type="range"
@@ -134,9 +138,9 @@ export const VoiceSettingsModal: React.FC = () => {
           <div>
             <div className="flex justify-between text-xs mb-1">
               <span className="text-[var(--text-secondary)]">
-                Pitch
+                {t('voiceSettings.pitchLabel', 'Voice Pitch')}
               </span>
-              <span className="font-semibold text-emerald-600">{voiceSettings.pitch}</span>
+              <span dir="ltr" className="font-semibold text-emerald-700 dark:text-emerald-400">{voiceSettings.pitch}</span>
             </div>
             <input
               type="range"
@@ -155,14 +159,15 @@ export const VoiceSettingsModal: React.FC = () => {
               onClick={handleTestVoice}
               className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
             >
-              <Play className="w-4 h-4" />
-              {isSpeaking ? t('translator.stop', 'Stop') : 'Test Audio'}
+              <Play className="w-4 h-4 rtl:rotate-180" />
+              {isSpeaking ? t('translator.stop', 'Stop') : t('voiceSettings.testAudio', 'Test Audio')}
             </button>
             <button
               type="button"
               onClick={() => updateVoiceSettings({ rate: 1.0, pitch: 1.0, volume: 1.0, enabled: true })}
-              className="p-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] transition-colors cursor-pointer"
-              title="Reset Voice Settings"
+              className="p-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+              title={t('voiceSettings.resetSettings', 'Reset Voice Settings')}
+              aria-label={t('voiceSettings.resetSettings', 'Reset Voice Settings')}
             >
               <RotateCcw className="w-4 h-4" />
             </button>
