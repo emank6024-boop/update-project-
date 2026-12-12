@@ -1,12 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   BookOpen,
   Sparkles,
   CheckCircle2,
   XCircle,
-  Clock,
   ArrowRight,
-  Brain,
   FileQuestion,
   Loader2,
   RefreshCw,
@@ -21,6 +19,13 @@ import {
   Search,
   X,
   ChevronDown,
+  AlertCircle,
+  BookmarkPlus,
+  CalendarDays,
+  Plus,
+  StickyNote,
+  Award,
+  CheckSquare,
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { PageId, LanguageCode } from '../../types';
@@ -38,10 +43,25 @@ import {
   deleteFeatureHistoryItem,
   FeatureHistoryItem,
 } from '../../lib/firestoreService';
+import {
+  getAuthHeaders,
+  workspaceService,
+  WorkspaceState,
+  WorkspaceStudyPlan,
+} from '../../lib/workspaceService';
+import { Telemetry } from '../../lib/telemetry';
 
 interface StudentDashboardProps {
   onSelectPage: (page: PageId) => void;
   selectedLanguage: LanguageCode;
+}
+
+interface QuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
 }
 
 function extractFormulasFromNotes(text: string): string[] {
@@ -119,23 +139,48 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const { isRTL, t, currentLanguage } = useLanguage();
   const { user } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'study' | 'quiz' | 'resources'>('study');
+  const [activeTab, setActiveTab] = useState<'study' | 'quiz' | 'notes' | 'plans' | 'resources'>('study');
   const [subject, setSubject] = useState('Chemistry');
   const [gradeLevel, setGradeLevel] = useState('Class 10 (Matric / SSC Part 2)');
   const [studyTopic, setStudyTopic] = useState('Periodic Table Trends & Atomic Radius (دوری جدول)');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [studyError, setStudyError] = useState<string | null>(null);
   const [generatedNotes, setGeneratedNotes] = useState<string | null>(null);
   const [currentFormulas, setCurrentFormulas] = useState<string[]>([]);
   const [activeLessonImage, setActiveLessonImage] = useState<string | null>(null);
   const [generationKey, setGenerationKey] = useState<string>(() => Date.now().toString());
   const [copied, setCopied] = useState(false);
+  const [noteSavedNotice, setNoteSavedNotice] = useState<string | null>(null);
 
-  // Student Feature History (Persists across reloads/revisits)
+  // Real persisted workspace state (Notes, Study Plans, Quiz Results, Conversations)
+  const [workspace, setWorkspace] = useState<WorkspaceState>({
+    notes: [],
+    studyPlans: [],
+    quizResults: [],
+    conversations: [],
+  });
+
+  const refreshWorkspace = useCallback(async () => {
+    try {
+      const state = await workspaceService.getWorkspaceState(user?.id);
+      setWorkspace(state);
+    } catch {
+      // ignore
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    refreshWorkspace();
+  }, [refreshWorkspace]);
+
   const [studentHistory, setStudentHistory] = useState<FeatureHistoryItem[]>(() =>
     loadFeatureHistory('student', user?.id)
   );
 
-  // Restore active study session if opened from History page or reload
+  useEffect(() => {
+    setStudentHistory(loadFeatureHistory('student', user?.id));
+  }, [user?.id]);
+
   useEffect(() => {
     try {
       const stored = sessionStorage.getItem('paklingo_active_query_student');
@@ -148,46 +193,36 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         if (item.imageUrl) setActiveLessonImage(item.imageUrl);
         setGenerationKey(Date.now().toString());
         sessionStorage.removeItem('paklingo_active_query_student');
-      } else {
-        const lastSession = sessionStorage.getItem('paklingo_last_student_lesson');
-        if (lastSession) {
-          const item = JSON.parse(lastSession);
-          if (item.subject) setSubject(item.subject);
-          if (item.studyTopic) setStudyTopic(item.studyTopic);
-          if (item.generatedNotes) setGeneratedNotes(item.generatedNotes);
-          if (item.currentFormulas) setCurrentFormulas(item.currentFormulas);
-          if (item.activeLessonImage) setActiveLessonImage(item.activeLessonImage);
-        }
       }
-    } catch {}
+    } catch {
+      // ignore
+    }
   }, []);
 
-  // Save current active lesson so page refresh or revisit never loses the active lesson
-  useEffect(() => {
-    if (generatedNotes) {
-      try {
-        sessionStorage.setItem(
-          'paklingo_last_student_lesson',
-          JSON.stringify({
-            subject,
-            studyTopic,
-            generatedNotes,
-            currentFormulas,
-            activeLessonImage,
-          })
-        );
-      } catch {}
-    }
-  }, [subject, studyTopic, generatedNotes, currentFormulas, activeLessonImage]);
-
-  // Quick practice quiz state
-  const [quizQuestion, setQuizQuestion] = useState<string | null>(null);
-  const [quizOptions, setQuizOptions] = useState<string[]>([]);
-  const [correctIndex, setCorrectIndex] = useState<number>(0);
-  const [quizExplanation, setQuizExplanation] = useState<string>('');
-  const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
-  const [quizFeedback, setQuizFeedback] = useState<string | null>(null);
+  // Multi-question Practice Quiz state
+  const [quizzes, setQuizzes] = useState<QuizQuestion[]>([]);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
   const [quizLoading, setQuizLoading] = useState(false);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [quizSavedId, setQuizSavedId] = useState<string | null>(null);
+  const [quizSessionKey, setQuizSessionKey] = useState<string>('');
+
+  // Personal Notes CRUD state
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteSubject, setNoteSubject] = useState('General');
+  const [noteContent, setNoteContent] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | undefined>(undefined);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [isSavingNote, setIsSavingNote] = useState(false);
+
+  // Study Plan Manager CRUD state
+  const [planTitle, setPlanTitle] = useState('');
+  const [planSubject, setPlanSubject] = useState('Mathematics');
+  const [planTasksInput, setPlanTasksInput] = useState('');
+  const [planTargetDate, setPlanTargetDate] = useState('');
+  const [isCreatingPlan, setIsCreatingPlan] = useState(false);
+  const [aiPlanText, setAiPlanText] = useState<string | null>(null);
+  const [planError, setPlanError] = useState<string | null>(null);
 
   // History Pop-up Panel state
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -196,19 +231,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [allHistoryItems, setAllHistoryItems] = useState<FeatureHistoryItem[]>([]);
   const historyRef = useRef<HTMLDivElement>(null);
 
-  // Sync complete history when popup opens or user changes
   useEffect(() => {
-    if (isHistoryOpen) {
-      try {
-        const items = loadAllFeaturesHistory(user?.id);
-        setAllHistoryItems(items);
-      } catch (err) {
-        console.warn('Failed to load complete history:', err);
-      }
-    }
-  }, [isHistoryOpen, user?.id]);
+    const items = loadAllFeaturesHistory(user?.id);
+    setAllHistoryItems(items);
+  }, [isHistoryOpen, user?.id, workspace.conversations.length]);
 
-  // Click outside and escape key to close History popup
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (historyRef.current && !historyRef.current.contains(event.target as Node)) {
@@ -216,9 +243,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsHistoryOpen(false);
-      }
+      if (event.key === 'Escape') setIsHistoryOpen(false);
     };
     if (isHistoryOpen) {
       document.addEventListener('mousedown', handleClickOutside);
@@ -242,8 +267,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (item.title && item.title.toLowerCase().includes(q)) ||
       (item.query && item.query.toLowerCase().includes(q)) ||
       (item.topic && item.topic.toLowerCase().includes(q)) ||
-      (item.subject && item.subject.toLowerCase().includes(q)) ||
-      (item.resultText && item.resultText.toLowerCase().includes(q))
+      (item.subject && item.subject.toLowerCase().includes(q))
     );
   });
 
@@ -257,7 +281,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     { id: 'urdu', value: 'Urdu Adab', name: t('student.urduLiterature', 'Urdu Grammar & Literature') },
   ];
 
-  // Dynamically tailor quick topics to strictly match the active subject!
   const quickTopics = QUICK_TOPICS_BY_SUBJECT[subject] || QUICK_TOPICS_BY_SUBJECT['Chemistry'];
 
   const handleSubjectChange = (newSubject: string) => {
@@ -266,11 +289,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     if (subTopics && subTopics.length > 0) {
       setStudyTopic(subTopics[0]);
     }
-    // IMMEDIATELY REMOVE previous lesson, formulas, and image so old and new content never mix!
     setGeneratedNotes(null);
     setCurrentFormulas([]);
     setActiveLessonImage(null);
-    setIsGenerating(false);
+    setStudyError(null);
+    setNoteSavedNotice(null);
     setGenerationKey(Date.now().toString());
   };
 
@@ -280,11 +303,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setGeneratedNotes(item.resultText || '');
     setCurrentFormulas(item.formulas || []);
     setActiveLessonImage(item.imageUrl || null);
-    setIsGenerating(false);
+    setStudyError(null);
     setGenerationKey(Date.now().toString());
     setActiveTab('study');
     setIsHistoryOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenAnyHistoryItem = (item: FeatureHistoryItem) => {
@@ -294,15 +316,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     } else {
       try {
         sessionStorage.setItem(`paklingo_active_query_${item.module}`, JSON.stringify(item));
-      } catch {}
+      } catch {
+        // ignore
+      }
       onSelectPage(item.module as any);
     }
-  };
-
-  const handleDeleteHistory = (id: string) => {
-    deleteFeatureHistoryItem('student', id, user?.id);
-    setStudentHistory((prev) => prev.filter((p) => p.id !== id));
-    setAllHistoryItems((prev) => prev.filter((p) => p.id !== id));
   };
 
   const handleDeleteHistoryItem = (item: FeatureHistoryItem, e: React.MouseEvent) => {
@@ -318,18 +336,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     const targetTopic = (overrideTopic !== undefined ? overrideTopic : studyTopic).trim();
     if (!targetTopic || isGenerating) return;
 
-    // 1. IMMEDIATELY REMOVE previous lesson and image, and show loading indicator
     setGeneratedNotes(null);
     setCurrentFormulas([]);
     setActiveLessonImage(null);
+    setStudyError(null);
+    setNoteSavedNotice(null);
     setIsGenerating(true);
-    const curKey = Date.now().toString();
-    setGenerationKey(curKey);
+    setGenerationKey(Date.now().toString());
 
     try {
       const res = await fetch('/api/teacher/ask', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           question: `Provide a structured lesson summary, key concepts, formulas/definitions, and 3 practice review questions for: ${targetTopic}`,
           query: targetTopic,
@@ -340,7 +358,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         }),
       });
 
-      if (!res.ok) throw new Error('Could not generate notes');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || errData.message || 'Could not generate study notes right now.');
+      }
 
       let savedText = '';
       const contentType = res.headers.get('content-type') || '';
@@ -361,6 +382,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             if (!line.startsWith('data:')) continue;
             try {
               const parsed = JSON.parse(line.replace(/^data:\s*/, ''));
+              if (parsed.error) throw new Error(parsed.error);
               if (parsed.chunk) {
                 fullText += parsed.chunk;
                 setGeneratedNotes(fullText);
@@ -369,78 +391,52 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 fullText = parsed.answer;
                 setGeneratedNotes(fullText);
               }
-            } catch {
-              // ignore partial json
+            } catch (parseErr: any) {
+              if (parseErr?.message && !parseErr.message.includes('JSON')) {
+                throw parseErr;
+              }
             }
           }
         }
         savedText = fullText;
       } else {
         const data = await res.json();
-        savedText = data.explanation || data.reply || data.answer || 'Study guide generated successfully.';
+        savedText = data.explanation || data.reply || data.answer || '';
         setGeneratedNotes(savedText);
       }
 
-      if (savedText) {
-        const extractedFormulas = extractFormulasFromNotes(savedText);
-        setCurrentFormulas(extractedFormulas);
-
-        // Fetch or verify image for this lesson to persist in history
-        let lessonImgUrl: string | undefined = undefined;
-        try {
-          const imgRes = await fetch('/api/image/generate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              prompt: `Educational concept diagram and study illustration for ${targetTopic} in ${subject}`,
-              title: `${subject} — ${targetTopic}`,
-              category: 'student',
-              language: selectedLanguage,
-              aspectRatio: '4:3',
-              style: 'diagram',
-            }),
-          });
-          if (imgRes.ok) {
-            const imgData = await imgRes.json();
-            if (imgData.imageUrl) {
-              lessonImgUrl = imgData.imageUrl;
-              setActiveLessonImage(imgData.imageUrl);
-            }
-          }
-        } catch (imgErr) {
-          console.warn('Image fetch for history skipped:', imgErr);
-        }
-
-        const saved = saveFeatureHistoryItem(
-          'student',
-          {
-            title: `${subject} — ${targetTopic}`,
-            subtitle: `${gradeLevel} • ${currentLanguage.nativeName}`,
-            query: targetTopic,
-            subject,
-            topic: targetTopic,
-            resultText: savedText,
-            formulas: extractedFormulas,
-            imageUrl: lessonImgUrl,
-            language: selectedLanguage,
-          },
-          user?.id
-        );
-        setStudentHistory((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)].slice(0, 30));
+      if (!savedText) {
+        throw new Error('Study notes generation returned empty content. Please retry.');
       }
-    } catch {
-      const fallback =
-        `### 📚 ${targetTopic} — ${subject} (${gradeLevel})\n\n` +
-        `**Key Concepts:**\n` +
-        `- Comprehensive fundamentals aligned with Pakistani curriculum (FBISE / Punjab / Sindh / KPK / Balochistan boards).\n` +
-        `- Step-by-step conceptual breakdown in ${currentLanguage.nativeName}.\n\n` +
-        `**Practice Tips:**\n` +
-        `1. Memorize core definitions and primary units.\n` +
-        `2. Practice previous 5-year past papers questions.\n` +
-        `3. Use PakLingo AI Teacher for instant step-by-step problem solving.`;
-      setGeneratedNotes(fallback);
-      const extractedFormulas = extractFormulasFromNotes(fallback);
+
+      const extractedFormulas = extractFormulasFromNotes(savedText);
       setCurrentFormulas(extractedFormulas);
+
+      let lessonImgUrl: string | undefined = undefined;
+      try {
+        const imgRes = await fetch('/api/image/generate', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify({
+            prompt: `Educational concept diagram and study illustration for ${targetTopic} in ${subject}`,
+            title: `${subject} — ${targetTopic}`,
+            category: 'student',
+            language: selectedLanguage,
+            aspectRatio: '4:3',
+            style: 'diagram',
+          }),
+        });
+        if (imgRes.ok) {
+          const imgData = await imgRes.json();
+          if (imgData.imageUrl) {
+            lessonImgUrl = imgData.imageUrl;
+            setActiveLessonImage(imgData.imageUrl);
+          }
+        }
+      } catch {
+        // optional image skipped gracefully
+      }
+
       const saved = saveFeatureHistoryItem(
         'student',
         {
@@ -449,73 +445,256 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           query: targetTopic,
           subject,
           topic: targetTopic,
-          resultText: fallback,
+          resultText: savedText,
           formulas: extractedFormulas,
+          imageUrl: lessonImgUrl,
           language: selectedLanguage,
         },
         user?.id
       );
       setStudentHistory((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)].slice(0, 30));
+      Telemetry.trackEvent('student_study_guide', {
+        feature: 'student_dashboard',
+        language: selectedLanguage,
+        summary: `${subject}: ${targetTopic}`.slice(0, 80),
+      });
+    } catch (err: any) {
+      setStudyError(err.message || 'Unable to generate study notes right now. Please try again.');
     } finally {
       setIsGenerating(false);
     }
   };
 
+  const handleSaveGeneratedToNotes = async () => {
+    if (!generatedNotes) return;
+    try {
+      await workspaceService.saveNote(
+        {
+          title: studyTopic || `${subject} Study Notes`,
+          content: generatedNotes,
+          subject,
+          language: selectedLanguage,
+        },
+        user?.id
+      );
+      setNoteSavedNotice('Saved to My Notes');
+      await refreshWorkspace();
+    } catch (err: any) {
+      setStudyError(err.message || 'Could not save note.');
+    }
+  };
+
   const handleGenerateQuiz = async () => {
     setQuizLoading(true);
-    setSelectedAnswer(null);
-    setQuizFeedback(null);
+    setQuizError(null);
+    setSelectedAnswers({});
+    setQuizSavedId(null);
 
     try {
       const res = await fetch('/api/teacher/quiz', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           topic: studyTopic.trim() || subject,
           language: selectedLanguage,
           subject,
           grade: gradeLevel,
-          numQuestions: 1,
+          numQuestions: 4,
         }),
       });
 
-      if (!res.ok) throw new Error('Quiz generation failed');
-      const data = await res.json();
-      const firstQuiz = (data.quizzes && data.quizzes[0]) || data;
-      setQuizQuestion(
-        firstQuiz.question || `What is the fundamental SI unit of electric current in physics?`
-      );
-      setQuizOptions(
-        Array.isArray(firstQuiz.options) && firstQuiz.options.length > 0
-          ? firstQuiz.options
-          : ['Ampere (A)', 'Volt (V)', 'Ohm (Ω)', 'Watt (W)']
-      );
-      setCorrectIndex(typeof firstQuiz.correctIndex === 'number' ? firstQuiz.correctIndex : 0);
-      setQuizExplanation(firstQuiz.explanation || '');
-    } catch {
-      setQuizQuestion(`What is the fundamental SI unit of electric current in physics?`);
-      setQuizOptions(['Ampere (A)', 'Volt (V)', 'Ohm (Ω)', 'Watt (W)']);
-      setCorrectIndex(0);
-      setQuizExplanation('Ampere (A) is the SI base unit of electric current.');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || data.message || 'Quiz generation failed.');
+
+      const list: QuizQuestion[] = Array.isArray(data.quizzes)
+        ? data.quizzes
+        : data.question
+        ? [{ id: 'q1', question: data.question, options: data.options || [], correctIndex: data.correctIndex ?? 0, explanation: data.explanation || '' }]
+        : [];
+      if (list.length === 0) throw new Error('No quiz questions returned. Please try again.');
+
+      setQuizzes(list);
+      setQuizSessionKey(`${Date.now()}`);
+    } catch (err: any) {
+      setQuizError(err.message || 'Unable to generate practice quiz right now.');
     } finally {
       setQuizLoading(false);
     }
   };
 
-  const handleSelectQuizOption = (index: number) => {
-    setSelectedAnswer(index);
-    if (index === correctIndex) {
-      setQuizFeedback(
-        quizExplanation
-          ? `✅ ${quizExplanation}`
-          : t('student.correctAnswer', 'Correct! Excellent understanding of the concept.')
-      );
-    } else {
-      const rightOpt = quizOptions[correctIndex] || '';
-      setQuizFeedback(
-        `💡 ${t('student.incorrectAnswer', 'Correct Answer')}: ${rightOpt}. ${quizExplanation}`
-      );
+  const correctQuizCount = Object.entries(selectedAnswers).filter(
+    ([qIdx, ansIdx]) => quizzes[Number(qIdx)]?.correctIndex === ansIdx
+  ).length;
+
+  useEffect(() => {
+    if (
+      activeTab === 'quiz' &&
+      quizzes.length > 0 &&
+      quizSessionKey &&
+      !quizSavedId &&
+      Object.keys(selectedAnswers).length === quizzes.length
+    ) {
+      let active = true;
+      workspaceService
+        .saveQuizResult(
+          {
+            subject,
+            topic: studyTopic.trim() || subject,
+            grade: gradeLevel,
+            score: correctQuizCount,
+            totalQuestions: quizzes.length,
+            language: selectedLanguage,
+          },
+          user?.id
+        )
+        .then((saved) => {
+          if (active) {
+            setQuizSavedId(saved.id);
+            refreshWorkspace();
+          }
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
     }
+  }, [
+    activeTab,
+    correctQuizCount,
+    gradeLevel,
+    quizSavedId,
+    quizSessionKey,
+    quizzes.length,
+    refreshWorkspace,
+    selectedAnswers,
+    selectedLanguage,
+    studyTopic,
+    subject,
+    user?.id,
+  ]);
+
+  // Notes CRUD handlers
+  const handleSaveManualNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noteTitle.trim() || !noteContent.trim() || isSavingNote) return;
+    setIsSavingNote(true);
+    setNoteError(null);
+    try {
+      await workspaceService.saveNote(
+        {
+          id: editingNoteId,
+          title: noteTitle.trim(),
+          content: noteContent.trim(),
+          subject: noteSubject,
+          language: selectedLanguage,
+        },
+        user?.id
+      );
+      setNoteTitle('');
+      setNoteContent('');
+      setEditingNoteId(undefined);
+      await refreshWorkspace();
+    } catch (err: any) {
+      setNoteError(err.message || 'Failed to save note.');
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const handleDeleteNote = async (id: string) => {
+    await workspaceService.deleteNote(id, user?.id);
+    await refreshWorkspace();
+  };
+
+  // Study Plan CRUD handlers
+  const handleCreateStudyPlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planTitle.trim() || isCreatingPlan) return;
+    setIsCreatingPlan(true);
+    setPlanError(null);
+    try {
+      const taskLines = planTasksInput
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const tasks = (taskLines.length > 0 ? taskLines : [`Review ${planSubject} key concepts`, 'Practice past paper questions']).map(
+        (text, i) => ({
+          id: `t_${Date.now()}_${i}`,
+          text,
+          done: false,
+        })
+      );
+
+      await workspaceService.saveStudyPlan(
+        {
+          title: planTitle.trim(),
+          subject: planSubject,
+          grade: gradeLevel,
+          targetDate: planTargetDate || undefined,
+          tasks,
+        },
+        user?.id
+      );
+      setPlanTitle('');
+      setPlanTasksInput('');
+      setPlanTargetDate('');
+      await refreshWorkspace();
+    } catch (err: any) {
+      setPlanError(err.message || 'Failed to create study plan.');
+    } finally {
+      setIsCreatingPlan(false);
+    }
+  };
+
+  const handleGenerateAiStudyPlan = async () => {
+    setIsCreatingPlan(true);
+    setPlanError(null);
+    setAiPlanText(null);
+    try {
+      const res = await fetch('/api/teacher/study-plan', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          subject: planSubject,
+          grade: gradeLevel,
+          availableTime: '2 hours daily',
+          target: planTitle.trim() || `${planSubject} Board Exam Readiness`,
+          language: selectedLanguage,
+          stream: false,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not generate study plan.');
+      const text = data.plan || data.answer || '';
+      setAiPlanText(text);
+    } catch (err: any) {
+      setPlanError(err.message || 'Failed to generate AI study plan.');
+    } finally {
+      setIsCreatingPlan(false);
+    }
+  };
+
+  const handleTogglePlanTask = async (plan: WorkspaceStudyPlan, taskId: string) => {
+    const updatedTasks = plan.tasks.map((task) =>
+      task.id === taskId ? { ...task, done: !task.done } : task
+    );
+    await workspaceService.saveStudyPlan(
+      {
+        id: plan.id,
+        title: plan.title,
+        subject: plan.subject,
+        grade: plan.grade,
+        targetDate: plan.targetDate,
+        tasks: updatedTasks,
+      },
+      user?.id
+    );
+    await refreshWorkspace();
+  };
+
+  const handleDeleteStudyPlan = async (id: string) => {
+    await workspaceService.deleteStudyPlan(id, user?.id);
+    await refreshWorkspace();
   };
 
   const {
@@ -537,264 +716,207 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  // Real Computed Metrics for Student Dashboard
+  const totalQuizzes = workspace.quizResults.length;
+  const averageQuizPct =
+    totalQuizzes > 0
+      ? Math.round(
+          (workspace.quizResults.reduce(
+            (acc, q) => acc + (q.totalQuestions > 0 ? q.score / q.totalQuestions : 0),
+            0
+          ) /
+            totalQuizzes) *
+            100
+        )
+      : 0;
+  const completedTasksCount = workspace.studyPlans.reduce(
+    (acc, p) => acc + p.tasks.filter((tk) => tk.done).length,
+    0
+  );
+  const totalTasksCount = workspace.studyPlans.reduce((acc, p) => acc + p.tasks.length, 0);
+
   return (
     <div className="w-full space-y-6 py-2" dir={isRTL ? 'rtl' : 'ltr'}>
-      {/* TABS NAVIGATION & HISTORY DROPDOWN */}
+      {/* REAL STUDENT STATS STRIP */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center shrink-0">
+            <StickyNote className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+              {workspace.notes.length}
+            </span>
+            <span className="text-[11px] text-[var(--text-secondary)]">Saved Study Notes</span>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-600 flex items-center justify-center shrink-0">
+            <CalendarDays className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+              {completedTasksCount}/{totalTasksCount}
+            </span>
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              Study Plan Tasks ({workspace.studyPlans.length} Plans)
+            </span>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center shrink-0">
+            <Award className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+              {totalQuizzes > 0 ? `${averageQuizPct}%` : '—'}
+            </span>
+            <span className="text-[11px] text-[var(--text-secondary)]">
+              Avg Quiz Score ({totalQuizzes} Completed)
+            </span>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+            <BookOpen className="w-5 h-5" />
+          </div>
+          <div>
+            <span className="text-lg font-extrabold text-[var(--text-primary)] block">
+              {studentHistory.length}
+            </span>
+            <span className="text-[11px] text-[var(--text-secondary)]">Saved Lessons</span>
+          </div>
+        </div>
+      </div>
+
+      {/* TABS NAVIGATION & HISTORY POPUP */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2 relative">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('study');
-              setIsHistoryOpen(false);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
-              activeTab === 'study'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span>{t('student.tabStudy', 'Topic Explainer & Notes')}</span>
-          </button>
+          {[
+            { id: 'study' as const, label: t('student.tabStudy', 'Topic Explainer'), icon: BookOpen },
+            { id: 'quiz' as const, label: t('student.tabQuiz', 'Practice Quiz'), icon: FileQuestion },
+            { id: 'notes' as const, label: `My Notes (${workspace.notes.length})`, icon: StickyNote },
+            { id: 'plans' as const, label: `Study Plans (${workspace.studyPlans.length})`, icon: CalendarDays },
+            { id: 'resources' as const, label: t('student.tabResources', 'Board Curricula'), icon: Library },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setIsHistoryOpen(false);
+                  if (tab.id === 'quiz' && quizzes.length === 0) handleGenerateQuiz();
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  activeTab === tab.id
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('quiz');
-              setIsHistoryOpen(false);
-              if (!quizQuestion) handleGenerateQuiz();
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
-              activeTab === 'quiz'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
-            }`}
-          >
-            <FileQuestion className="w-3.5 h-3.5" />
-            <span>{t('student.tabQuiz', 'Practice Quiz')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('resources');
-              setIsHistoryOpen(false);
-            }}
-            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
-              activeTab === 'resources'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
-            }`}
-          >
-            <Library className="w-3.5 h-3.5" />
-            <span>{t('student.tabResources', 'Board Curricula & Guides')}</span>
-          </button>
-
-          {/* History Button & Dropdown/Popup Panel beside the tabs */}
           <div className="relative" ref={historyRef}>
             <button
               type="button"
               onClick={() => setIsHistoryOpen((prev) => !prev)}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
                 isHistoryOpen
-                  ? 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-500/20'
+                  ? 'bg-emerald-600 text-white shadow-xs'
                   : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
               }`}
-              aria-expanded={isHistoryOpen}
-              aria-label="Toggle saved chat and search history"
             >
               <HistoryIcon className="w-3.5 h-3.5" />
               <span>{t('common.history', 'History')}</span>
               {allHistoryItems.length > 0 && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                    isHistoryOpen
-                      ? 'bg-white/20 text-white'
-                      : 'bg-emerald-500/10 text-emerald-600'
-                  }`}
-                >
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                   {allHistoryItems.length}
                 </span>
               )}
-              <ChevronDown
-                className={`w-3 h-3 transition-transform ${isHistoryOpen ? 'rotate-180' : ''}`}
-              />
+              <ChevronDown className={`w-3 h-3 transition-transform ${isHistoryOpen ? 'rotate-180' : ''}`} />
             </button>
 
-            {/* Complete Saved Chat and Search History Pop-up Panel */}
             {isHistoryOpen && (
               <div
-                className={`absolute top-full mt-2 z-50 w-[92vw] sm:w-[480px] md:w-[540px] max-w-[95vw] ${
-                  isRTL ? 'left-0 sm:left-auto right-auto sm:right-0' : 'left-0'
-                } rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-2xl p-4 sm:p-5 flex flex-col gap-3.5 max-h-[82vh] overflow-hidden backdrop-blur-md`}
-                dir={isRTL ? 'rtl' : 'ltr'}
+                className={`absolute top-full mt-2 z-50 w-[92vw] sm:w-[480px] max-w-[95vw] ${
+                  isRTL ? 'right-0' : 'left-0'
+                } rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-2xl p-4 flex flex-col gap-3 max-h-[75vh] overflow-hidden`}
               >
-                {/* Header */}
-                <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-                      <HistoryIcon className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                        {t('history.title', 'Saved Chat & Search History')}
-                      </h3>
-                      <p className="text-[11px] text-[var(--text-secondary)]">
-                        {t(
-                          'history.subtitle',
-                          'Reopen previous chats, lessons, formulas, and diagrams'
-                        )}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsHistoryOpen(false)}
-                    className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
-                    aria-label="Close history panel"
-                  >
+                <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
+                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                    {t('history.title', 'Recent Learning History')}
+                  </h3>
+                  <button type="button" onClick={() => setIsHistoryOpen(false)} className="p-1 cursor-pointer">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                {/* Search Bar & Filter Chips */}
-                <div className="space-y-2">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={historySearch}
-                      onChange={(e) => setHistorySearch(e.target.value)}
-                      placeholder={t(
-                        'history.searchPlaceholder',
-                        'Search saved topics, queries, or formulas...'
-                      )}
-                      className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    />
-                    {historySearch && (
-                      <button
-                        type="button"
-                        onClick={() => setHistorySearch('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] p-0.5"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-[11px]">
-                    {[
-                      { id: 'all', label: t('history.filterAll', 'All History') },
-                      { id: 'student', label: t('history.filterLessons', 'Student Lessons') },
-                      { id: 'teacher', label: t('history.filterTeacher', 'Teacher & Faculty') },
-                      { id: 'chat', label: t('history.filterChats', 'Chats') },
-                    ].map((filter) => (
-                      <button
-                        key={filter.id}
-                        type="button"
-                        onClick={() => setHistoryFilter(filter.id as any)}
-                        className={`px-2.5 py-1 rounded-lg font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                          historyFilter === filter.id
-                            ? 'bg-emerald-600 text-white shadow-2xs'
-                            : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)]'
-                        }`}
-                      >
-                        {filter.label}
-                      </button>
-                    ))}
-                  </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Search saved lessons..."
+                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]"
+                  />
                 </div>
 
-                {/* Items List */}
-                <div className="overflow-y-auto space-y-2.5 max-h-[50vh] pr-1">
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'student', label: 'Student' },
+                    { id: 'teacher', label: 'Teacher' },
+                    { id: 'chat', label: 'Chats' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setHistoryFilter(f.id as any)}
+                      className={`px-2.5 py-1 rounded-lg cursor-pointer ${
+                        historyFilter === f.id ? 'bg-emerald-600 text-white' : 'bg-[var(--surface-secondary)]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="overflow-y-auto space-y-2 max-h-[45vh]">
                   {filteredHistory.length === 0 ? (
-                    <div className="py-10 text-center space-y-2">
-                      <HistoryIcon className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-50" />
-                      <p className="text-xs text-[var(--text-secondary)]">
-                        {historySearch
-                          ? t('history.noResults', 'No matching history found for this search.')
-                          : t('history.empty', 'No saved searches or lessons yet.')}
-                      </p>
-                    </div>
+                    <p className="text-xs text-center text-[var(--text-muted)] py-6">No saved items found.</p>
                   ) : (
                     filteredHistory.map((item) => (
-                        <div
-                          key={item.id}
-                          onClick={() => handleOpenAnyHistoryItem(item)}
-                          className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] hover:border-emerald-500/50 hover:bg-[var(--surface-hover)] transition-all cursor-pointer group flex flex-col gap-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
-                              {item.subject ||
-                                (item.module === 'student'
-                                  ? 'Student'
-                                  : item.module === 'teacher'
-                                    ? 'Teacher & Faculty'
-                                    : item.module)}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <span className="text-[10px] text-[var(--text-muted)]">
-                                {new Date(item.createdAt).toLocaleDateString([], {
-                                  month: 'short',
-                                  day: 'numeric',
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={(e) => handleDeleteHistoryItem(item, e)}
-                                className="p-1 rounded text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-500/10 transition-colors opacity-70 group-hover:opacity-100"
-                                title="Delete this history entry"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="flex items-start gap-2.5">
-                            {item.imageUrl && (
-                              <div className="w-14 h-14 rounded-lg overflow-hidden bg-white/5 border border-[var(--border)] shrink-0">
-                                <img
-                                  src={item.imageUrl}
-                                  alt={item.title}
-                                  className="w-full h-full object-contain p-0.5"
-                                />
-                              </div>
-                            )}
-                            <div className="flex-1 min-w-0">
-                              <h4 className="text-xs font-bold text-[var(--text-primary)] line-clamp-1 group-hover:text-emerald-600 transition-colors">
-                                {item.topic || item.query || item.title}
-                              </h4>
-                              <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 mt-0.5">
-                                {item.subtitle ||
-                                  item.resultText?.slice(0, 100) ||
-                                  item.query}
-                              </p>
-                            </div>
-                          </div>
-
-                          {item.formulas && item.formulas.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 pt-1.5 border-t border-[var(--border)]/50">
-                              {item.formulas.slice(0, 2).map((formula, idx) => (
-                                <MathFormula
-                                  key={idx}
-                                  formula={formula}
-                                  className="text-[10px]"
-                                />
-                              ))}
-                            </div>
-                          )}
-
-                          <div className="flex items-center justify-between pt-1">
-                            <span className="text-[10px] text-emerald-600 font-semibold group-hover:underline inline-flex items-center gap-1">
-                              <span>{t('history.reopen', 'Reopen & View')}</span>
-                              <ArrowRight className={`w-3 h-3 ${isRTL ? 'rotate-180' : ''}`} />
-                            </span>
-                          </div>
+                      <div
+                        key={item.id}
+                        onClick={() => handleOpenAnyHistoryItem(item)}
+                        className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] hover:border-emerald-500 cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-[var(--text-primary)] block truncate">
+                            {item.topic || item.query || item.title}
+                          </span>
+                          <span className="text-[10px] text-[var(--text-muted)] block truncate">
+                            {item.subject || item.module}
+                          </span>
                         </div>
-                      ))
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteHistoryItem(item, e)}
+                          className="p-1 text-[var(--text-muted)] hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))
                   )}
                 </div>
               </div>
@@ -803,17 +925,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         </div>
       </div>
 
-      {/* 4. TAB CONTENTS */}
+      {/* TAB 1: TOPIC EXPLAINER */}
       {activeTab === 'study' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Controls Column (4 cols) */}
           <div className="lg:col-span-4 p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
               <Lightbulb className="w-4 h-4 text-emerald-600" />
               <span>{t('student.studyConfig', 'Lesson & Study Configuration')}</span>
             </h3>
 
-            {/* Subject Selector */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-[var(--text-secondary)]">
                 {t('student.selectSubject', 'Subject')}
@@ -821,7 +941,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <select
                 value={subject}
                 onChange={(e) => handleSubjectChange(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-emerald-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium"
               >
                 {subjectsList.map((s) => (
                   <option key={s.id} value={s.value}>
@@ -831,7 +951,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </select>
             </div>
 
-            {/* Grade Level Selector */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-[var(--text-secondary)]">
                 {t('student.selectGrade', 'Grade / Board Level')}
@@ -839,24 +958,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <select
                 value={gradeLevel}
                 onChange={(e) => setGradeLevel(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-emerald-500"
+                className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium"
               >
                 <option value="Middle School (Grades 6-8)">Middle School (Grades 6-8)</option>
                 <option value="Class 9 (SSC Part 1)">Class 9 (SSC Part 1)</option>
-                <option value="Class 10 (Matric / SSC Part 2)">
-                  Class 10 (Matric / SSC Part 2)
-                </option>
-                <option value="Class 11 (FSc / ICS / FA Part 1)">
-                  Class 11 (FSc / ICS / FA Part 1)
-                </option>
-                <option value="Class 12 (FSc / ICS / FA Part 2)">
-                  Class 12 (FSc / ICS / FA Part 2)
-                </option>
+                <option value="Class 10 (Matric / SSC Part 2)">Class 10 (Matric / SSC Part 2)</option>
+                <option value="Class 11 (FSc / ICS / FA Part 1)">Class 11 (FSc / ICS / FA Part 1)</option>
+                <option value="Class 12 (FSc / ICS / FA Part 2)">Class 12 (FSc / ICS / FA Part 2)</option>
                 <option value="University Undergraduate">University Undergraduate</option>
               </select>
             </div>
 
-            {/* Topic Input with Voice Input */}
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-[var(--text-secondary)]">
                 {t('student.topicPlaceholder', 'Topic or Chapter Name')}
@@ -867,19 +979,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   value={studyTopic}
                   onChange={(e) => setStudyTopic(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleGenerateStudyGuide()}
-                  placeholder="e.g., Photosynthesis, Newton's Laws, Quadratic Equations"
-                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-emerald-500"
+                  placeholder="e.g., Photosynthesis, Newton's Laws"
+                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
                 />
                 <button
                   type="button"
                   onClick={toggleListening}
                   disabled={isTranscribing}
-                  className={`px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border shrink-0 ${
+                  className={`px-3 py-2.5 rounded-xl text-xs font-semibold border cursor-pointer shrink-0 ${
                     isListening
                       ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
-                      : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] border-[var(--border)]'
+                      : 'bg-[var(--surface-secondary)] text-[var(--text-primary)] border-[var(--border)]'
                   }`}
-                  title={t('assistant.listenControl', 'Voice Input')}
                 >
                   {isListening ? (
                     <Square className="w-3.5 h-3.5 fill-current" />
@@ -896,7 +1007,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               type="button"
               onClick={() => handleGenerateStudyGuide()}
               disabled={isGenerating || !studyTopic.trim()}
-              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
             >
               {isGenerating ? (
                 <>
@@ -911,7 +1022,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               )}
             </button>
 
-            {/* Quick Lesson Starters */}
             <div className="pt-3 border-t border-[var(--border)] space-y-2">
               <span className="text-[11px] font-bold text-[var(--text-muted)] uppercase tracking-wider block">
                 Quick Lesson Topics:
@@ -925,7 +1035,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       setStudyTopic(qt);
                       handleGenerateStudyGuide(qt);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer text-start"
                   >
                     {qt}
                   </button>
@@ -934,57 +1044,63 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
           </div>
 
-          {/* Notes Display Column (8 cols) */}
           <div className="lg:col-span-8 p-6 sm:p-7 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
               <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
-                {t('student.studyNotesHeading', 'Interactive Lesson & Study Guide')} (
-                {currentLanguage.nativeName})
+                {t('student.studyNotesHeading', 'Interactive Lesson & Study Guide')} ({currentLanguage.nativeName})
               </h3>
               {generatedNotes && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <AudioControlBar
-                    text={generatedNotes}
-                    language={selectedLanguage}
-                    label="Listen to Lesson"
-                  />
+                  <AudioControlBar text={generatedNotes} language={selectedLanguage} label="Listen" />
+                  <button
+                    type="button"
+                    onClick={handleSaveGeneratedToNotes}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>{noteSavedNotice || 'Save to Notes'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] cursor-pointer inline-flex items-center gap-1.5"
                   >
-                    {copied ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    <span>{copied ? 'Copied!' : t('common.copy', 'Copy Notes')}</span>
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copied ? 'Copied!' : t('common.copy', 'Copy')}</span>
                   </button>
                 </div>
               )}
             </div>
 
-            {isGenerating ? (
-              <div className="py-20 text-center space-y-4">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto shadow-2xs">
-                  <Loader2 className="w-7 h-7 animate-spin" />
+            {studyError && (
+              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{studyError}</span>
                 </div>
-                <div className="space-y-1">
-                  <h4 className="text-base font-bold text-[var(--text-primary)]">
-                    Generating {subject} Study Guide &amp; Diagrams...
-                  </h4>
-                  <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto">
-                    Preparing curriculum breakdown, formulas, and verified diagrams for: <strong>{studyTopic}</strong>
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => handleGenerateStudyGuide()}
+                  className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {isGenerating && !generatedNotes ? (
+              <div className="py-20 text-center space-y-3">
+                <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" />
+                <p className="text-xs text-[var(--text-muted)]">
+                  Preparing curriculum breakdown for <strong>{studyTopic}</strong>...
+                </p>
               </div>
             ) : generatedNotes ? (
               <div className="space-y-4">
-                {/* Formulas & Key Concepts Bar */}
-                {currentFormulas && currentFormulas.length > 0 && (
+                {currentFormulas.length > 0 && (
                   <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 space-y-2">
                     <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 uppercase tracking-wider block">
-                      ✦ Key Formulas &amp; Board Identities:
+                      Key Formulas &amp; Board Identities:
                     </span>
                     <div className="flex flex-wrap gap-2">
                       {currentFormulas.map((f, i) => (
@@ -995,12 +1111,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 )}
 
                 <div className="flex flex-col lg:flex-row gap-6 items-start" dir={isRTL ? 'rtl' : 'ltr'}>
-                  {/* Notes Text Content */}
                   <div className="flex-1 min-w-0 p-5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)]">
                     <FormattedMarkdown content={generatedNotes} isRTL={isRTL} />
                   </div>
-
-                  {/* Compact Side Visual Diagram */}
                   <div className="w-full lg:w-72 xl:w-80 shrink-0 lg:sticky lg:top-4 order-first lg:order-last">
                     <SmartVisualCard
                       key={`${subject}_${studyTopic}_${generationKey}`}
@@ -1016,20 +1129,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   </div>
                 </div>
 
-                {/* Automatic Educational YouTube Video Lessons */}
-                <EducationalYouTubeSection
-                  topic={studyTopic}
-                  subject={subject}
-                />
+                <EducationalYouTubeSection topic={studyTopic} subject={subject} />
               </div>
             ) : (
               <div className="py-16 text-center space-y-3">
                 <BookOpen className="w-10 h-10 text-[var(--text-muted)] mx-auto opacity-40" />
                 <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
-                  {t(
-                    'student.emptyPrompt',
-                    'Enter a topic or click a Quick Lesson Topic on the left to stream customized study notes and listen in your selected language.'
-                  )}
+                  {t('student.emptyPrompt', 'Enter a topic or click a Quick Lesson Topic to stream study notes in your language.')}
                 </p>
               </div>
             )}
@@ -1037,112 +1143,390 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         </div>
       )}
 
-      {/* Practice Quiz Tab */}
+      {/* TAB 2: PRACTICE QUIZ */}
       {activeTab === 'quiz' && (
         <div className="p-6 sm:p-8 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
             <div>
               <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)]">
-                {t('student.quizTitle', 'Instant Subject Practice Quiz')}
+                {t('student.quizTitle', 'Subject Practice Quiz')}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
                 {subject} • {gradeLevel} • {currentLanguage.nativeName}
               </p>
             </div>
             <div className="flex items-center gap-2">
-              {quizQuestion && (
-                <AudioControlBar
-                  text={`${quizQuestion}. ${quizOptions.join(', ')}`}
-                  language={selectedLanguage}
-                  label="Listen Question"
-                />
+              {quizzes.length > 0 && (
+                <span className="px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+                  Score: {correctQuizCount} / {quizzes.length}
+                </span>
+              )}
+              {quizSavedId && (
+                <span className="px-2.5 py-1 rounded-xl bg-blue-500/10 text-blue-600 text-[11px] font-bold">
+                  Score Saved
+                </span>
               )}
               <button
                 type="button"
                 onClick={handleGenerateQuiz}
                 disabled={quizLoading}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${quizLoading ? 'animate-spin' : ''}`} />
-                <span>{t('student.newQuestion', 'Next Question')}</span>
+                <span>{t('student.newQuestion', 'Generate New Quiz')}</span>
               </button>
             </div>
           </div>
 
+          {quizError && (
+            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{quizError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleGenerateQuiz}
+                className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {quizLoading ? (
             <div className="py-12 text-center space-y-2">
               <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mx-auto" />
-              <p className="text-xs text-[var(--text-muted)]">
-                {t('student.loadingQuiz', 'Formulating exam question in your language...')}
-              </p>
+              <p className="text-xs text-[var(--text-muted)]">Formulating board-style questions...</p>
             </div>
-          ) : quizQuestion ? (
-            <div className="space-y-4">
-              <p className="text-sm sm:text-base font-bold text-[var(--text-primary)] leading-snug">
-                {quizQuestion}
-              </p>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {quizOptions.map((opt, idx) => {
-                  const isAnswered = selectedAnswer !== null;
-                  const isCorrectOpt = idx === correctIndex;
-                  const isSelectedOpt = selectedAnswer === idx;
-
-                  let optClass =
-                    'bg-[var(--surface-secondary)] hover:bg-[var(--border)] border-[var(--border)] text-[var(--text-primary)]';
-                  if (isAnswered) {
-                    if (isCorrectOpt) {
-                      optClass =
-                        'bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300 shadow-xs font-bold';
-                    } else if (isSelectedOpt) {
-                      optClass =
-                        'bg-rose-500/15 border-rose-500 text-rose-700 dark:text-rose-300';
-                    }
-                  }
-
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => handleSelectQuizOption(idx)}
-                      className={`w-full p-4 rounded-2xl border text-xs sm:text-sm font-medium text-start transition-all cursor-pointer flex items-center justify-between ${optClass}`}
-                    >
-                      <span>{opt}</span>
-                      {isAnswered && isCorrectOpt && (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      )}
-                      {isAnswered && isSelectedOpt && !isCorrectOpt && (
-                        <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {quizFeedback && (
-                <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs sm:text-sm font-semibold text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-3">
-                  <span>{quizFeedback}</span>
-                  <AudioControlBar
-                    text={quizFeedback}
-                    language={selectedLanguage}
-                    label="Listen"
-                    compact
-                  />
-                </div>
-              )}
+          ) : quizzes.length > 0 ? (
+            <div className="space-y-5">
+              {quizzes.map((qItem, qIdx) => {
+                const chosen = selectedAnswers[qIdx];
+                const isAnswered = chosen !== undefined;
+                return (
+                  <div key={qItem.id || qIdx} className="p-5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-bold text-[var(--text-primary)]">
+                        {qIdx + 1}. {qItem.question}
+                      </p>
+                      <AudioControlBar text={`${qItem.question}. ${qItem.options.join(', ')}`} language={selectedLanguage} compact />
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {qItem.options.map((opt, optIdx) => {
+                        const isCorrectOpt = optIdx === qItem.correctIndex;
+                        const isSelectedOpt = chosen === optIdx;
+                        let optClass = 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-primary)]';
+                        if (isAnswered) {
+                          if (isCorrectOpt) optClass = 'bg-emerald-500/15 border-emerald-500 text-emerald-700 font-bold';
+                          else if (isSelectedOpt) optClass = 'bg-rose-500/15 border-rose-500 text-rose-700';
+                        }
+                        return (
+                          <button
+                            key={optIdx}
+                            type="button"
+                            onClick={() => setSelectedAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))}
+                            className={`p-3.5 rounded-xl border text-xs sm:text-sm text-start flex items-center justify-between cursor-pointer ${optClass}`}
+                          >
+                            <span>{opt}</span>
+                            {isAnswered && isCorrectOpt && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
+                            {isAnswered && isSelectedOpt && !isCorrectOpt && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {isAnswered && qItem.explanation && (
+                      <p className="text-xs text-[var(--text-secondary)] p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)]">
+                        {qItem.explanation}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : null}
+
+          {workspace.quizResults.length > 0 && (
+            <div className="pt-4 border-t border-[var(--border)] space-y-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Recent Quiz Performance
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {workspace.quizResults.slice(0, 6).map((qr) => (
+                  <div key={qr.id} className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between text-xs">
+                    <div className="min-w-0">
+                      <span className="font-bold text-[var(--text-primary)] block truncate">{qr.topic}</span>
+                      <span className="text-[10px] text-[var(--text-muted)]">{qr.subject}</span>
+                    </div>
+                    <span className="font-extrabold text-emerald-600 shrink-0">
+                      {qr.score}/{qr.totalQuestions}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Board Curricula & Guides Tab */}
+      {/* TAB 3: PERSONAL NOTES CRUD */}
+      {activeTab === 'notes' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form onSubmit={handleSaveManualNote} className="lg:col-span-4 p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {editingNoteId ? 'Edit Study Note' : 'Create Study Note'}
+            </h3>
+            {noteError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 text-rose-600 text-xs">{noteError}</div>
+            )}
+            <input
+              type="text"
+              required
+              value={noteTitle}
+              onChange={(e) => setNoteTitle(e.target.value)}
+              placeholder="Note title (e.g., Newton's Second Law)"
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            />
+            <select
+              value={noteSubject}
+              onChange={(e) => setNoteSubject(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            >
+              <option value="General">General</option>
+              {subjectsList.map((s) => (
+                <option key={s.id} value={s.value}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <textarea
+              required
+              rows={6}
+              value={noteContent}
+              onChange={(e) => setNoteContent(e.target.value)}
+              placeholder="Write your revision notes, formulas, or key definitions..."
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            />
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={isSavingNote}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                {isSavingNote ? 'Saving...' : editingNoteId ? 'Update Note' : 'Save Note'}
+              </button>
+              {editingNoteId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingNoteId(undefined);
+                    setNoteTitle('');
+                    setNoteContent('');
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] text-xs font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+
+          <div className="lg:col-span-8 space-y-3">
+            {workspace.notes.length === 0 ? (
+              <div className="p-12 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-2">
+                <StickyNote className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-40" />
+                <p className="text-xs text-[var(--text-secondary)]">
+                  No personal notes yet. Create one on the left or click "Save to Notes" from any generated lesson.
+                </p>
+              </div>
+            ) : (
+              workspace.notes.map((n) => (
+                <div key={n.id} className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                        {n.subject}
+                      </span>
+                      <h4 className="text-sm font-bold text-[var(--text-primary)]">{n.title}</h4>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <AudioControlBar text={n.content} language={selectedLanguage} compact />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingNoteId(n.id);
+                          setNoteTitle(n.title);
+                          setNoteSubject(n.subject);
+                          setNoteContent(n.content);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] text-xs font-semibold cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteNote(n.id)}
+                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[var(--surface-secondary)] text-xs">
+                    <FormattedMarkdown content={n.content} isRTL={isRTL} />
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: STUDY PLANS MANAGER */}
+      {activeTab === 'plans' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form onSubmit={handleCreateStudyPlan} className="lg:col-span-4 p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">Study Plan Builder</h3>
+            {planError && <div className="p-3 rounded-xl bg-rose-500/10 text-rose-600 text-xs">{planError}</div>}
+            <input
+              type="text"
+              required
+              value={planTitle}
+              onChange={(e) => setPlanTitle(e.target.value)}
+              placeholder="Plan Title (e.g., Physics Ch 12–14 Revision)"
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            />
+            <select
+              value={planSubject}
+              onChange={(e) => setPlanSubject(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            >
+              {subjectsList.map((s) => (
+                <option key={s.id} value={s.value}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <input
+              type="date"
+              value={planTargetDate}
+              onChange={(e) => setPlanTargetDate(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            />
+            <textarea
+              rows={4}
+              value={planTasksInput}
+              onChange={(e) => setPlanTasksInput(e.target.value)}
+              placeholder="Tasks (one per line), e.g.&#10;Read chapter summary&#10;Solve 10 numericals&#10;Take 4-question practice quiz"
+              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+            />
+            <div className="space-y-2">
+              <button
+                type="submit"
+                disabled={isCreatingPlan}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Save Study Plan Checklist</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleGenerateAiStudyPlan}
+                disabled={isCreatingPlan}
+                className="w-full py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Generate AI Schedule for {planSubject}</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="lg:col-span-8 space-y-4">
+            {aiPlanText && (
+              <div className="p-5 rounded-2xl bg-[var(--surface)] border border-emerald-500/30 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-600">AI-Generated Study Schedule</span>
+                  <button
+                    type="button"
+                    onClick={() => setAiPlanText(null)}
+                    className="text-xs text-[var(--text-muted)] cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+                <FormattedMarkdown content={aiPlanText} isRTL={isRTL} />
+              </div>
+            )}
+
+            {workspace.studyPlans.length === 0 ? (
+              <div className="p-12 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-2">
+                <CheckSquare className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-40" />
+                <p className="text-xs text-[var(--text-secondary)]">
+                  No active study plans yet. Create a checklist on the left to track your board exam progress.
+                </p>
+              </div>
+            ) : (
+              workspace.studyPlans.map((plan) => {
+                const doneCount = plan.tasks.filter((tk) => tk.done).length;
+                const pct = plan.tasks.length > 0 ? Math.round((doneCount / plan.tasks.length) * 100) : 0;
+                return (
+                  <div key={plan.id} className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                          {plan.subject} {plan.targetDate ? `• Target: ${plan.targetDate}` : ''}
+                        </span>
+                        <h4 className="text-sm font-bold text-[var(--text-primary)]">{plan.title}</h4>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-emerald-600">{pct}%</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStudyPlan(plan.id)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                      <div className="h-full bg-emerald-600 transition-all" style={{ width: `${pct}%` }} />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {plan.tasks.map((task) => (
+                        <label
+                          key={task.id}
+                          className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-[var(--surface-secondary)] cursor-pointer text-xs"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={task.done}
+                            onChange={() => handleTogglePlanTask(plan, task.id)}
+                            className="accent-emerald-600 w-4 h-4"
+                          />
+                          <span className={task.done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}>
+                            {task.text}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: BOARD CURRICULA & GUIDES */}
       {activeTab === 'resources' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
             <h4 className="text-sm font-bold text-[var(--text-primary)]">Federal Board (FBISE)</h4>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Curriculum guides, student learning outcome (SLO) model papers, and bilingual past
-              examinations.
+              Curriculum guides, student learning outcome (SLO) model papers, and bilingual past examinations.
             </p>
             <button
               type="button"
@@ -1157,8 +1541,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
             <h4 className="text-sm font-bold text-[var(--text-primary)]">Punjab Boards (BISE)</h4>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Lahore, Rawalpindi, Faisalabad, and Multan boards textbooks with Punjabi & Urdu
-              lesson support and science glossaries.
+              Lahore, Rawalpindi, Faisalabad, and Multan boards textbooks with Punjabi &amp; Urdu lesson support.
             </p>
             <button
               type="button"
@@ -1171,12 +1554,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
 
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
-            <h4 className="text-sm font-bold text-[var(--text-primary)]">
-              Sindh, KPK & Balochistan Boards
-            </h4>
+            <h4 className="text-sm font-bold text-[var(--text-primary)]">Sindh, KPK &amp; Balochistan Boards</h4>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-              Karachi, Hyderabad, Sukkur, Peshawar, Swat, and Quetta boards syllabus coverage with
-              Sindhi, Pashto, and Balochi audio lessons.
+              Karachi, Hyderabad, Sukkur, Peshawar, Swat, and Quetta boards syllabus coverage with regional audio lessons.
             </p>
             <button
               type="button"
@@ -1189,7 +1569,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           </div>
         </div>
       )}
-
     </div>
   );
 };

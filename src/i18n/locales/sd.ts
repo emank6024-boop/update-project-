@@ -10,7 +10,12 @@ export const sdTranslations: TranslationDictionary = {
   'nav.home': 'مک صفحو',
   'nav.assistant': 'اي آءِ مددگار',
   'nav.translator': 'مترجم (ترجمان)',
+  'nav.voiceAssistant': 'آواز ۽ آڊيو',
   'nav.documents': 'دستاويز ۽ او سي آر',
+  'nav.features': 'سهولتون',
+  'nav.studentDashboard': 'شاگرد پورٽل',
+  'nav.facultyDashboard': 'استاد پورٽل',
+  'nav.dedicatedTools': 'خاص اي آءِ صفحا',
   'nav.factCheck': 'حقيقتن جي پڙتال',
   'nav.modules': 'سڀ ماڊيولز',
   'nav.accessibility': 'سهولتون ۽ پهچ',
@@ -63,7 +68,7 @@ export const sdTranslations: TranslationDictionary = {
 
   'module.translate.title': 'علائقائي لائيو مترجم',
   'module.translate.desc': 'سنڌي، اردو، پنجابي، پشتو، بلوچي ۽ انگريزيءَ ۾ ترت ۽ سهڻو ترجمو ۽ رومن اچار.',
-  'module.translate.badge': '۱۰ ٻوليون',
+  'module.translate.badge': '۱۱ ٻوليون',
   'module.translate.action': 'ترجمو ڪريو',
 
   'module.documents.title': 'دستاويز ۽ او سي آر تجزيو',
@@ -114,7 +119,7 @@ export const sdTranslations: TranslationDictionary = {
   // Stats
   'stats.citizens': '۲۴ ڪروڙ+',
   'stats.citizensLabel': 'پاڪستاني شهرين لاءِ سهولتون',
-  'stats.languages': '۱۰+',
+  'stats.languages': '۱۱',
   'stats.languagesLabel': 'علائقائي ٻولين جي مدد',
   'stats.accuracy': '۹۹.۴٪',
   'stats.accuracyLabel': 'سرڪاري ڄاڻ جي درستگي',
@@ -514,7 +519,6 @@ export const sdTranslations: TranslationDictionary = {
   // Additional Navigation & Common Keys
   'nav.aiAssistant': 'اي آءِ اسسٽنٽ',
   'nav.themeColor': 'ٿيم رنگ',
-  'nav.dedicatedTools': 'خاص اي آءِ اوزار',
   'nav.viewAllFeatures': 'سڀ فيچرز ڏسو ←',
   'common.send': 'موڪليو',
   'common.generating': 'تيار ٿي رهيو آهي...',
@@ -576,4 +580,14 @@ export const sdTranslations: TranslationDictionary = {
   'settings.presetColors': 'اڳواٽ تيار ٿيل رنگ',
   'settings.customColorPicker': 'پنهنجي مرضيءَ جو رنگ چونڊيو (HEX)',
   'settings.customColorDesc': 'ڪو به رنگ چونڊيو يا 6 انگن جو ڪوڊ لکو. لکت جي صفائي خودڪار طريقي سان محفوظ رهندي.',
+
+  // Extended Accessibility & Auth RBAC Keys
+  'settings.screenReaderMode': 'اسڪرين ريڊر چٽو موڊ',
+  'settings.screenReaderModeDesc': 'ڪي بورڊ فوڪس ۽ اسڪرين ريڊرز لاءِ واضح بارڊر ۽ سهولت وڌائي ٿو',
+  'settings.reducedMotion': 'گهٽ چرپر (Reduced Motion)',
+  'settings.reducedMotionDesc': 'سڀني صفحن تي اينيميشن ۽ حرڪت کي گهٽ ڪري ٿو',
+  'auth.loginRequired': 'مجاز رسائي ضروري آهي',
+  'auth.loginRequiredDesc': 'هن پورٽل تائين پهچڻ لاءِ مهرباني ڪري پنهنجي مجاز ڪاتي سان لاگ ان ٿيو.',
+  'auth.signInOrCreate': 'لاگ ان / ڪاتو ٺاهيو',
+  'common.backToHome': 'مک صفحي تي واپس وڃو',
 };

@@ -15,6 +15,11 @@ import {
   getLanguageName,
   resolveEffectiveLanguage,
 } from '../languageDirectives.js';
+import {
+  ALLOWED_AUDIO_MIMES,
+  ALLOWED_DOCUMENT_MIMES,
+  validateBase64Payload,
+} from '../utils/fileValidation.js';
 
 export const chatRouter = Router();
 
@@ -134,12 +139,18 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
         text: `[Attached Document: ${att.name || 'Document'}]\n"""\n${att.textContent.slice(0, 25000)}\n"""`,
       });
     } else if (att.dataBase64 && typeof att.dataBase64 === 'string') {
-      const cleanBase64 = att.dataBase64.replace(/^data:[^;]+;base64,/, '');
-      const mimeType = att.mimeType || (att.type === 'image' ? 'image/jpeg' : 'application/pdf');
+      const checked = validateBase64Payload(
+        att.dataBase64,
+        att.mimeType || (att.type === 'image' ? 'image/jpeg' : 'application/pdf'),
+        ALLOWED_DOCUMENT_MIMES
+      );
+      if (!checked.ok) {
+        return res.status(400).json({ error: checked.error });
+      }
       currentUserParts.push({
         inlineData: {
-          mimeType,
-          data: cleanBase64,
+          mimeType: checked.mimeType,
+          data: checked.cleanBase64,
         },
       });
     }
@@ -307,7 +318,12 @@ chatRouter.post('/api/chat/transcribe', async (req: Request, res: Response) => {
     });
   }
 
-  const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
+  const checkedAudio = validateBase64Payload(audioBase64, mimeType, ALLOWED_AUDIO_MIMES);
+  if (!checkedAudio.ok) {
+    return res.status(400).json({ error: checkedAudio.error });
+  }
+
+  const cleanBase64 = checkedAudio.cleanBase64;
   const langName = getLanguageName(language);
 
   const scriptInstructionMap: Record<string, string> = {
@@ -317,6 +333,10 @@ chatRouter.post('/api/chat/transcribe', async (req: Request, res: Response) => {
     sd: 'Transcribe into authentic Sindhi Arabic script (سنڌي) using proper Sindhi letters (ڄ, ڃ, ڳ, ڱ, ڪ, ڇ, ڌ, ٿ).',
     ps: 'Transcribe into authentic Pashto Arabic script (پښتو) using proper Pashto letters (ښ, ځ, څ, ډ, ړ, ږ, ڼ, ې, ۍ, ۀ).',
     bal: 'Transcribe into authentic Balochi Perso-Arabic script (بلوچی).',
+    skr: 'Transcribe into authentic Saraiki Perso-Arabic script (سرائیکی) using proper letters (ݙ, ڳ, ݨ, ڄ, ٻ).',
+    hnd: 'Transcribe into authentic Hindko Perso-Arabic script (ہندکو).',
+    ks: 'Transcribe into authentic Kashmiri Perso-Arabic script (کشمیری).',
+    brh: 'Transcribe into authentic Brahui Perso-Arabic script (براہوئی).',
     roman_ur: 'Transcribe into natural Roman Urdu (Latin alphabet).',
     roman: 'Transcribe into natural Roman Urdu (Latin alphabet).',
   };
@@ -325,42 +345,56 @@ chatRouter.post('/api/chat/transcribe', async (req: Request, res: Response) => {
     scriptInstructionMap[language] ||
     `Transcribe accurately into ${langName} native script (or if the speaker clearly spoke another supported language, transcribe their exact spoken words in that language's native script).`;
 
-  const systemInstruction = `You are a high-accuracy multilingual speech-to-text transcriber for Pakistani languages: Urdu (اردو), Punjabi (پنجابی), Sindhi (سنڌي), Pashto (پښتو), Balochi (بلوچی), Saraiki (سرائیکی), Roman Urdu, and English.
+  const systemInstruction = `You are a high-accuracy multilingual speech-to-text transcriber for Pakistani languages: Urdu (اردو), Punjabi (پنجابی), Sindhi (سنڌي), Pashto (پښتو), Balochi (بلوچی), Saraiki (سرائیکی), Hindko (ہندکو), Kashmiri (کشمیری), Brahui (براہوئی), Roman Urdu, and English.
 Listen carefully to the user's audio recording and return ONLY the exact spoken words.
 - ${scriptInstruction}
 - Do NOT translate the user's speech into another language; transcribe the exact words spoken.
 - Do NOT answer the question or add commentary, quotation marks, or labels.
 - If the audio is completely silent or contains no recognizable human speech, return an empty string.`;
 
+  const audioContents = [
+    {
+      role: 'user',
+      parts: [
+        {
+          inlineData: {
+            mimeType: checkedAudio.mimeType,
+            data: cleanBase64,
+          },
+        },
+        {
+          text: `Transcribe this spoken audio accurately (${langName}). Output only the transcribed text.`,
+        },
+      ],
+    },
+  ];
+
   try {
-    const response = await callWithCandidateModels(
-      'Audio Transcription',
-      (modelName) =>
-        ai.models.generateContent({
-          model: modelName,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: mimeType || 'audio/webm',
-                    data: cleanBase64,
-                  },
-                },
-                {
-                  text: `Transcribe this spoken audio accurately (${langName}). Output only the transcribed text.`,
-                },
-              ],
-            },
-          ],
-          config: getFastModelConfig(modelName, {
-            systemInstruction,
-            temperature: 0.1,
+    let response: any = null;
+    try {
+      response = await ai.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: audioContents,
+        config: {
+          systemInstruction,
+          temperature: 0.1,
+        },
+      });
+    } catch {
+      response = await callWithCandidateModels(
+        'Audio Transcription',
+        (modelName) =>
+          ai.models.generateContent({
+            model: modelName,
+            contents: audioContents,
+            config: getFastModelConfig(modelName, {
+              systemInstruction,
+              temperature: 0.1,
+            }),
           }),
-        }),
-      12000
-    );
+        12000
+      );
+    }
 
     const transcript = (
       response.text ||

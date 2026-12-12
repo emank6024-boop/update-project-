@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 
 // Lazy initialization of Gemini client
 let geminiClient: GoogleGenAI | null = null;
+let ttsGeminiClient: GoogleGenAI | null = null;
 
 export function getGemini(): GoogleGenAI | null {
   const key = process.env.GEMINI_API_KEY;
@@ -19,6 +20,25 @@ export function getGemini(): GoogleGenAI | null {
     });
   }
   return geminiClient;
+}
+
+export function getTtsGemini(): GoogleGenAI | null {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) {
+    return null;
+  }
+  if (!ttsGeminiClient) {
+    ttsGeminiClient = new GoogleGenAI({
+      apiKey: key,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return ttsGeminiClient;
 }
 
 // Helper to prevent hanging API calls
@@ -76,14 +96,13 @@ export async function deduplicateRequest<T>(key: string, factory: () => Promise<
   return promise;
 }
 
-// Fast low-latency models with generous quota first
+// Fast low-latency models compatible with v1 / Gemini 4 & 3.5 aliases
 export const CANDIDATE_GEMINI_MODELS = [
-  'gemini-3.1-flash-lite-preview',
-  'gemini-flash-latest',
-  'gemini-3-flash-preview',
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
 ];
 
-let preferredWorkingModel: string | null = 'gemini-3.1-flash-lite-preview';
+let preferredWorkingModel: string | null = 'gemini-4-hydrogen';
 
 // Track rate-limited models (429 / RESOURCE_EXHAUSTED) so we skip them during cooldown
 const rateLimitedModels = new Map<string, number>();
@@ -125,24 +144,13 @@ export function markWorkingModel(modelName: string): void {
 }
 
 /**
-  * Returns an optimized generation config that disables unnecessary chain-of-thought
-  * thinking latency on flash models so Urdu, Punjabi, Sindhi, Pashto, Balochi, and
-  * English responses start streaming/returning in <1 second.
-  */
+ * Normalizes model generation configuration cleanly without invalid thinkingBudget overrides.
+ */
 export function getFastModelConfig(
-  modelName: string,
+  _modelName: string,
   baseConfig: Record<string, any> = {}
 ): Record<string, any> {
-  const config: Record<string, any> = { ...baseConfig };
-  if (
-    modelName.includes('flash') &&
-    !modelName.includes('flash-lite-latest') &&
-    !config.thinkingConfig &&
-    !config.tools
-  ) {
-    config.thinkingConfig = { thinkingBudget: 0 };
-  }
-  return config;
+  return { ...baseConfig };
 }
 
 export function isQuotaExhaustedError(err: any): boolean {

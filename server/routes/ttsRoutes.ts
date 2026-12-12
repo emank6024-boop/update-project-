@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { Modality } from '@google/genai';
 import {
-  getGemini,
+  getTtsGemini,
   callGeminiWithTimeout,
   isQuotaExhaustedError,
   deduplicateRequest,
@@ -48,11 +48,13 @@ export function pcmToWav(
   return Buffer.concat([header, pcmBuffer]);
 }
 
-// Clean markdown and decorative symbols while preserving all Urdu, Pashto, Sindhi, Punjabi, and Balochi letters
+// Clean markdown, LaTeX math delimiters, and decorative symbols while preserving all Urdu & regional script letters
 export function cleanTextForNaturalSpeech(rawText: string): string {
   return rawText
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
+    .replace(/\$\$([\s\S]*?)\$\$/g, ' $1 ')
+    .replace(/\$([^$\n]+)\$/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .replace(/^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/gm, ' ')
@@ -72,14 +74,13 @@ const ttsAudioCache = new Map<
   { audioBase64: string; mimeType: string; timestamp: number }
 >();
 
-// Prioritize fast, active Gemini TTS models first
+// Prioritize fast, active Gemini 3.8 TTS models
 const TTS_CANDIDATE_MODELS = [
-  'gemini-3.8-flash-tts',
   'gemini-3.8-flash-lite-tts',
-  'gemini-2.5-flash-preview-tts',
+  'gemini-3.8-flash-tts',
 ];
 
-let preferredTtsModel: string | null = 'gemini-3.8-flash-tts';
+let preferredTtsModel: string | null = 'gemini-3.8-flash-lite-tts';
 
 function getOrderedTtsModels(): string[] {
   if (!preferredTtsModel) return TTS_CANDIDATE_MODELS;
@@ -87,59 +88,6 @@ function getOrderedTtsModels(): string[] {
     preferredTtsModel,
     ...TTS_CANDIDATE_MODELS.filter((m) => m !== preferredTtsModel),
   ];
-}
-
-/**
- * Resilient server-side multilingual speech stream fallback (used if Gemini TTS quota is temporarily exhausted)
- * Supports Urdu (ur), Pashto (ps), Sindhi (sd), Punjabi (pa/ur), Balochi (ur phonetic), and English (en).
- */
-async function fetchServerSpeechFallback(
-  text: string,
-  langCode: string
-): Promise<{ audioBase64: string; mimeType: string } | null> {
-  try {
-    const code = (langCode || 'ur').toLowerCase().trim();
-    // Map regional Perso-Arabic scripts to best supported phonetic speech voice in fallback
-    const tlMap: Record<string, string> = {
-      en: 'en',
-      ur: 'ur',
-      roman_ur: 'ur',
-      roman: 'ur',
-      pa: 'ur', // Shahmukhi Punjabi is Perso-Arabic; 'pa' in Google Translate expects Gurmukhi, whereas 'ur' reads Shahmukhi script accurately
-      sd: 'ur', // Reads Perso-Arabic smoothly
-      ps: 'ur', // Reads Pashto Perso-Arabic script smoothly if cloud neural is rate-limited
-      bal: 'ur', // Reads Balochi Perso-Arabic script smoothly
-      skr: 'ur',
-      hnd: 'ur',
-      ks: 'ur',
-      brh: 'ur',
-    };
-    const tl = tlMap[code] || 'ur';
-    const shortChunk = text.slice(0, 200).trim();
-    if (!shortChunk) return null;
-
-    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(
-      shortChunk
-    )}&tl=${tl}&client=tw-ob`;
-
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-      },
-    });
-
-    if (!response.ok) return null;
-    const arrayBuffer = await response.arrayBuffer();
-    if (!arrayBuffer || arrayBuffer.byteLength < 200) return null;
-
-    return {
-      audioBase64: Buffer.from(arrayBuffer).toString('base64'),
-      mimeType: 'audio/mpeg',
-    };
-  } catch {
-    return null;
-  }
 }
 
 // PakLingo AI Text-to-Speech Engine Status & Voices
@@ -191,23 +139,12 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
     });
   }
 
-  const ai = getGemini();
+  const ai = getTtsGemini();
   if (!ai) {
-    const fallbackAudio = await fetchServerSpeechFallback(safeText, effectiveLang);
-    if (fallbackAudio) {
-      return res.json({
-        success: true,
-        audioBase64: fallbackAudio.audioBase64,
-        mimeType: fallbackAudio.mimeType,
-        provider: 'server-speech-fallback',
-        language: effectiveLang,
-        voice: chosenVoice,
-      });
-    }
     return res.status(503).json({
       success: false,
       error: 'AI_UNAVAILABLE',
-      message: 'Gemini API not configured. Falling back to verified browser speech synthesis.',
+      message: 'Gemini TTS not configured. Use browser speech synthesis.',
       fallbackToBrowser: true,
     });
   }
@@ -259,21 +196,6 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
         } catch (err: any) {
           lastError = err;
         }
-      }
-
-      // If Gemini TTS models encountered rate limits, use server speech fallback for instant audio
-      const fallbackAudio = await fetchServerSpeechFallback(safeText, effectiveLang);
-      if (fallbackAudio) {
-        ttsAudioCache.set(cacheKey, {
-          audioBase64: fallbackAudio.audioBase64,
-          mimeType: fallbackAudio.mimeType,
-          timestamp: Date.now(),
-        });
-        return {
-          audioBase64: fallbackAudio.audioBase64,
-          mimeType: fallbackAudio.mimeType,
-          provider: 'server-speech-fallback',
-        };
       }
 
       throw lastError || new Error('All TTS models failed');

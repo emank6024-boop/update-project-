@@ -1,65 +1,76 @@
 import { Router, Request, Response } from 'express';
 import { getGemini, callWithCandidateModels } from '../geminiService.js';
+import { getLanguageName } from '../languageDirectives.js';
+import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
 export const documentRouter = Router();
 
 // Document Intelligence & Bilingual OCR
 documentRouter.post('/api/documents/process', async (req: Request, res: Response) => {
-  const { imageBase64, documentText, mimeType, task = 'all' } = req.body;
-  const targetLang = req.body.targetLanguage || req.body.targetLang || 'ur';
-  if (!imageBase64 && !documentText) {
-    return res.status(400).json({ error: 'Please upload a document image or provide document text.' });
+  const { imageBase64, documentText, mimeType, task = 'all' } = req.body || {};
+  const targetLang = req.body?.targetLanguage || req.body?.targetLang || 'ur';
+
+  if (!imageBase64 && (!documentText || !String(documentText).trim())) {
+    return res.status(400).json({ error: 'Please upload a document image/PDF or provide document text.' });
+  }
+
+  let validatedFile: { cleanBase64: string; mimeType: string } | null = null;
+  if (imageBase64) {
+    const check = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_DOCUMENT_MIMES);
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
+    validatedFile = { cleanBase64: check.cleanBase64, mimeType: check.mimeType };
   }
 
   const ai = getGemini();
   if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      message: 'Document analysis requires GEMINI_API_KEY to be configured.',
+    });
   }
 
+  const targetLangName = getLanguageName(targetLang);
+
   const systemInstruction = `You are the PakLingo Bilingual Document Intelligence & Civic OCR Engine for Pakistan.
-Your mission is to read, transcribe, analyze, and interpret Pakistani institutional documents (NADRA CNIC/NICOP, BISP cards, WAPDA/LESCO/K-Electric utility bills, SNGPL gas bills, land revenue Fard-e-Malkiyat, domicile certificates, court affidavits, stamped stamp papers, university degrees, and hospital slips).
+Your mission is to read, transcribe, analyze, and interpret Pakistani institutional documents (NADRA CNIC/NICOP, BISP cards, WAPDA/LESCO/K-Electric utility bills, SNGPL gas bills, land revenue Fard-e-Malkiyat, domicile certificates, court affidavits, stamp papers, academic certificates, and hospital slips).
 
 CRITICAL ACCURACY RULES:
-1. Extract text with high optical fidelity in both English and Urdu/Nastaliq script.
-2. Structure the document type, reference numbers, parties involved, dates, and amounts clearly.
-3. Provide an executive summary of rights, deadlines, due amounts, and civic obligations.
-4. Translate summary and key points to ${targetLang === 'ur' ? 'Urdu' : targetLang === 'en' ? 'English' : targetLang}.
+1. Extract text with high optical fidelity in both English and Urdu/Nastaliq/regional scripts.
+2. If parts of a scan or PDF are blurry or unreadable, explicitly report that in extractedText/summary instead of guessing.
+3. Structure the document type, reference numbers, parties involved, dates, and amounts clearly ONLY when visible.
+4. Translate summary and key points cleanly into ${targetLangName}.
 
 OUTPUT FORMAT:
 Respond with valid JSON only:
 {
-  "documentType": "Identified official document category (e.g. 'Electricity Consumer Bill' or 'Land Ownership Record')",
-  "extractedText": "Complete, faithfully extracted text of the document preserving line breaks and original terms.",
-  "summary": "Structured markdown summary with bullet points: Document Type, Issuer, Key Reference/ID, Financial or Legal Implications, Deadlines/Due Dates.",
+  "documentType": "Identified official document category",
+  "extractedText": "Complete, faithfully extracted text preserving line breaks.",
+  "summary": "Structured markdown summary of key obligations, dates, and amounts in ${targetLangName}.",
   "keyFields": [
-    { "label": "Document Type", "value": "..." },
-    { "label": "Reference / Registration No", "value": "..." },
-    { "label": "Issued To / Consumer", "value": "..." },
-    { "label": "Issuing Authority", "value": "..." },
-    { "label": "Amount / Legal Status", "value": "..." },
-    { "label": "Due Date / Validity", "value": "..." }
+    { "label": "Field Label", "value": "Observed Value" }
   ],
-  "translatedSummary": "Full translation of the executive summary into the requested target language.",
-  "translatedText": "Full translation of the document text into the requested target language."
+  "translatedSummary": "Executive summary in ${targetLangName}.",
+  "translatedText": "Full translation of the extracted text into ${targetLangName}."
 }`;
 
   try {
     let contents: any;
-    if (imageBase64 && typeof imageBase64 === 'string') {
-      const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
+    if (validatedFile) {
       contents = [
         {
           inlineData: {
-            mimeType: mimeType || 'image/jpeg',
-            data: cleanBase64,
+            mimeType: validatedFile.mimeType,
+            data: validatedFile.cleanBase64,
           },
         },
         {
-          text: `Perform full OCR transcription, structural analysis, and civic summary for this Pakistani document. Target language for summary: ${targetLang}.`,
+          text: `Perform full OCR transcription, structural analysis, and civic summary for this uploaded document (${validatedFile.mimeType}). Target language: ${targetLangName}.`,
         },
       ];
     } else {
-      contents = `Analyze and extract key information from this document text:\n"""\n${documentText}\n"""\nTask requested: ${task}. Target language: ${targetLang}.`;
+      contents = `Analyze and extract key information from this document text:\n"""\n${String(documentText).slice(0, 30000)}\n"""\nTask requested: ${task}. Target language: ${targetLangName}.`;
     }
 
     const response = await callWithCandidateModels(
@@ -86,17 +97,13 @@ Respond with valid JSON only:
       extractedText,
       summary,
       translatedText,
-      result: task === 'translate' ? translatedText : (task === 'summarize' ? summary : extractedText),
+      result: task === 'translate' ? translatedText : task === 'summarize' ? summary : extractedText,
     });
   } catch (err: any) {
-    console.error('Document Process Error:', err);
-    return res.status(500).json({
-      error: 'Document analysis could not be completed.',
-      documentType: 'Institutional Document',
-      extractedText: documentText || 'Text extraction could not be parsed from image.',
-      summary: '• **Status:** Manual review required.\n• **Note:** Ensure document image is well-lit and unobstructed.',
-      keyFields: [{ label: 'Status', value: 'Pending verification' }],
-      translatedSummary: 'دستاویز کی مکمل تفہیم کے لیے واضح تصویر درکار ہے۔'
+    console.error('Document Process Error:', err?.message || err);
+    return res.status(503).json({
+      error: 'DOCUMENT_ANALYSIS_FAILED',
+      message: 'Could not extract or analyze this document right now. Ensure the file is readable and try again.',
     });
   }
 });

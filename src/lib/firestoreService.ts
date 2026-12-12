@@ -17,6 +17,7 @@ export interface UserProfileData {
   avatar?: string;
   provider: 'google' | 'email';
   emailVerified?: boolean;
+  preferredLanguage?: LanguageCode;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -123,6 +124,29 @@ export function deleteLocalChatConversation(
   }
 }
 
+export function renameLocalChatConversation(
+  convId: string,
+  newTitle: string,
+  userId?: string
+): ChatConversation[] {
+  if (typeof window === 'undefined') return [];
+  const trimmed = newTitle.trim();
+  if (!trimmed) return loadLocalChatConversations(userId);
+  try {
+    const existing = loadLocalChatConversations(userId);
+    const updated = existing.map((c) =>
+      c.id === convId
+        ? { ...c, title: trimmed.slice(0, 100), updatedAt: new Date().toISOString() }
+        : c
+    );
+    localStorage.setItem(getLocalStorageKey(userId), JSON.stringify(updated));
+    return updated;
+  } catch (err) {
+    console.warn('Failed to rename local chat conversation:', err);
+    return [];
+  }
+}
+
 export function getLocalChatConversationById(
   convId: string,
   userId?: string
@@ -193,6 +217,7 @@ export async function syncUserProfileToFirestore(userId: string, profile: Partia
 
     if (profile.avatar) payload.avatar = profile.avatar;
     if (typeof profile.emailVerified === 'boolean') payload.emailVerified = profile.emailVerified;
+    if (profile.preferredLanguage) payload.preferredLanguage = profile.preferredLanguage;
 
     if (!existing.exists()) {
       payload.createdAt = profile.createdAt || nowIso;
@@ -200,8 +225,8 @@ export async function syncUserProfileToFirestore(userId: string, profile: Partia
     } else {
       await setDoc(userRef, payload, { merge: true });
     }
-  } catch (err) {
-    console.warn('Firestore user profile sync error:', err);
+  } catch {
+    // Firestore is optional when local/Express storage is active
   }
 }
 
@@ -229,8 +254,7 @@ export async function saveUserConversation(
     };
     await setDoc(convRef, data);
     return convId;
-  } catch (err) {
-    console.warn('Error saving conversation to Firestore:', err);
+  } catch {
     return null;
   }
 }
@@ -248,8 +272,7 @@ export async function getUserConversations(userId: string): Promise<Conversation
       (a, b) =>
         new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
     );
-  } catch (err) {
-    console.warn('Error fetching conversations from Firestore:', err);
+  } catch {
     return [];
   }
 }
@@ -259,8 +282,7 @@ export async function deleteUserConversation(convId: string): Promise<boolean> {
   try {
     await deleteDoc(doc(db, 'conversations', convId));
     return true;
-  } catch (err) {
-    console.warn('Error deleting conversation from Firestore:', err);
+  } catch {
     return false;
   }
 }

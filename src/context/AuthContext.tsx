@@ -14,15 +14,18 @@ import {
   checkRedirectResult,
 } from '../lib/firebase';
 import { syncUserProfileToFirestore } from '../lib/firestoreService';
+import { LanguageCode } from '../types';
 
 export interface UserProfile {
   id: string;
   name: string;
   email: string;
+  role?: 'student' | 'faculty' | 'admin';
   avatar?: string;
   provider: 'google' | 'email';
   emailVerified: boolean;
   isDemo?: boolean;
+  preferredLanguage?: LanguageCode;
   createdAt: string;
 }
 
@@ -43,17 +46,17 @@ export interface AuthContextType {
     password: string,
     confirmPassword: string,
     name?: string
-  ) => Promise<{ verificationLink?: string; verificationToken?: string }>;
+  ) => Promise<{ verificationLink?: string }>;
   loginWithGoogle: (payload: {
     accessToken?: string;
     credential?: string;
     idToken?: string;
     profile?: { email: string; name: string; avatar?: string; googleId?: string };
   }) => Promise<void>;
-  loginAsDemoUser: (role?: 'student' | 'teacher') => Promise<void>;
+  loginAsDemoUser: () => Promise<void>;
   verifyEmail: (token: string) => Promise<VerificationResult>;
   resendVerification: (email?: string) => Promise<{ success: boolean; message?: string; verificationLink?: string; error?: string }>;
-  requestPasswordReset: (email: string) => Promise<{ success: boolean; message?: string; resetLink?: string; resetToken?: string; error?: string }>;
+  requestPasswordReset: (email: string) => Promise<{ success: boolean; message?: string; resetLink?: string; error?: string }>;
   resetPassword: (
     token: string,
     newPassword: string,
@@ -61,6 +64,7 @@ export interface AuthContextType {
   ) => Promise<{ success: boolean; message?: string; error?: string }>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  updateLanguagePreference: (lang: LanguageCode) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -375,7 +379,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       saveSession(data.token, data.user);
       return {
         verificationLink: data.verificationLink,
-        verificationToken: data.verificationToken,
       };
     } finally {
       setIsLoading(false);
@@ -383,47 +386,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   /**
-   * Demo Mode Authentication
-   * Provides immediate simulated access for UI and feature testing without Firebase or credentials.
-   * Explicitly labeled as non-persistent demo session.
+   * Demo Mode Authentication (Strictly student-scoped server session)
    */
-  const loginAsDemoUser = async (role: 'student' | 'teacher' = 'student') => {
+  const loginAsDemoUser = async () => {
     setIsLoading(true);
     try {
       const res = await fetch('/api/auth/demo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role }),
+        body: JSON.stringify({ role: 'student' }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        saveSession(data.token, data.user);
-        return;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token || !data.user) {
+        throw new Error(data.error || 'Demo login is currently unavailable.');
       }
-      // Direct client fallback
-      const isTeacher = role === 'teacher';
-      const demoProfile: UserProfile = {
-        id: isTeacher ? 'demo-teacher-01' : 'demo-student-01',
-        email: isTeacher ? 'demo-teacher@paklingo.local' : 'demo-student@paklingo.local',
-        name: isTeacher ? 'Prof. Tariq (Demo Faculty)' : 'Amina Khan (Demo Learner)',
-        provider: 'email',
-        emailVerified: true,
-        isDemo: true,
-        createdAt: new Date().toISOString(),
-      };
-      saveSession(isTeacher ? 'pkt_demo_teacher' : 'pkt_demo_student', demoProfile);
-    } catch {
-      const isTeacher = role === 'teacher';
-      const demoProfile: UserProfile = {
-        id: isTeacher ? 'demo-teacher-01' : 'demo-student-01',
-        email: isTeacher ? 'demo-teacher@paklingo.local' : 'demo-student@paklingo.local',
-        name: isTeacher ? 'Prof. Tariq (Demo Faculty)' : 'Amina Khan (Demo Learner)',
-        provider: 'email',
-        emailVerified: true,
-        isDemo: true,
-        createdAt: new Date().toISOString(),
-      };
-      saveSession(isTeacher ? 'pkt_demo_teacher' : 'pkt_demo_student', demoProfile);
+      saveSession(data.token, data.user);
     } finally {
       setIsLoading(false);
     }
@@ -549,7 +526,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           success: true,
           message: data.message,
           resetLink: data.resetLink,
-          resetToken: data.resetToken,
         };
       }
       return { success: false, error: data.error || 'Failed to send password reset.' };
@@ -611,6 +587,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const updateLanguagePreference = useCallback(
+    async (lang: LanguageCode) => {
+      const normalized = (lang === 'roman' ? 'roman_ur' : lang) as LanguageCode;
+      setUser((prev) => (prev ? { ...prev, preferredLanguage: normalized } : prev));
+
+      if (token) {
+        try {
+          const res = await fetch('/api/auth/preferences', {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ preferredLanguage: normalized }),
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => null);
+            if (data?.user) {
+              setUser((prev) => (prev ? { ...prev, ...data.user } : data.user));
+            }
+          }
+        } catch {
+          // Non-fatal: localStorage still retains user choice
+        }
+      }
+
+      if (user?.id) {
+        syncUserProfileToFirestore(user.id, {
+          email: user.email,
+          name: user.name,
+          provider: user.provider,
+          preferredLanguage: normalized,
+        }).catch(() => {});
+      }
+    },
+    [token, user?.id, user?.email, user?.name, user?.provider]
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -628,6 +642,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resetPassword,
         logout,
         refreshUser,
+        updateLanguagePreference,
       }}
     >
       {children}
@@ -641,4 +656,8 @@ export const useAuth = (): AuthContextType => {
     throw new Error('useAuth must be used within an AuthProvider');
   }
   return context;
+};
+
+export const useOptionalAuth = (): AuthContextType | null => {
+  return useContext(AuthContext) ?? null;
 };

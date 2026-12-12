@@ -30,6 +30,8 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [providerFilter, setProviderFilter] = useState<string>('all');
+  const [actionBanner, setActionBanner] = useState<string | null>(null);
+  const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
 
   const loadUsers = useCallback(async () => {
     setIsLoading(true);
@@ -55,14 +57,37 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
   }, [loadUsers]);
 
   const handleToggleStatus = async (user: AppUserRecord) => {
+    setError(null);
     try {
       const nextStatus = user.status === 'active' ? 'deactivated' : 'active';
-      await AdminAPI.setUserStatus(user.id, nextStatus);
+      const res = await AdminAPI.setUserStatus(user.id, nextStatus);
+      setActionBanner(res.message);
+      setTimeout(() => setActionBanner(null), 3000);
       loadUsers();
     } catch (err: any) {
-      alert(err.message || 'Action failed.');
+      setError(err.message || 'Failed to update user status.');
     }
   };
+
+  const handleRoleChange = async (user: AppUserRecord, nextRole: 'student' | 'faculty' | 'admin') => {
+    setError(null);
+    setUpdatingRoleId(user.id);
+    try {
+      const res = await AdminAPI.setUserRole(user.id, nextRole);
+      setActionBanner(res.message);
+      setTimeout(() => setActionBanner(null), 3000);
+      loadUsers();
+    } catch (err: any) {
+      setError(err.message || 'Failed to update user role.');
+    } finally {
+      setUpdatingRoleId(null);
+    }
+  };
+
+  const visibleUsers =
+    providerFilter === 'all'
+      ? users
+      : users.filter((u) => u.provider === providerFilter);
 
   return (
     <div className="space-y-6">
@@ -120,9 +145,16 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
       </div>
 
       {/* Users Table */}
+      {actionBanner && (
+        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{actionBanner}</span>
+        </div>
+      )}
+
       {error && (
         <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center gap-2">
-          <AlertCircle className="w-4 h-4" />
+          <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
@@ -133,6 +165,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
             <thead className="bg-[var(--surface-secondary)] border-b border-[var(--border)] text-[var(--text-secondary)] font-semibold uppercase tracking-wider text-[11px]">
               <tr>
                 <th className="py-3 px-4">Citizen User</th>
+                <th className="py-3 px-4">Role</th>
                 <th className="py-3 px-4">Auth Provider</th>
                 <th className="py-3 px-4">Language</th>
                 <th className="py-3 px-4">Status</th>
@@ -142,21 +175,21 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {isLoading && users.length === 0 ? (
+              {isLoading && visibleUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-[var(--text-muted)]">
+                  <td colSpan={8} className="py-12 text-center text-[var(--text-muted)]">
                     <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-[var(--accent)]" />
                     <span>Loading users...</span>
                   </td>
                 </tr>
-              ) : users.length === 0 ? (
+              ) : visibleUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-[var(--text-muted)]">
+                  <td colSpan={8} className="py-12 text-center text-[var(--text-muted)]">
                     No users found matching current filters.
                   </td>
                 </tr>
               ) : (
-                users.map((u) => (
+                visibleUsers.map((u) => (
                   <tr key={u.id} className="hover:bg-[var(--surface-secondary)] transition-colors">
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2.5">
@@ -168,6 +201,21 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
                           <p className="text-[11px] text-[var(--text-muted)]">{u.email}</p>
                         </div>
                       </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <select
+                        value={u.role || 'student'}
+                        disabled={updatingRoleId === u.id}
+                        onChange={(e) =>
+                          handleRoleChange(u, e.target.value as 'student' | 'faculty' | 'admin')
+                        }
+                        aria-label={`Role for ${u.name}`}
+                        className="px-2 py-1 rounded-lg bg-[var(--surface-secondary)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                      >
+                        <option value="student">Student</option>
+                        <option value="faculty">Faculty</option>
+                        <option value="admin">Admin</option>
+                      </select>
                     </td>
                     <td className="py-3 px-4">
                       <span className="capitalize px-2 py-0.5 rounded-md bg-[var(--surface-secondary)] border border-[var(--border)] text-[11px] font-medium">
@@ -203,14 +251,14 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
                     <td className="py-3 px-4 text-right space-x-2">
                       <button
                         onClick={() => onSelectUserDetail(u.id)}
-                        className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--surface)] text-[var(--text-primary)] transition-colors"
+                        className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--surface)] text-[var(--text-primary)] transition-colors cursor-pointer"
                         title="View Details"
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => handleToggleStatus(u)}
-                        className={`p-1.5 rounded-lg border transition-colors ${
+                        className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
                           u.status === 'active'
                             ? 'border-rose-500/30 text-rose-500 hover:bg-rose-500/10'
                             : 'border-emerald-500/30 text-emerald-500 hover:bg-emerald-500/10'

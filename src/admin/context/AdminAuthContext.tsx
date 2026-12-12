@@ -12,6 +12,8 @@ interface AdminAuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  setupPasscode: (email: string, passcode: string) => Promise<void>;
+  loginWithSessionToken: (token: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -56,6 +58,26 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  const setupPasscode = async (email: string, passcode: string) => {
+    setIsLoading(true);
+    try {
+      const data = await AdminAPI.setup(email, passcode);
+      setAdmin(data.admin);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loginWithSessionToken = async (token: string) => {
+    setIsLoading(true);
+    try {
+      const data = await AdminAPI.firebaseLogin(token);
+      setAdmin(data.admin);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const logout = async () => {
     setIsLoading(true);
     try {
@@ -79,6 +101,8 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isAuthenticated: !!admin,
         isLoading,
         login,
+        setupPasscode,
+        loginWithSessionToken,
         logout,
         refreshProfile,
       }}

@@ -10,7 +10,12 @@ export const balTranslations: TranslationDictionary = {
   'nav.home': 'لوگ (ہوم)',
   'nav.assistant': 'اے آئی کمکار',
   'nav.translator': 'رجانک کار (مترجم)',
+  'nav.voiceAssistant': 'توار و آڈیو',
   'nav.documents': 'کاگد و او سی آر',
+  'nav.features': 'آسراتی و ازباب',
+  'nav.studentDashboard': 'نودربر پورٹل',
+  'nav.facultyDashboard': 'استاد پورٹل',
+  'nav.dedicatedTools': 'حاصیں اے آئی تاک',
   'nav.factCheck': 'راستی ءِ چارگ',
   'nav.modules': 'دراہیں ماڈیولز',
   'nav.accessibility': 'آسراتی و تظیمات',
@@ -63,7 +68,7 @@ export const balTranslations: TranslationDictionary = {
 
   'module.translate.title': 'علاقائی لائیو رجانک کار',
   'module.translate.desc': 'بلوچی، اردو، پنجابی، پشتو، سندھی ءُ انگریزی ءِ تہا ترندیں رجانک ءُ رومن تلفظ۔',
-  'module.translate.badge': '۱۰ زبان',
+  'module.translate.badge': '۱۱ زبان',
   'module.translate.action': 'رجانک کن ات',
 
   'module.documents.title': 'کاگد و او سی آر پٹ و پول',
@@ -114,7 +119,7 @@ export const balTranslations: TranslationDictionary = {
   // Stats
   'stats.citizens': '۲۴ کروڑ+',
   'stats.citizensLabel': 'پاکستانی مردمانی خدمت',
-  'stats.languages': '۱۰+',
+  'stats.languages': '۱۱',
   'stats.languagesLabel': 'علاقائی زبانانی مدت',
   'stats.accuracy': '۹۹.۴٪',
   'stats.accuracyLabel': 'سرکاری رہنمائی ءِ درستی',
@@ -514,7 +519,6 @@ export const balTranslations: TranslationDictionary = {
   // Additional Navigation & Common Keys
   'nav.aiAssistant': 'اے آئی کمکار',
   'nav.themeColor': 'تھیم رنگ',
-  'nav.dedicatedTools': 'حاصیں اے آئی ازباب',
   'nav.viewAllFeatures': 'دراہیں فیچرز بہ چار ات ←',
   'common.send': 'دیم دے ات',
   'common.generating': 'تیار بوھگ ءَ انت...',
@@ -576,4 +580,14 @@ export const balTranslations: TranslationDictionary = {
   'settings.presetColors': 'پیسرا چہ تیاریں رنگ',
   'settings.customColorPicker': 'وتی تب ءِ رنگ گچین کن ات (HEX)',
   'settings.customColorDesc': 'کہیں ہم رنگ گچین کن ات یا 6 ہنسہ کوڈ نبشتہ کن ات۔ نبشتانک ءِ ساپ و پلگاری وت رکّیت۔',
+
+  // Extended Accessibility & Auth RBAC Keys
+  'settings.screenReaderMode': 'سکرین ریڈر پدریچ موڈ',
+  'settings.screenReaderModeDesc': 'کی بورڈ فوکس ءُ سکرین ریڈرزانی واستا پدریچیں چوکاٹ ءُ وضاحت گیش کنت',
+  'settings.reducedMotion': 'کم حرکت (Reduced Motion)',
+  'settings.reducedMotionDesc': 'دراہیں تاکانی سر ءَ اینیمیشن ءُ تیز حرکت ءَ کم کنت',
+  'auth.loginRequired': 'اجازت یافتہ رسائی ضروری انت',
+  'auth.loginRequiredDesc': 'اے پورٹل پچ کنگ ءِ واستا مہربانی بکن ات وتی مجاز اکاؤنٹ ءَ گوں پتر ات۔',
+  'auth.signInOrCreate': 'لاگ ان / اکاؤنٹ جوڑ کن ات',
+  'common.backToHome': 'لوگ تاک ءَ واتر بہ بیت',
 };

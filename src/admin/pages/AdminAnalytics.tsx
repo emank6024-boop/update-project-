@@ -129,8 +129,8 @@ export const AdminAnalytics: React.FC = () => {
 
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs">
           <div className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">API Success Rate</div>
-          <div className="text-2xl font-black text-emerald-500 mt-1">{summary.successRate}</div>
-          <div className="text-[11px] text-[var(--text-muted)] mt-1">Zero 5xx outages</div>
+          <div className="text-2xl font-black text-emerald-500 mt-1">{summary.successRate || 'N/A'}</div>
+          <div className="text-[11px] text-[var(--text-muted)] mt-1">Live server response metric</div>
         </div>
       </div>
 
@@ -154,29 +154,35 @@ export const AdminAnalytics: React.FC = () => {
         </div>
 
         {/* Scalable Bar Visualizer */}
-        <div className="h-44 flex items-end justify-between gap-2 pt-4 px-2 border-b border-[var(--border)]">
-          {activityTimeline.map((item, idx) => {
-            const maxReq = Math.max(...activityTimeline.map((d) => d.requests), 1);
-            const heightPercent = Math.max(12, Math.round((item.requests / maxReq) * 100));
+        {activityTimeline.length === 0 ? (
+          <div className="h-32 flex items-center justify-center text-xs text-[var(--text-muted)] border-t border-[var(--border)]">
+            No timeline activity recorded for this timeframe yet.
+          </div>
+        ) : (
+          <div className="h-44 flex items-end justify-between gap-2 pt-4 px-2 border-b border-[var(--border)]">
+            {activityTimeline.map((item, idx) => {
+              const maxReq = Math.max(...activityTimeline.map((d) => d.requests), 1);
+              const heightPercent = Math.max(12, Math.round((item.requests / maxReq) * 100));
 
-            return (
-              <div key={idx} className="flex-1 flex flex-col items-center gap-2 group h-full justify-end">
-                <div className="text-[10px] text-[var(--text-muted)] font-mono opacity-0 group-hover:opacity-100 transition-opacity">
-                  {item.requests}
+              return (
+                <div key={idx} className="flex-1 flex flex-col items-center gap-2 group h-full justify-end">
+                  <div className="text-[10px] text-[var(--text-muted)] font-mono opacity-0 group-hover:opacity-100 transition-opacity">
+                    {item.requests}
+                  </div>
+                  <div className="w-full max-w-[36px] bg-[var(--surface-secondary)] rounded-t-lg overflow-hidden flex flex-col justify-end h-full">
+                    <div
+                      className="w-full bg-[var(--button-primary-bg)] rounded-t-lg transition-all duration-300 group-hover:brightness-110"
+                      style={{ height: `${heightPercent}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] font-medium truncate w-full text-center">
+                    {item.date}
+                  </div>
                 </div>
-                <div className="w-full max-w-[36px] bg-[var(--surface-secondary)] rounded-t-lg overflow-hidden flex flex-col justify-end h-full">
-                  <div
-                    className="w-full bg-[var(--button-primary-bg)] rounded-t-lg transition-all duration-300 group-hover:brightness-110"
-                    style={{ height: `${heightPercent}%` }}
-                  />
-                </div>
-                <div className="text-[10px] text-[var(--text-muted)] font-medium truncate w-full text-center">
-                  {item.date}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Two Column Breakdown: Top Search Topics & Feature Distribution */}
@@ -189,21 +195,27 @@ export const AdminAnalytics: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {mostSearchedTopics.map((topic, i) => (
-              <div
-                key={i}
-                className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold text-[var(--text-primary)] truncate">{topic.topic}</div>
-                  <div className="text-[10px] text-[var(--text-muted)]">Category: {topic.category}</div>
+            {mostSearchedTopics.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-6 text-center">
+                No topic queries recorded for this timeframe yet.
+              </p>
+            ) : (
+              mostSearchedTopics.map((topic, i) => (
+                <div
+                  key={i}
+                  className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[var(--text-primary)] truncate">{topic.topic}</div>
+                    <div className="text-[10px] text-[var(--text-muted)]">Category: {topic.category}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="font-bold text-[var(--text-primary)] font-mono">{topic.count} searches</div>
+                    <span className="text-[10px] text-emerald-500 font-medium">High civic relevance</span>
+                  </div>
                 </div>
-                <div className="text-right shrink-0">
-                  <div className="font-bold text-[var(--text-primary)] font-mono">{topic.count} searches</div>
-                  <span className="text-[10px] text-emerald-500 font-medium">High civic relevance</span>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 
@@ -215,23 +227,31 @@ export const AdminAnalytics: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {featureUsageStats.map((feat, i) => (
-              <div key={i} className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[var(--text-primary)]">{feat.feature}</span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[var(--text-secondary)] font-mono">{feat.count} calls ({feat.percentage}%)</span>
-                    <span className="text-[10px] font-bold text-emerald-500 font-mono">{feat.trend}</span>
+            {featureUsageStats.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-6 text-center">
+                No module interactions recorded for this timeframe yet.
+              </p>
+            ) : (
+              featureUsageStats.map((feat, i) => (
+                <div key={i} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[var(--text-primary)]">{feat.feature}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[var(--text-secondary)] font-mono">{feat.count} calls ({feat.percentage}%)</span>
+                      {feat.trend && (
+                        <span className="text-[10px] font-bold text-emerald-500 font-mono">{feat.trend}</span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
+                      style={{ width: `${feat.percentage}%` }}
+                    />
                   </div>
                 </div>
-                <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
-                    style={{ width: `${feat.percentage}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       </div>

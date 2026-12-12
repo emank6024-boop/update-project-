@@ -53,6 +53,7 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
             {
               throwOnError: false,
               strict: false,
+              trust: false,
               errorColor: '#ef4444',
             },
           ],

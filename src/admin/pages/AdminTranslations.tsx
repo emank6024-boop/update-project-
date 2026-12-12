@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { AdminAPI } from '../api';
 import { TranslationRecord, Pagination } from '../types';
+import { SUPPORTED_LANGUAGES } from '../../data/languages';
 
 interface AdminTranslationsProps {
   onSelectUserDetail?: (userId: string) => void;
@@ -115,12 +116,11 @@ export const AdminTranslations: React.FC<AdminTranslationsProps> = ({ onSelectUs
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
             <option value="all">All Source Languages</option>
-            <option value="English">English</option>
-            <option value="Urdu">Urdu (اردو)</option>
-            <option value="Punjabi">Punjabi (پنجابی)</option>
-            <option value="Pashto">Pashto (پښتو)</option>
-            <option value="Sindhi">Sindhi (سنڌي)</option>
-            <option value="Balochi">Balochi (بلوچی)</option>
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.name}>
+                {lang.name} ({lang.nativeName})
+              </option>
+            ))}
           </select>
         </div>
 
@@ -131,12 +131,11 @@ export const AdminTranslations: React.FC<AdminTranslationsProps> = ({ onSelectUs
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
             <option value="all">All Target Languages</option>
-            <option value="Urdu">Urdu (اردو)</option>
-            <option value="English">English</option>
-            <option value="Punjabi">Punjabi (پنجابی)</option>
-            <option value="Pashto">Pashto (پښتو)</option>
-            <option value="Sindhi">Sindhi (سنڌي)</option>
-            <option value="Balochi">Balochi (بلوچی)</option>
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.name}>
+                {lang.name} ({lang.nativeName})
+              </option>
+            ))}
           </select>
         </div>
       </div>

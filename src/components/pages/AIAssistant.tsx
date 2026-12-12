@@ -26,12 +26,11 @@ import {
   Eye,
   Maximize2,
   Minimize2,
-  Plus,
-  MessageSquare,
-  Trash2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Clock,
+  ThumbsUp,
+  ThumbsDown,
+  BookmarkPlus,
+  ArrowUp,
+  Pencil,
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode, ChatMessage, ChatAttachment, ChatConversation } from '../../types';
@@ -42,14 +41,14 @@ import { useAuth } from '../../context/AuthContext';
 import {
   saveUserConversation,
   getUserConversations,
-  deleteUserConversation,
   createUniqueConversationId,
   loadLocalChatConversations,
   saveLocalChatConversation,
-  deleteLocalChatConversation,
   getLocalChatConversationById,
   buildConversationFromFirestoreDoc,
 } from '../../lib/firestoreService';
+import { workspaceService, getAuthHeaders } from '../../lib/workspaceService';
+import { Telemetry } from '../../lib/telemetry';
 import { getLanguageBCP47, isLanguageRTL } from '../../i18n';
 import { PakLingoMark } from '../PakLingoLogo';
 import { SmartVisualCard } from '../SmartVisualCard';
@@ -61,8 +60,12 @@ interface AIAssistantProps {
   initialPrompt?: string;
   initialAttachments?: ChatAttachment[];
   initialConversationId?: string;
+  newChatTrigger?: number;
   onClearInitialConversation?: () => void;
   onClearInitialPrompt?: () => void;
+  onConversationsChanged?: () => void;
+  onActiveConversationChange?: (conv: { id: string; title?: string } | null) => void;
+  onSavedToLibrary?: () => void;
 }
 
 interface SpeechLangOption {
@@ -131,6 +134,38 @@ const SPEECH_LANGUAGE_OPTIONS: SpeechLangOption[] = [
     browserNativeSupport: 'cloud-fallback',
     supportNote: 'Standard browsers do not include native Balochi STT; uses PakLingo AI Cloud Audio Transcription.',
   },
+  {
+    code: 'skr',
+    label: 'Saraiki',
+    nativeLabel: 'سرائیکی',
+    bcp47: 'skr-PK',
+    browserNativeSupport: 'cloud-fallback',
+    supportNote: 'Uses PakLingo AI Cloud Audio Transcription for Saraiki.',
+  },
+  {
+    code: 'hnd',
+    label: 'Hindko',
+    nativeLabel: 'ہندکو',
+    bcp47: 'hnd-PK',
+    browserNativeSupport: 'cloud-fallback',
+    supportNote: 'Uses PakLingo AI Cloud Audio Transcription for Hindko.',
+  },
+  {
+    code: 'ks',
+    label: 'Kashmiri',
+    nativeLabel: 'کشمیری',
+    bcp47: 'ks-PK',
+    browserNativeSupport: 'cloud-fallback',
+    supportNote: 'Uses PakLingo AI Cloud Audio Transcription for Kashmiri.',
+  },
+  {
+    code: 'brh',
+    label: 'Brahui',
+    nativeLabel: 'براہوئی',
+    bcp47: 'brh-PK',
+    browserNativeSupport: 'cloud-fallback',
+    supportNote: 'Uses PakLingo AI Cloud Audio Transcription for Brahui.',
+  },
 ];
 
 const WELCOME_MESSAGES: Record<string, string> = {
@@ -166,6 +201,26 @@ Ask directly or select any topic:
 * 🏛️ **عامه خدمات:** نادرا تذکره، د بې نظیر پروګرام (8171)، پاسپورټ
 * 📚 **زدکړې:** د مضامینو حل او د ازموینې تیاری
 * 🌾 **کرنه:** د فصلونو ناروغۍ او د درملو سپارښتنې`,
+  skr: `### 💡 تساں کیا پچھݨ چاہندے وے؟
+اپݨا سوال سِدھا لکھو یا ہیٹھاں ݙتے موضوعات وچوں چُݨو:
+* 🏛️ **سرکاری سہولتاں:** نادرا شناختی کارڈ، بے نظیر انکم سپورٹ (8171)، پاسپورٹ
+* 📚 **تعلیم تے نصاب:** سائنسی تے حسابی سوالاں دا حل تے امتحانی تیاری
+* 🌾 **زراعت تے کسان:** فصلاں دیاں بیماریاں، کھاد تے زرعی مشورے`,
+  hnd: `### 💡 تساں کیہ پوچھنا چاہندے او؟
+اپنا سوال سیدھا لکھو یا تھلے دتے موضوعاں چوں چُنو:
+* 🏛️ **سرکاری سہولتاں:** نادرا کارڈ، بے نظیر انکم سپورٹ (8171)، پاسپورٹ
+* 📚 **تعلیم تے پڑھائی:** کتابی سوالاں دا حل تے امتحانی تیاری
+* 🌾 **زراعت:** فصلاں دیاں بیماریاں تے کھاد مشورے`,
+  ks: `### 💡 توہہ کیاہ پُچھُن یژھان چھو؟
+پنُن سوال سیدھے لیکھو یا بۄنہٕ دِنہٕ آمتؠن موضوعن منز ژٲریو:
+* 🏛️ **سرکاری سہولیتھ:** نادرا کارڈ، بے نظیر انکم سپورٹ (8171)، پاسپورٹ
+* 📚 **تعلیم تہٕ نصاب:** سوالن ہُند حل تہٕ امتحانی تیاری
+* 🌾 **کاشتکاری:** فصلن ہٕنز بیمار تہٕ کھاد مشورے`,
+  brh: `### 💡 نی انت سوج کننگ خواہسہ؟
+تینا سوج ءِ سیدھا نبشتہ کر یا شیف تروک آ موضوع تیان گچین کر:
+* 🏛️ **سرکاری کاریمک:** نادرا کارڈ، بے نظیر انکم سپورٹ (8171)، پاسپورٹ
+* 📚 **خواننگ و زاننگ:** کتابی سوج آتا حل و امتحانی رہنمائی
+* 🌾 **کشت و کشاری:** فصل آتا نادراہی و کھاد مشورہ`,
   roman_ur: `### 💡 Aap kya daryaft karna chahte hain?
 Direct sawal likhein ya topic muntakhib karein:
 * 🏛️ **Public Services:** NADRA CNIC, BISP 8171, Passport, Utility bills
@@ -181,8 +236,8 @@ function formatFileSize(bytes: number): string {
 }
 
 /**
- * Determine whether a specific message's text is predominantly RTL (Urdu, Sindhi, Pashto, Punjabi, Balochi)
- * so that Urdu responses render RTL and English responses render LTR regardless of current UI chrome direction.
+ * Determine whether a specific message's text is predominantly RTL (Urdu, Sindhi, Pashto, Punjabi, Balochi, Saraiki, Hindko, Kashmiri, Brahui)
+ * so that Urdu/regional responses render RTL and English responses render LTR regardless of current UI chrome direction.
  */
 function isMessageContentRTL(text: string, fallbackLang: LanguageCode): boolean {
   const sample = text.replace(/```[\s\S]*?```/g, ' ').slice(0, 1000);
@@ -205,6 +260,10 @@ const LANGUAGE_BADGE_LABELS: Record<string, string> = {
   sd: 'سنڌي (Sindhi)',
   ps: 'پښتو (Pashto)',
   bal: 'بلوچی (Balochi)',
+  skr: 'سرائیکی (Saraiki)',
+  hnd: 'ہندکو (Hindko)',
+  ks: 'کشمیری (Kashmiri)',
+  brh: 'براہوئی (Brahui)',
 };
 
 export const AIAssistant: React.FC<AIAssistantProps> = ({
@@ -213,8 +272,12 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   initialPrompt,
   initialAttachments,
   initialConversationId,
+  newChatTrigger,
   onClearInitialConversation,
   onClearInitialPrompt,
+  onConversationsChanged,
+  onActiveConversationChange,
+  onSavedToLibrary,
 }) => {
   const { isRTL, t, currentLanguage } = useLanguage();
   const {
@@ -252,9 +315,6 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   const [savedConversations, setSavedConversations] = useState<ChatConversation[]>(() =>
     loadLocalChatConversations(user?.id)
   );
-  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
-  );
 
   const createWelcomeMessage = useCallback(
     (convId: string): ChatMessage => ({
@@ -281,13 +341,44 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   ]);
   const [visibleVisuals, setVisibleVisuals] = useState<Record<string, boolean>>({});
 
-  // Load local + Firestore saved conversations when user changes
+  // Load local + server workspace + Firestore saved conversations when user changes
   useEffect(() => {
     let cancelled = false;
     const localList = loadLocalChatConversations(user?.id);
     setSavedConversations(localList);
 
     if (user?.id) {
+      workspaceService
+        .getWorkspaceState(user.id)
+        .then((ws) => {
+          if (cancelled || !ws.conversations?.length) return;
+          const currentLocal = loadLocalChatConversations(user.id);
+          const localIds = new Set(currentLocal.map((c) => c.id));
+          let added = false;
+          for (const conv of ws.conversations) {
+            if (conv.id && !localIds.has(conv.id) && Array.isArray(conv.messages)) {
+              saveLocalChatConversation(
+                {
+                  id: conv.id,
+                  title: conv.title,
+                  subtitle: conv.subtitle || '',
+                  language: (conv.language as LanguageCode) || 'ur',
+                  category: conv.module || 'AI Assistant',
+                  createdAt: conv.createdAt,
+                  updatedAt: conv.updatedAt,
+                  messages: conv.messages,
+                },
+                user.id
+              );
+              added = true;
+            }
+          }
+          if (added) {
+            setSavedConversations(loadLocalChatConversations(user.id));
+          }
+        })
+        .catch(() => {});
+
       getUserConversations(user.id)
         .then((remoteDocs) => {
           if (cancelled) return;
@@ -368,8 +459,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
       const updatedList = saveLocalChatConversation(convObj, user?.id);
       setSavedConversations(updatedList);
+      onConversationsChanged?.();
+      onActiveConversationChange?.({ id: convId, title: existing?.title || title });
     },
-    [user?.id]
+    [user?.id, onConversationsChanged, onActiveConversationChange]
   );
 
   const [input, setInput] = useState('');
@@ -377,8 +470,12 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [feedbackByMsgId, setFeedbackByMsgId] = useState<Record<string, 'up' | 'down' | null>>({});
+  const [savedToLibraryIds, setSavedToLibraryIds] = useState<Record<string, boolean>>({});
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [autoReadAloud, setAutoReadAloud] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
@@ -567,7 +664,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
             const res = await fetch('/api/chat/transcribe', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: getAuthHeaders(),
               body: JSON.stringify({
                 audioBase64: base64Audio,
                 mimeType: blob.type || 'audio/webm',
@@ -955,14 +1052,32 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     if (imageInputRef.current) imageInputRef.current.value = '';
     if (fileInputRef.current) fileInputRef.current.value = '';
 
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      setIsSidebarOpen(false);
-    }
+    onActiveConversationChange?.(null);
 
     setTimeout(() => {
       textareaRef.current?.focus();
     }, 40);
-  }, [abortOngoingOperations, getWelcomeText]);
+  }, [abortOngoingOperations, getWelcomeText, onActiveConversationChange]);
+
+  // Trigger fresh chat whenever external Sidebar/TopBar "+ New Chat" button is clicked
+  const prevNewChatTriggerRef = useRef<number | undefined>(newChatTrigger);
+  useEffect(() => {
+    if (
+      newChatTrigger !== undefined &&
+      newChatTrigger !== prevNewChatTriggerRef.current
+    ) {
+      prevNewChatTriggerRef.current = newChatTrigger;
+      handleStartNewChat();
+    }
+  }, [newChatTrigger, handleStartNewChat]);
+
+  // Auto-resize composer textarea cleanly (1 line to ~6 lines)
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
 
   // Switch to an existing saved conversation by ID without overwriting other conversations
   const handleSelectConversation = useCallback(
@@ -994,32 +1109,18 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       if (imageInputRef.current) imageInputRef.current.value = '';
       if (fileInputRef.current) fileInputRef.current.value = '';
 
-      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-        setIsSidebarOpen(false);
-      }
+      onActiveConversationChange?.({ id: target.id, title: target.title });
     },
-    [savedConversations, user?.id, abortOngoingOperations, createWelcomeMessage]
+    [
+      savedConversations,
+      user?.id,
+      abortOngoingOperations,
+      createWelcomeMessage,
+      onActiveConversationChange,
+    ]
   );
 
-  // Delete a specific conversation from history
-  const handleDeleteConversation = useCallback(
-    async (convId: string, e?: React.MouseEvent) => {
-      if (e) {
-        e.stopPropagation();
-      }
-      const updated = deleteLocalChatConversation(convId, user?.id);
-      setSavedConversations(updated);
-      if (user?.id) {
-        deleteUserConversation(convId).catch(() => {});
-      }
-      if (activeConversationIdRef.current === convId) {
-        handleStartNewChat();
-      }
-    },
-    [user?.id, handleStartNewChat]
-  );
-
-  // Open a specific conversation if passed from HistoryPage
+  // Open a specific conversation if passed from Sidebar, Library, or HistoryPage
   useEffect(() => {
     if (!initialConversationId) return;
     const target =
@@ -1110,7 +1211,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       try {
         const response = await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders(),
           signal: controller.signal,
           body: JSON.stringify({
             conversationId: convId,
@@ -1290,19 +1391,36 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           const completedConversationMessages = [...nextMessagesWithUser, finalBotMsg];
           syncConversationToStorage(convId, completedConversationMessages, selectedLanguage);
 
-          // Automatically provide real visual diagram and YouTube educational links for any topic search
-          const isTopicQuery =
-            displayQuery.length > 3 &&
-            !/^(hi|hello|hey|salam|assalam|aoa|test|thanks|thank you)\b/i.test(displayQuery.trim());
-          if (isTopicQuery) {
-            setVisibleVisuals((prev) => ({ ...prev, [botMsgId]: true }));
-          }
-        }
+          const firstTitle =
+            nextMessagesWithUser.find((m) => m.sender === 'user')?.text || displayQuery;
+          workspaceService
+            .saveConversation(
+              {
+                id: convId,
+                module: activeAttachments.length > 0 ? 'multimodal-chat' : 'chat',
+                title: firstTitle.slice(0, 68),
+                subtitle: replyText.slice(0, 110),
+                query: displayQuery,
+                resultText: replyText,
+                language: selectedLanguage,
+                messages: completedConversationMessages,
+              },
+              user?.id
+            )
+            .catch(() => {});
+          Telemetry.trackConversation({
+            id: convId,
+            title: firstTitle.slice(0, 68),
+            category: activeAttachments.length > 0 ? 'Multimodal AI Assistant' : 'AI Assistant',
+            language: selectedLanguage,
+            messages: completedConversationMessages.slice(-6),
+          });
 
-        if (autoReadAloud && replyText) {
-          setSpeakingMessageId(botMsgId);
-          const replyLang = detectSpeechLanguage(replyText, selectedLanguage);
-          speak(replyText, replyLang);
+          if (autoReadAloud && replyText) {
+            setSpeakingMessageId(botMsgId);
+            const replyLang = detectSpeechLanguage(replyText, selectedLanguage);
+            speak(replyText, replyLang);
+          }
         }
 
         if (user?.id && replyText) {
@@ -1418,7 +1536,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         signal: controller.signal,
         body: JSON.stringify({
           conversationId: convId,
@@ -1552,6 +1670,19 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           m.id === assistantMsgId ? { ...m, text: updatedText } : m
         );
         syncConversationToStorage(convId, updatedMessagesList, selectedLanguage);
+        workspaceService
+          .saveConversation(
+            {
+              id: convId,
+              module: 'chat',
+              title: (targetUserMsg.text || 'Conversation').slice(0, 68),
+              subtitle: updatedText.slice(0, 110),
+              language: selectedLanguage,
+              messages: updatedMessagesList,
+            },
+            user?.id
+          )
+          .catch(() => {});
       }
 
       if (autoReadAloud && updatedText) {
@@ -1573,6 +1704,128 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         activeConversationIdRef.current === convId
       ) {
         setRegeneratingId(null);
+        setIsLoading(false);
+      }
+    }
+  };
+
+  // Inline Edit User Message & Regenerate Follow-up Answer
+  const handleEditAndResend = async (userMsgId: string) => {
+    const trimmedEdit = editingText.trim();
+    if (!trimmedEdit || isBusy) return;
+
+    const convId = activeConversationIdRef.current;
+    const userMsgIndex = messages.findIndex((m) => m.id === userMsgId);
+    if (userMsgIndex < 0) return;
+
+    const targetUserMsg = messages[userMsgIndex];
+    const updatedUserMsg: ChatMessage = {
+      ...targetUserMsg,
+      text: trimmedEdit,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+
+    const truncatedBeforeAndCurrent = [...messages.slice(0, userMsgIndex), updatedUserMsg];
+    const priorHistory = messages
+      .slice(0, userMsgIndex)
+      .filter(
+        (m) =>
+          m.id !== 'welcome' &&
+          !m.id.startsWith('welcome_') &&
+          (!m.conversationId || m.conversationId === convId)
+      )
+      .map((m) => ({
+        role: m.sender === 'user' ? 'user' : 'model',
+        text: m.text,
+      }));
+
+    setEditingMsgId(null);
+    setEditingText('');
+    setMessages(truncatedBeforeAndCurrent);
+    syncConversationToStorage(convId, truncatedBeforeAndCurrent, selectedLanguage);
+
+    const requestNonce = ++chatSessionNonceRef.current;
+    if (abortControllerRef.current) {
+      try {
+        abortControllerRef.current.abort();
+      } catch {}
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setError(null);
+    setIsLoading(true);
+    const botMsgId = `bot_${convId}_${Date.now()}`;
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        signal: controller.signal,
+        body: JSON.stringify({
+          conversationId: convId,
+          message: trimmedEdit,
+          language: selectedLanguage,
+          history: priorHistory,
+          stream: false,
+          attachments: (targetUserMsg.attachments || []).map((att) => ({
+            id: att.id,
+            type: att.type,
+            name: att.name,
+            mimeType: att.mimeType,
+            dataBase64: att.dataBase64,
+            textContent: att.textContent,
+          })),
+        }),
+      });
+
+      if (
+        chatSessionNonceRef.current !== requestNonce ||
+        activeConversationIdRef.current !== convId
+      ) {
+        return;
+      }
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || data.error || 'Failed to regenerate edited message.');
+      }
+
+      const replyText = data.reply || 'No response generated.';
+      const botMsg: ChatMessage = {
+        id: botMsgId,
+        sender: 'assistant',
+        text: replyText,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        isGrounded: true,
+        replyToUserMsgId: userMsgId,
+        conversationId: convId,
+      };
+      const completed = [...truncatedBeforeAndCurrent, botMsg];
+      setMessages(completed);
+      syncConversationToStorage(convId, completed, selectedLanguage);
+      workspaceService
+        .saveConversation(
+          {
+            id: convId,
+            module: 'chat',
+            title: trimmedEdit.slice(0, 68),
+            subtitle: replyText.slice(0, 110),
+            language: selectedLanguage,
+            messages: completed,
+          },
+          user?.id
+        )
+        .catch(() => {});
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        setError(err.message || 'Could not update and resend message.');
+      }
+    } finally {
+      if (
+        chatSessionNonceRef.current === requestNonce &&
+        activeConversationIdRef.current === convId
+      ) {
         setIsLoading(false);
       }
     }
@@ -1631,47 +1884,301 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   const hasUserMessages = messages.some(
     (m) => m.id !== 'welcome' && !m.id.startsWith('welcome_')
   );
-  const activeConversationMeta = savedConversations.find(
-    (c) => c.id === activeConversationId
-  );
 
-  const samplePrompts = [
+  const handleSaveResponseToLibrary = async (msg: ChatMessage, msgIdx: number) => {
+    const prevUserText =
+      messages[msgIdx - 1]?.sender === 'user' ? messages[msgIdx - 1].text : '';
+    const title = (prevUserText || msg.text)
+      .replace(/[#*`_>\n]+/g, ' ')
+      .trim()
+      .slice(0, 80);
+    try {
+      await workspaceService.saveLibraryItem(
+        {
+          title: title || 'Saved AI Response',
+          itemType: 'ai-response',
+          content: msg.text,
+          language: selectedLanguage,
+          subject: 'AI Assistant',
+        },
+        user?.id
+      );
+      setSavedToLibraryIds((prev) => ({ ...prev, [msg.id]: true }));
+      onSavedToLibrary?.();
+    } catch (err: any) {
+      setError(err?.message || 'Could not save response to Library.');
+    }
+  };
+
+  const suggestionChips: Array<{
+    label: string;
+    action: () => void;
+  }> = [
     {
-      label: t('hero.promptNadra', 'NADRA Smart NIC'),
-      prompt: t(
-        'hero.promptNadraQuery',
-        'NADRA Smart NIC renewal procedure, fees, and required documents in Pakistan'
-      ),
+      label: t('assistant.chipExplain', 'Explain a topic'),
+      action: () => {
+        setInput('Explain ');
+        setTimeout(() => textareaRef.current?.focus(), 20);
+      },
     },
     {
-      label: t('hero.promptBill', 'Electricity Bill Taxes'),
-      prompt: t(
-        'hero.promptBillQuery',
-        'Explain fuel price adjustment (FPA), taxes, and surcharges in Pakistani electricity bills'
-      ),
+      label: t('assistant.chipTranslate', 'Translate text'),
+      action: () => {
+        setInput('Translate to Urdu: ');
+        setTimeout(() => textareaRef.current?.focus(), 20);
+      },
     },
     {
-      label: t('hero.promptWheat', 'Wheat Crop Diseases'),
-      prompt: t(
-        'hero.promptWheatQuery',
-        'Wheat crop yellow rust disease symptoms and organic treatment in Pakistan'
-      ),
+      label: t('assistant.chipSolve', 'Solve a problem'),
+      action: () => {
+        setInput('Solve step by step: ');
+        setTimeout(() => textareaRef.current?.focus(), 20);
+      },
     },
     {
-      label: t('hero.promptBisp', 'BISP 8171 Eligibility'),
-      prompt: t(
-        'hero.promptBispQuery',
-        'How to check BISP 8171 financial assistance eligibility and verification process'
-      ),
+      label: t('assistant.chipAnalyzeDoc', 'Analyze a document'),
+      action: () => {
+        if (!input.trim()) {
+          setInput('Analyze this document and summarize the key points.');
+        }
+        fileInputRef.current?.click();
+      },
+    },
+    {
+      label: t('assistant.chipAskQuestion', 'Ask a question'),
+      action: () => {
+        setInput('');
+        setTimeout(() => textareaRef.current?.focus(), 20);
+      },
     },
   ];
 
+  const renderComposerCard = (centered: boolean) => (
+    <div
+      className={`w-full ${
+        centered ? 'max-w-2xl mx-auto' : 'max-w-3xl mx-auto'
+      } rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm overflow-hidden transition-colors`}
+    >
+      {/* Active Listening Indicator Banner */}
+      {isListening && (
+        <div className="px-3.5 py-2.5 bg-rose-500/10 border-b border-rose-500/25 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-2">
+                <span>
+                  Listening ({activeSpeechOption.nativeLabel})
+                </span>
+                <span className="font-mono text-[11px] tabular-nums">
+                  {Math.floor(listeningSeconds / 60)}:
+                  {String(listeningSeconds % 60).padStart(2, '0')}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                {interimTranscript
+                  ? `"${interimTranscript}"`
+                  : voiceModeUsed === 'cloud-recorder'
+                  ? 'Speak clearly, then press Stop & Send or Stop & Edit...'
+                  : 'Speak now — words appear in the box below...'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                autoSendAfterVoiceRef.current = true;
+                toggleListening();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer keep-emerald"
+            >
+              Stop &amp; Send
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                autoSendAfterVoiceRef.current = false;
+                toggleListening();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer"
+            >
+              Stop &amp; Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                autoSendAfterVoiceRef.current = false;
+                stopListeningSession(true);
+              }}
+              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] text-[11px] font-medium cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Attachment Preview Tray */}
+      {attachments.length > 0 && (
+        <div className="px-3.5 py-2.5 bg-[var(--surface-secondary)] border-b border-[var(--border)] flex items-center gap-2.5 overflow-x-auto">
+          {attachments.map((att) => (
+            <div
+              key={att.id}
+              className="relative flex items-center gap-2 p-1.5 pe-6 rounded-xl bg-[var(--surface)] border border-[var(--border)] shrink-0"
+            >
+              {att.type === 'image' && att.previewUrl ? (
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  className="w-9 h-9 rounded-lg object-cover border border-[var(--border)]"
+                />
+              ) : (
+                <div className="w-9 h-9 rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center">
+                  <FileText className="w-4 h-4" />
+                </div>
+              )}
+              <div className="max-w-[130px]">
+                <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
+                  {att.name}
+                </p>
+                <p className="text-[10px] text-[var(--text-muted)]">
+                  {formatFileSize(att.size)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => removeAttachment(att.id)}
+                className="absolute top-1 end-1 p-0.5 rounded-full hover:bg-rose-500 hover:text-white text-[var(--text-muted)] cursor-pointer"
+                aria-label={`Remove ${att.name}`}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Textarea Form */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleSendMessage();
+        }}
+        className="p-3 space-y-2.5"
+      >
+        <textarea
+          ref={textareaRef}
+          rows={centered ? 2 : 1}
+          value={
+            isListening && interimTranscript
+              ? `${input}${input ? ' ' : ''}${interimTranscript}`
+              : input
+          }
+          onChange={(e) => {
+            setInput(e.target.value);
+            if (interimTranscript) setInterimTranscript('');
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleSendMessage();
+            }
+          }}
+          placeholder={t(
+            'hero.searchPlaceholder',
+            'Message PakLingo AI...'
+          )}
+          className="keep-custom w-full min-h-[42px] max-h-[160px] bg-transparent border-0 px-1 py-1 text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-none focus:ring-0 resize-none leading-relaxed"
+        />
+
+        {/* Composer Bottom Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isBusy}
+              title="Attach Document (PDF, TXT, CSV, MD)"
+              aria-label="Attach document"
+              className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              disabled={isBusy}
+              title="Attach Image (PNG, JPG, WebP)"
+              aria-label="Attach image"
+              className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <ImageIcon className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleListening}
+              disabled={isBusy || isTranscribingAudio}
+              title={isListening ? 'Stop Microphone' : 'Voice Input'}
+              aria-label={isListening ? 'Stop Microphone' : 'Start Microphone'}
+              className={`p-2 rounded-lg transition-colors cursor-pointer disabled:opacity-40 ${
+                isListening
+                  ? 'bg-rose-600 text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+              }`}
+            >
+              {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+
+            <select
+              value={speechLang}
+              onChange={(e) => setSpeechLang(e.target.value as LanguageCode)}
+              aria-label="Voice input language"
+              title={activeSpeechOption.supportNote}
+              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-[11px] font-medium text-[var(--text-secondary)] cursor-pointer max-w-[130px] truncate"
+            >
+              {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.nativeLabel} ({opt.label})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isBusy ? (
+              <button
+                type="button"
+                onClick={abortOngoingOperations}
+                className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                title={t('assistant.stopGenerating', 'Stop Generating Response')}
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>{t('assistant.stopBtn', 'Stop')}</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={(!input.trim() && attachments.length === 0) || isTranscribingAudio}
+                aria-label={t('common.send', 'Send Message')}
+                title={t('common.send', 'Send Message')}
+                className="h-8 w-8 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] disabled:opacity-35 text-[var(--button-primary-text)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ArrowUp className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+
   return (
     <div
-      className={`relative flex w-full max-w-full min-w-0 bg-[var(--surface)] border border-[var(--border)] shadow-sm overflow-hidden transition-colors ${
-        isFullscreen
-          ? 'fixed inset-0 z-50 h-dvh rounded-none'
-          : 'h-[calc(100dvh-7.75rem)] min-h-[540px] max-h-[calc(100dvh-7.75rem)] rounded-2xl'
+      className={`relative flex flex-col w-full h-full min-h-0 bg-[var(--background)] transition-colors ${
+        isFullscreen ? 'fixed inset-0 z-50 h-dvh' : ''
       }`}
       dir={isRTL ? 'rtl' : 'ltr'}
     >
@@ -1695,1057 +2202,590 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         aria-label="Upload document attachment"
       />
 
-      {/* Mobile Sidebar Backdrop */}
-      {isSidebarOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-2xs lg:hidden"
-          onClick={() => setIsSidebarOpen(false)}
-          aria-hidden="true"
-        />
+      {/* Subtle Secondary Chat Controls Bar */}
+      <div className="px-3 sm:px-6 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+          <span className="font-medium text-[var(--text-secondary)]">
+            {currentLanguage.flag} {currentLanguage.nativeName}
+          </span>
+          {onSelectLanguage && (
+            <select
+              value={selectedLanguage}
+              onChange={(e) => onSelectLanguage(e.target.value as LanguageCode)}
+              aria-label="Select AI response language"
+              className="px-2 py-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.nativeName} ({lang.name})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {(isSpeaking || isPaused) && (
+            <button
+              type="button"
+              onClick={handleStopMessageAudio}
+              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>{t('voice.stopSpeaking', 'Stop Speaking')}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setAutoReadAloud((prev) => !prev)}
+            className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              autoReadAloud
+                ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]'
+                : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+            title="Automatically read new AI responses aloud"
+          >
+            {autoReadAloud ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">
+              {autoReadAloud ? 'Auto-Read ON' : 'Auto-Read'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((prev) => !prev)}
+            className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] cursor-pointer"
+            title={isFullscreen ? 'Exit Full-Screen' : 'Full-Screen Chat'}
+            aria-label={isFullscreen ? 'Exit Full-Screen' : 'Full-Screen Chat'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Voice Notice Banner */}
+      {(voiceNotice || voiceStatusNote) && (
+        <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>{voiceStatusNote || voiceNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setVoiceStatusNote(null);
+              clearVoiceNotice();
+            }}
+            className="p-1 rounded hover:bg-amber-500/20 cursor-pointer"
+            aria-label="Dismiss voice notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
-      {/* CONVERSATIONS / CHAT HISTORY SIDEBAR (ChatGPT-Style) */}
-      <aside
-        aria-label="Chat Conversations Sidebar"
-        className={`${
-          isSidebarOpen
-            ? 'translate-x-0 w-64 sm:w-68 max-w-[82vw] border-e border-[var(--border)]'
-            : isRTL
-            ? 'translate-x-full lg:w-0 border-e-0'
-            : '-translate-x-full lg:w-0 border-e-0'
-        } fixed lg:static inset-y-0 ${
-          isRTL ? 'right-0' : 'left-0'
-        } z-40 lg:z-10 bg-[var(--surface-secondary)] flex flex-col shrink-0 transition-all duration-200 overflow-hidden`}
-      >
-        {/* Sidebar Top: Prominent + New Chat Button */}
-        <div className="p-3.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
-          <button
-            id="new-chat-sidebar-btn"
-            type="button"
-            onClick={handleStartNewChat}
-            title={t(
-              'assistant.newChatTooltip',
-              'Start a completely fresh conversation (resets context & attachments)'
-            )}
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs font-bold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer active:scale-[0.99]"
-          >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
-            <span>{t('assistant.newChat', '+ New Chat')}</span>
-          </button>
+      {/* NEW CHAT CENTERED WELCOME SCREEN vs ACTIVE CONVERSATION STREAM */}
+      {!hasUserMessages && !isLoading ? (
+        <div className="flex-1 overflow-y-auto px-4 py-8 flex flex-col items-center justify-center">
+          <div className="w-full max-w-2xl mx-auto flex flex-col items-center text-center space-y-5">
+            <PakLingoMark size="lg" />
 
-          <button
-            type="button"
-            onClick={() => setIsSidebarOpen(false)}
-            title={t('assistant.closeSidebar', 'Hide chat history sidebar')}
-            aria-label="Hide chat history sidebar"
-            className="p-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-          >
-            <PanelLeftClose className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Sidebar Conversation List */}
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5">
-          {/* Active Fresh Chat Indicator when not yet saved */}
-          {!hasUserMessages && (
-            <div className="px-3 py-2.5 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] flex items-center justify-between gap-2 text-xs font-semibold">
-              <div className="flex items-center gap-2 min-w-0">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{t('assistant.freshChatActive', 'New Chat (Fresh Context)')}</span>
-              </div>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--surface)] font-bold">
-                Active
-              </span>
-            </div>
-          )}
-
-          <div className="px-2 pt-2 pb-1 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
-            <span className="flex items-center gap-1.5">
-              <Clock className="w-3 h-3" />
-              <span>{t('assistant.recentChats', 'Previous Conversations')}</span>
-            </span>
-            <span>{savedConversations.length}</span>
-          </div>
-
-          {savedConversations.length === 0 ? (
-            <div className="px-3 py-8 text-center space-y-1.5">
-              <MessageSquare className="w-6 h-6 text-[var(--text-muted)] mx-auto opacity-45" />
-              <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                {t('assistant.noSavedChats', 'No previous chats yet')}
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                {t(
-                  'assistant.noSavedChatsDesc',
-                  'Each conversation is saved separately with its own unique ID so you can reopen it anytime.'
-                )}
+            <div className="space-y-1.5">
+              <h2 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight text-balance">
+                How can I help you today?
+              </h2>
+              <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
+                Your intelligent assistant for learning, information and everyday tasks.
               </p>
             </div>
-          ) : (
-            savedConversations.map((conv) => {
-              const isSelected = conv.id === activeConversationId;
-              const turnCount = Array.isArray(conv.messages)
-                ? conv.messages.filter(
-                    (m) => m.id !== 'welcome' && !m.id.startsWith('welcome_')
-                  ).length
-                : 0;
 
-              return (
-                <div
-                  key={conv.id}
-                  onClick={() => handleSelectConversation(conv.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handleSelectConversation(conv.id);
-                    }
-                  }}
-                  className={`group px-3 py-2.5 rounded-xl border transition-all flex items-start justify-between gap-2 cursor-pointer ${
-                    isSelected
-                      ? 'bg-[var(--surface)] border-[var(--accent)] shadow-2xs'
-                      : 'bg-transparent border-transparent hover:bg-[var(--surface)] hover:border-[var(--border)]'
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <MessageSquare
-                      className={`w-4 h-4 mt-0.5 shrink-0 ${
-                        isSelected ? 'text-[var(--accent-text)]' : 'text-[var(--text-muted)]'
-                      }`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={`text-xs truncate ${
-                          isSelected
-                            ? 'font-bold text-[var(--text-primary)]'
-                            : 'font-medium text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {conv.title}
-                      </p>
-                      {conv.subtitle && (
-                        <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                          {conv.subtitle}
-                        </p>
-                      )}
-                      <div className="flex items-center gap-2 mt-1 text-[10px] text-[var(--text-muted)]">
-                        <span className="uppercase font-semibold">{conv.language}</span>
-                        {turnCount > 0 && <span>• {turnCount} msgs</span>}
-                      </div>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={(e) => handleDeleteConversation(conv.id, e)}
-                    title={t('history.delete', 'Delete conversation')}
-                    aria-label={`Delete conversation ${conv.title}`}
-                    className="p-1.5 rounded-lg opacity-70 sm:opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 text-[var(--text-muted)] hover:text-rose-600 transition-all cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </aside>
-
-      {/* MAIN CHAT COLUMN */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* 1. TOP ASSISTANT HEADER */}
-        <div className="px-4 py-3 border-b border-[var(--border)] bg-[var(--surface-secondary)] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {/* Toggle Sidebar Button */}
-            <button
-              type="button"
-              onClick={() => setIsSidebarOpen((prev) => !prev)}
-              title={
-                isSidebarOpen
-                  ? t('assistant.hideHistory', 'Hide chat history sidebar')
-                  : t('assistant.showHistory', 'Open chat history & previous conversations')
-              }
-              aria-label="Toggle chat history sidebar"
-              className="px-2.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-primary)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <PanelLeftOpen className="w-4 h-4 text-[var(--accent-text)]" />
-              <span className="hidden sm:inline">{t('assistant.chats', 'Chats')}</span>
-              {savedConversations.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] text-[10px] font-bold">
-                  {savedConversations.length}
-                </span>
-              )}
-            </button>
-
-            {/* Primary + New Chat Button in Header */}
-            <button
-              id="new-chat-header-btn"
-              type="button"
-              onClick={handleStartNewChat}
-              title={t(
-                'assistant.newChatTooltip',
-                'Start a completely fresh conversation (resets context & attachments)'
-              )}
-              aria-label="Start a New Chat"
-              className="h-9 px-3.5 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0"
-            >
-              <Plus className="w-4 h-4 stroke-[2.5]" />
-              <span>{t('assistant.newChat', 'New Chat')}</span>
-            </button>
-
-            <div className="hidden md:flex items-center gap-2.5 min-w-0 pl-1">
-              <PakLingoMark size="sm" />
-              <div className="min-w-0">
+            {error && (
+              <div className="w-full p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-between gap-3 text-start">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate max-w-[240px]">
-                    {activeConversationMeta?.title ||
-                      t('module.chat.title', 'PakLingo AI Multimodal Assistant')}
-                  </h2>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] font-bold shrink-0">
-                    {currentLanguage.flag} {currentLanguage.nativeName}
-                  </span>
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{error}</span>
                 </div>
-                <p className="text-[10px] text-[var(--text-muted)] flex items-center gap-1.5 mt-0.5 truncate">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 keep-emerald shrink-0" />
-                  <span>
-                    {hasUserMessages
-                      ? `Active Session • ${
-                          messages.filter(
-                            (m) => m.id !== 'welcome' && !m.id.startsWith('welcome_')
-                          ).length
-                        } messages`
-                      : t('assistant.freshSessionReady', 'Fresh Conversation • Isolated Context')}
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Header Right Controls: Response Language, Auto-Read, Global Stop Speaking, Full-Screen */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
-            {onSelectLanguage && (
-              <div className="flex items-center gap-1.5 bg-[var(--surface)] border border-[var(--border)] rounded-xl px-2.5 py-1.5 min-w-0 max-w-full">
-                <Globe2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                <select
-                  value={selectedLanguage}
-                  onChange={(e) => onSelectLanguage(e.target.value as LanguageCode)}
-                  aria-label="Select AI Assistant Response Language"
-                  className="bg-transparent text-xs font-semibold text-[var(--text-primary)] focus:outline-none cursor-pointer max-w-[160px] sm:max-w-none truncate"
-                >
-                  {SUPPORTED_LANGUAGES.map((lang) => (
-                    <option
-                      key={lang.code}
-                      value={lang.code}
-                      className="bg-[var(--surface)] text-[var(--text-primary)]"
-                    >
-                      {lang.nativeName} ({lang.name})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {(isSpeaking || isPaused) && (
-              <button
-                type="button"
-                onClick={handleStopMessageAudio}
-                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
-                title="Stop Speaking Immediately"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-                <span>{t('voice.stopSpeaking', 'Stop Speaking')}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setAutoReadAloud((prev) => !prev)}
-              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-                autoReadAloud
-                  ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]'
-                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-              title="Automatically read new AI responses aloud"
-            >
-              {autoReadAloud ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              <span className="hidden xl:inline">
-                {autoReadAloud ? 'Auto-Read: ON' : 'Auto-Read: OFF'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsFullscreen((prev) => !prev)}
-              className="px-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title={isFullscreen ? 'Exit Full-Screen' : 'Full-Screen Chat'}
-            >
-              {isFullscreen ? (
-                <Minimize2 className="w-3.5 h-3.5" />
-              ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
-              )}
-              <span className="hidden xl:inline">
-                {isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* 2. VOICE ENGINE NOTICE BANNER (IF ANY) */}
-        {(voiceNotice || voiceStatusNote) && (
-          <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>{voiceStatusNote || voiceNotice}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setVoiceStatusNote(null);
-                clearVoiceNotice();
-              }}
-              className="p-1 rounded-lg hover:bg-amber-500/20 text-amber-700 dark:text-amber-200 cursor-pointer"
-              aria-label="Dismiss voice notice"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* 3. CONVERSATION MESSAGE STREAM */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
-          {messages.map((m, idx) => {
-          const isUser = m.sender === 'user';
-          const isThisMessageActive = speakingMessageId === m.id && (isSpeaking || isPaused || isLoadingAudio);
-          const isThisMessageRegenerating = regeneratingId === m.id;
-          const isThisMessageResending = resendingId === m.id;
-          const canRegenerate =
-            !isUser && m.id !== 'welcome' && !m.id.startsWith('welcome_') && idx > 0;
-          const msgIsRTL = isMessageContentRTL(m.text, selectedLanguage);
-          const detectedMsgLang = detectSpeechLanguage(m.text, selectedLanguage);
-          const detectedLangLabel =
-            LANGUAGE_BADGE_LABELS[detectedMsgLang] || detectedMsgLang.toUpperCase();
-
-          return (
-            <div
-              key={m.id}
-              className={`flex gap-3 max-w-[95%] sm:max-w-[88%] ${
-                isUser
-                  ? isRTL
-                    ? 'mr-auto flex-row-reverse'
-                    : 'ml-auto flex-row-reverse'
-                  : isRTL
-                  ? 'ml-auto'
-                  : 'mr-auto'
-              }`}
-            >
-              {/* Avatar */}
-              {isUser ? (
-                <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-xs font-bold shadow-2xs mt-0.5 bg-[var(--button-primary-bg)] text-[var(--button-primary-text)]">
-                  <User className="w-4 h-4" />
-                </div>
-              ) : (
-                <PakLingoMark size="sm" className="mt-0.5" />
-              )}
-
-              {/* Message Card */}
-              <div
-                className={`flex-1 min-w-0 rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 text-xs sm:text-sm shadow-2xs transition-colors ${
-                  isUser
-                    ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] rounded-tr-xs'
-                    : 'bg-[var(--surface-secondary)] text-[var(--text-primary)] border border-[var(--border)] rounded-tl-xs'
-                }`}
-              >
-                {/* Assistant Message Header Strip (Language & Active Audio Indicator) */}
-                {!isUser && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2.5 border-b border-[var(--border)] text-[11px]">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-[var(--accent-text)]">PakLingo AI</span>
-                      <span className="px-2 py-0.5 rounded-md bg-[var(--surface)] border border-[var(--border)] text-[10px] font-semibold text-[var(--text-secondary)]">
-                        🌍 {detectedLangLabel}
-                      </span>
-                    </div>
-
-                    {isThisMessageActive && (
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold keep-emerald">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping keep-emerald" />
-                        <span>
-                          {isLoadingAudio
-                            ? `Preparing ${detectedLangLabel} voice...`
-                            : isPaused
-                            ? `Paused (${detectedLangLabel})`
-                            : `Speaking in ${detectedLangLabel}`}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Render any Attached Images or Documents inside the Message Bubble */}
-                {m.attachments && m.attachments.length > 0 && (
-                  <div className="mb-3 flex flex-wrap gap-2">
-                    {m.attachments.map((att) =>
-                      att.type === 'image' && (att.previewUrl || att.dataBase64) ? (
-                        <div
-                          key={att.id}
-                          className="relative group rounded-xl overflow-hidden border border-white/20 bg-black/10 max-w-[220px]"
-                        >
-                          <img
-                            src={att.previewUrl || att.dataBase64}
-                            alt={att.name}
-                            className="max-h-44 w-auto object-cover cursor-pointer hover:opacity-95 transition-opacity"
-                            onClick={() =>
-                              setLightboxImage({
-                                url: (att.previewUrl || att.dataBase64) as string,
-                                name: att.name,
-                              })
-                            }
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setLightboxImage({
-                                url: (att.previewUrl || att.dataBase64) as string,
-                                name: att.name,
-                              })
-                            }
-                            className="absolute bottom-1.5 right-1.5 px-2 py-1 rounded-lg bg-black/70 text-white text-[10px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          >
-                            <Eye className="w-3 h-3" />
-                            <span>View</span>
-                          </button>
-                        </div>
-                      ) : (
-                        <div
-                          key={att.id}
-                          className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs ${
-                            isUser
-                              ? 'bg-black/15 border-current/20 text-[var(--button-primary-text)]'
-                              : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-primary)]'
-                          }`}
-                        >
-                          <FileText className="w-4 h-4 shrink-0" />
-                          <div className="min-w-0">
-                            <p className="font-semibold truncate max-w-[180px]">{att.name}</p>
-                            <p className="text-[10px] opacity-75">{formatFileSize(att.size)}</p>
-                          </div>
-                        </div>
-                      )
-                    )}
-                  </div>
-                )}
-
-                {/* Message Text Content with Per-Message RTL/LTR Direction & Rich Formatting */}
-                <div
-                  dir={msgIsRTL ? 'rtl' : 'ltr'}
-                  className={`${msgIsRTL ? 'text-right leading-[1.95]' : 'text-left leading-relaxed'} break-words overflow-hidden`}
-                >
-                  {isUser ? (
-                    <p className="whitespace-pre-wrap break-words font-medium">{m.text}</p>
-                  ) : (
-                    <div className="space-y-2.5">
-                      <FormattedMarkdown content={m.text} isRTL={msgIsRTL} />
-                    </div>
-                  )}
-
-                  {/* Smart Visual Explanation Card & Educational Resources */}
-                  {!isUser && visibleVisuals[m.id] && (
-                    <div className="mt-4 pt-3 border-t border-[var(--border)] space-y-4">
-                      <SmartVisualCard
-                        title={m.text.slice(0, 45).replace(/[#*`_]/g, '').trim()}
-                        prompt={
-                          (messages[idx - 1]?.text && messages[idx - 1].sender === 'user')
-                            ? messages[idx - 1].text
-                            : m.text.slice(0, 180).replace(/[#*`_]/g, '').trim()
-                        }
-                        category="general"
-                        language={selectedLanguage}
-                        initialAspectRatio="4:3"
-                        autoGenerate={true}
-                      />
-
-                      <EducationalYouTubeSection
-                        topic={
-                          (messages[idx - 1]?.text && messages[idx - 1].sender === 'user')
-                            ? messages[idx - 1].text.slice(0, 60).replace(/[?.,!]/g, '').trim()
-                            : m.text.slice(0, 60).replace(/[?.,!]/g, '').trim()
-                        }
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Message Action Footer */}
-                <div
-                  className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] ${
-                    isUser
-                      ? 'border-current/20 text-[var(--button-primary-text)] opacity-90'
-                      : 'border-[var(--border)] text-[var(--text-muted)]'
-                  }`}
-                >
-                  <span>{m.timestamp}</span>
-
-                  {/* USER MESSAGE CONTROLS: Resend & Copy */}
-                  {isUser ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleResendUserMessage(m)}
-                        disabled={isBusy}
-                        className="px-2.5 py-1 rounded-lg bg-black/15 hover:bg-black/25 text-[var(--button-primary-text)] font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                        title={t('assistant.resend', 'Resend this message')}
-                      >
-                        <CornerUpRight
-                          className={`w-3.5 h-3.5 ${isThisMessageResending ? 'animate-bounce' : ''}`}
-                        />
-                        <span>
-                          {isThisMessageResending
-                            ? t('assistant.resending', 'Resending...')
-                            : t('assistant.resend', 'Resend')}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(m.text, m.id)}
-                        className="px-2 py-1 rounded-lg bg-black/15 hover:bg-black/25 text-[var(--button-primary-text)] font-semibold flex items-center gap-1 transition-all cursor-pointer"
-                        title={t('translator.copy', 'Copy message')}
-                      >
-                        {copiedId === m.id ? (
-                          <>
-                            <Check className="w-3 h-3" />
-                            <span>{t('common.copied', 'Copied')}</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span>{t('common.copy', 'Copy')}</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  ) : (
-                    /* ASSISTANT MESSAGE CONTROLS: Listen, Pause/Resume, Stop, Replay, Regenerate, Copy */
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {/* 🔊 Listen / Read Aloud Button */}
-                      {!isThisMessageActive && (
-                        <button
-                          type="button"
-                          onClick={() => handleListenMessage(m)}
-                          className="px-2.5 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--accent-subtle)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] border border-[var(--border)] font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
-                          title={`Listen in ${detectedLangLabel}`}
-                        >
-                          <Volume2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                          <span>{t('translator.listen', 'Listen')}</span>
-                        </button>
-                      )}
-
-                      {/* ⏸️ Pause / ▶️ Resume Button (Visible when this message is active) */}
-                      {isThisMessageActive && (
-                        <button
-                          type="button"
-                          onClick={() => (isPaused ? resumeSpeaking() : pauseSpeaking())}
-                          disabled={isLoadingAudio}
-                          className="px-2.5 py-1 rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40"
-                          title={isPaused ? 'Resume Audio' : 'Pause Audio'}
-                        >
-                          {isPaused ? (
-                            <>
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              <span>Resume</span>
-                            </>
-                          ) : (
-                            <>
-                              <Pause className="w-3.5 h-3.5 fill-current" />
-                              <span>Pause</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-
-                      {/* ⏹️ Stop Speaking Button (Visible when this message is active) */}
-                      {isThisMessageActive && (
-                        <button
-                          type="button"
-                          onClick={handleStopMessageAudio}
-                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-                          title="Stop Speaking"
-                        >
-                          <Square className="w-3 h-3 fill-current" />
-                          <span>{t('voice.stopSpeaking', 'Stop')}</span>
-                        </button>
-                      )}
-
-                      {/* 🔁 Replay Answer Button */}
-                      <button
-                        type="button"
-                        onClick={() => handleReplayMessage(m)}
-                        className="px-2.5 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] border border-[var(--border)] font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
-                        title="Replay Answer from Beginning"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>{t('voice.replay', 'Replay')}</span>
-                      </button>
-
-                      {/* 🔁 Regenerate Response Button */}
-                      {canRegenerate && (
-                        <button
-                          type="button"
-                          onClick={() => handleRegenerateResponse(m.id)}
-                          disabled={isBusy}
-                          className="px-2.5 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] border border-[var(--border)] font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                          title={t('assistant.regenerate', 'Regenerate Response')}
-                        >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 ${isThisMessageRegenerating ? 'animate-spin' : ''}`}
-                          />
-                          <span>
-                            {isThisMessageRegenerating
-                              ? t('assistant.regenerating', 'Regenerating...')
-                              : t('assistant.regenerate', 'Regenerate')}
-                          </span>
-                        </button>
-                      )}
-
-                      {/* 📋 Copy Button */}
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(m.text, m.id)}
-                        className="px-2.5 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] border border-[var(--border)] font-semibold flex items-center gap-1 transition-all cursor-pointer"
-                        title={t('translator.copy', 'Copy text')}
-                      >
-                        {copiedId === m.id ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-500 keep-emerald" />
-                            <span className="text-emerald-600 dark:text-emerald-400 keep-emerald">
-                              {t('common.copied', 'Copied')}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>{t('common.copy', 'Copy')}</span>
-                          </>
-                        )}
-                      </button>
-
-                      {/* 🎨 Visual Concept Generator Button */}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setVisibleVisuals((prev) => ({
-                            ...prev,
-                            [m.id]: !prev[m.id],
-                          }))
-                        }
-                        className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-                          visibleVisuals[m.id]
-                            ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
-                            : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-emerald-600 border-[var(--border)]'
-                        }`}
-                        title="Generate or View Visual Concept"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>
-                          {visibleVisuals[m.id]
-                            ? t('visual.hideVisual', 'Hide Visual')
-                            : t('visual.viewVisual', 'Visual Concept')}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-
-        {/* Interactive Starter Cards Grid on Fresh Chat so there is never an empty blank space */}
-        {!hasUserMessages && !isLoading && (
-          <div className="pt-1">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                <span>{t('hero.tryPrompt', 'Popular Instant Starters')}</span>
-              </span>
-              <span className="text-[11px] text-[var(--text-muted)]">
-                Click any topic to start chatting in {currentLanguage.nativeName}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {samplePrompts.map((p, idx) => (
                 <button
-                  key={idx}
                   type="button"
-                  onClick={() => handleSendMessage(p.prompt)}
-                  disabled={isBusy}
-                  className="p-3 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] hover:border-[var(--accent-border)] text-start transition-all cursor-pointer group flex items-start justify-between gap-2.5 shadow-2xs disabled:opacity-40"
+                  onClick={() => setError(null)}
+                  aria-label="Dismiss error"
+                  className="p-1 rounded hover:bg-rose-500/20 cursor-pointer"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-text)] transition-colors">
-                      {p.label}
-                    </div>
-                    <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2 mt-0.5 leading-snug">
-                      {p.prompt}
-                    </p>
-                  </div>
-                  <div className="w-7 h-7 rounded-lg bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center shrink-0 text-[var(--accent-text)] group-hover:bg-[var(--button-primary-bg)] group-hover:text-[var(--button-primary-text)] transition-colors">
-                    <Send className={`w-3.5 h-3.5 ${isRTL ? 'rotate-180' : ''}`} />
-                  </div>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {isTranscribingAudio && (
+              <div className="w-full p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center justify-center gap-2">
+                <RefreshCw className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
+                <span>Transcribing your audio...</span>
+              </div>
+            )}
+
+            {renderComposerCard(true)}
+
+            {/* 5 Suggestion Chips */}
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {suggestionChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={chip.action}
+                  className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-border)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  {chip.label}
                 </button>
               ))}
             </div>
           </div>
-        )}
+        </div>
+      ) : (
+        <>
+          {/* Scrollable Message Stream */}
+          <div className="flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-6">
+            <div className="max-w-3xl mx-auto w-full space-y-6">
+              {messages
+                .filter((m) => m.id !== 'welcome' && !m.id.startsWith('welcome_'))
+                .map((m, idx, visibleMessages) => {
+                  const isUser = m.sender === 'user';
+                  const isThisMessageActive =
+                    speakingMessageId === m.id && (isSpeaking || isPaused || isLoadingAudio);
+                  const isThisMessageRegenerating = regeneratingId === m.id;
+                  const isThisMessageResending = resendingId === m.id;
+                  const canRegenerate = !isUser && idx > 0;
+                  const msgIsRTL = isMessageContentRTL(m.text, selectedLanguage);
+                  const detectedMsgLang = detectSpeechLanguage(m.text, selectedLanguage);
+                  const detectedLangLabel =
+                    LANGUAGE_BADGE_LABELS[detectedMsgLang] || detectedMsgLang.toUpperCase();
+                  const feedback = feedbackByMsgId[m.id] || null;
+                  const isSavedToLib = Boolean(savedToLibraryIds[m.id]);
 
-        {/* ⏳ Loading Indicator */}
-        {isLoading && !regeneratingId && (
-          <div className="flex gap-3 max-w-[80%]">
-            <div className="w-8 h-8 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] flex items-center justify-center shrink-0">
-              <Bot className="w-4 h-4 animate-pulse" />
-            </div>
-            <div className="px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center gap-2.5 shadow-2xs">
-              <RefreshCw className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
-              <span className="font-medium">
-                {t('common.loading', 'Generating response in {lang}...', {
-                  lang: currentLanguage.name,
+                  if (isUser) {
+                    return (
+                      <div key={m.id} className="flex justify-end">
+                        <div className="max-w-[85%] sm:max-w-[78%] space-y-1.5">
+                          <div className="rounded-2xl rounded-te-sm px-4 py-3 bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-sm shadow-2xs">
+                            {m.attachments && m.attachments.length > 0 && (
+                              <div className="mb-2.5 flex flex-wrap gap-2">
+                                {m.attachments.map((att) =>
+                                  att.type === 'image' && (att.previewUrl || att.dataBase64) ? (
+                                    <div
+                                      key={att.id}
+                                      className="relative group rounded-xl overflow-hidden border border-white/20 bg-black/10 max-w-[200px]"
+                                    >
+                                      <img
+                                        src={att.previewUrl || att.dataBase64}
+                                        alt={att.name}
+                                        className="max-h-40 w-auto object-cover cursor-pointer"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            url: (att.previewUrl || att.dataBase64) as string,
+                                            name: att.name,
+                                          })
+                                        }
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setLightboxImage({
+                                            url: (att.previewUrl || att.dataBase64) as string,
+                                            name: att.name,
+                                          })
+                                        }
+                                        className="absolute bottom-1.5 end-1.5 p-1 rounded bg-black/70 text-white opacity-0 group-hover:opacity-100 cursor-pointer"
+                                        aria-label="Preview image"
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <div
+                                      key={att.id}
+                                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-black/15 text-xs"
+                                    >
+                                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate max-w-[160px] font-medium">
+                                        {att.name}
+                                      </span>
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                            )}
+
+                            <div dir={msgIsRTL ? 'rtl' : 'ltr'}>
+                              {editingMsgId === m.id ? (
+                                <div className="space-y-2">
+                                  <textarea
+                                    value={editingText}
+                                    onChange={(e) => setEditingText(e.target.value)}
+                                    rows={2}
+                                    className="keep-custom w-full rounded-lg bg-black/20 border border-white/25 px-3 py-2 text-xs text-[var(--button-primary-text)] focus:outline-none resize-none"
+                                  />
+                                  <div className="flex items-center justify-end gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingMsgId(null);
+                                        setEditingText('');
+                                      }}
+                                      className="px-2.5 py-1 rounded bg-black/15 text-xs font-medium cursor-pointer"
+                                    >
+                                      {t('common.cancel', 'Cancel')}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditAndResend(m.id)}
+                                      disabled={!editingText.trim() || isBusy}
+                                      className="px-3 py-1 rounded bg-white text-neutral-900 text-xs font-semibold cursor-pointer disabled:opacity-40"
+                                    >
+                                      {t('assistant.saveAndSend', 'Save & Send')}
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="whitespace-pre-wrap break-words leading-relaxed">
+                                  {m.text}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 text-[11px] text-[var(--text-muted)] px-1">
+                            <span>{m.timestamp}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingMsgId(m.id);
+                                setEditingText(m.text);
+                              }}
+                              disabled={isBusy}
+                              className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>{t('common.edit', 'Edit')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleResendUserMessage(m)}
+                              disabled={isBusy}
+                              className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-40"
+                            >
+                              <CornerUpRight
+                                className={`w-3 h-3 ${isThisMessageResending ? 'animate-bounce' : ''}`}
+                              />
+                              <span>{t('assistant.resend', 'Resend')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(m.text, m.id)}
+                              className="inline-flex items-center gap-1 hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              {copiedId === m.id ? (
+                                <Check className="w-3 h-3 text-emerald-500 keep-emerald" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div key={m.id} className="flex items-start gap-3 sm:gap-4">
+                      <PakLingoMark size="sm" className="mt-0.5 shrink-0" />
+
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-semibold text-[var(--text-primary)]">
+                            PakLingo AI
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            {detectedLangLabel} • {m.timestamp}
+                          </span>
+                          {isThisMessageActive && (
+                            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 keep-emerald">
+                              {isLoadingAudio
+                                ? 'Preparing voice...'
+                                : isPaused
+                                ? 'Paused'
+                                : 'Speaking'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div
+                          dir={msgIsRTL ? 'rtl' : 'ltr'}
+                          className={`${
+                            msgIsRTL ? 'text-right leading-[1.95]' : 'text-left leading-relaxed'
+                          } text-sm text-[var(--text-primary)] break-words overflow-hidden`}
+                        >
+                          <FormattedMarkdown content={m.text} isRTL={msgIsRTL} />
+
+                          {visibleVisuals[m.id] && (
+                            <div className="mt-4 pt-3 border-t border-[var(--border)] space-y-4">
+                              <SmartVisualCard
+                                title={m.text.slice(0, 45).replace(/[#*`_]/g, '').trim()}
+                                prompt={
+                                  visibleMessages[idx - 1]?.sender === 'user'
+                                    ? visibleMessages[idx - 1].text
+                                    : m.text.slice(0, 180).replace(/[#*`_]/g, '').trim()
+                                }
+                                category="general"
+                                language={selectedLanguage}
+                                initialAspectRatio="4:3"
+                                autoGenerate={true}
+                              />
+                              <EducationalYouTubeSection
+                                topic={
+                                  visibleMessages[idx - 1]?.sender === 'user'
+                                    ? visibleMessages[idx - 1].text
+                                        .slice(0, 60)
+                                        .replace(/[?.,!]/g, '')
+                                        .trim()
+                                    : m.text.slice(0, 60).replace(/[?.,!]/g, '').trim()
+                                }
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* AI Response Actions */}
+                        <div className="flex flex-wrap items-center gap-1 pt-1 text-[11px] text-[var(--text-muted)]">
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(m.text, m.id)}
+                            className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            title={t('translator.copy', 'Copy response')}
+                          >
+                            {copiedId === m.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-500 keep-emerald" />
+                                <span>{t('common.copied', 'Copied')}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>{t('common.copy', 'Copy')}</span>
+                              </>
+                            )}
+                          </button>
+
+                          {canRegenerate && (
+                            <button
+                              type="button"
+                              onClick={() => handleRegenerateResponse(m.id)}
+                              disabled={isBusy}
+                              className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                              title={t('assistant.regenerate', 'Regenerate response')}
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${
+                                  isThisMessageRegenerating ? 'animate-spin' : ''
+                                }`}
+                              />
+                              <span>
+                                {isThisMessageRegenerating
+                                  ? t('assistant.regenerating', 'Regenerating...')
+                                  : t('assistant.regenerate', 'Regenerate')}
+                              </span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFeedbackByMsgId((prev) => ({
+                                ...prev,
+                                [m.id]: prev[m.id] === 'up' ? null : 'up',
+                              }))
+                            }
+                            className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
+                              feedback === 'up'
+                                ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 keep-emerald'
+                                : 'hover:text-[var(--text-primary)]'
+                            }`}
+                            title="Helpful"
+                            aria-label="Mark response helpful"
+                          >
+                            <ThumbsUp className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFeedbackByMsgId((prev) => ({
+                                ...prev,
+                                [m.id]: prev[m.id] === 'down' ? null : 'down',
+                              }))
+                            }
+                            className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
+                              feedback === 'down'
+                                ? 'text-rose-600 dark:text-rose-400 bg-rose-500/10'
+                                : 'hover:text-[var(--text-primary)]'
+                            }`}
+                            title="Not helpful"
+                            aria-label="Mark response not helpful"
+                          >
+                            <ThumbsDown className="w-3.5 h-3.5" />
+                          </button>
+
+                          {!isThisMessageActive ? (
+                            <button
+                              type="button"
+                              onClick={() => handleListenMessage(m)}
+                              className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              title={`Listen in ${detectedLangLabel}`}
+                            >
+                              <Volume2 className="w-3.5 h-3.5" />
+                              <span>{t('translator.listen', 'Listen')}</span>
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => (isPaused ? resumeSpeaking() : pauseSpeaking())}
+                                disabled={isLoadingAudio}
+                                className="px-2 py-1 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-text)] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {isPaused ? (
+                                  <Play className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Pause className="w-3.5 h-3.5" />
+                                )}
+                                <span>{isPaused ? 'Resume' : 'Pause'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleStopMessageAudio}
+                                className="px-2 py-1 rounded-md bg-rose-600 text-white inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Square className="w-3 h-3 fill-current" />
+                                <span>Stop</span>
+                              </button>
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleReplayMessage(m)}
+                            className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                            title="Replay audio"
+                            aria-label="Replay audio"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleSaveResponseToLibrary(m, idx)}
+                            disabled={isSavedToLib}
+                            className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
+                            title={isSavedToLib ? 'Saved to Library' : 'Save to Library'}
+                          >
+                            {isSavedToLib ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-500 keep-emerald" />
+                                <span>Saved</span>
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="w-3.5 h-3.5" />
+                                <span>Save</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVisibleVisuals((prev) => ({
+                                ...prev,
+                                [m.id]: !prev[m.id],
+                              }))
+                            }
+                            className={`px-2 py-1 rounded-md inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                              visibleVisuals[m.id]
+                                ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium'
+                                : 'hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>
+                              {visibleVisuals[m.id]
+                                ? t('visual.hideVisual', 'Hide Visual')
+                                : t('visual.viewVisual', 'Visual')}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
                 })}
-              </span>
-            </div>
-          </div>
-        )}
 
-        {/* Audio Transcription Loading Indicator */}
-        {isTranscribingAudio && (
-          <div className="flex gap-3 max-w-[80%]">
-            <div className="w-8 h-8 rounded-full bg-rose-500/15 text-rose-600 border border-rose-500/30 flex items-center justify-center shrink-0">
-              <Mic className="w-4 h-4 animate-pulse" />
-            </div>
-            <div className="px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center gap-2.5">
-              <RefreshCw className="w-4 h-4 animate-spin text-rose-500" />
-              <span className="font-medium">
-                Transcribing your spoken {activeSpeechOption.label} audio into editable text...
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* Error Banner */}
-        {error && (
-          <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              className="p-1 rounded-lg hover:bg-rose-500/20 cursor-pointer"
-              aria-label="Dismiss error"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        <div ref={messagesEndRef} />
-      </div>
-
-      {/* 4. QUICK SUGGESTION CHIPS */}
-      {messages.length <= 2 && !isListening && (
-        <div className="px-4 py-2.5 bg-[var(--surface-secondary)] border-t border-[var(--border)] flex items-center gap-2 overflow-x-auto no-scrollbar">
-          <span className="text-[11px] text-[var(--text-muted)] shrink-0 font-semibold flex items-center gap-1">
-            <Sparkles className="w-3 h-3 text-[var(--accent-text)]" />
-            {t('hero.tryPrompt', 'Try asking:')}
-          </span>
-          {samplePrompts.map((p, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => handleSendMessage(p.prompt)}
-              disabled={isBusy}
-              className="px-3 py-1 rounded-full bg-[var(--surface)] hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] hover:text-[var(--accent-text)] border border-[var(--border)] text-[11px] font-medium text-[var(--text-secondary)] shrink-0 transition-all cursor-pointer disabled:opacity-40"
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* 5. ACTIVE LISTENING INDICATOR BANNER (WHEN MICROPHONE IS ON) */}
-      {isListening && (
-        <div className="px-4 py-3 bg-rose-500/10 border-t border-rose-500/30 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative flex items-center justify-center w-9 h-9 rounded-full bg-rose-600 text-white shrink-0 shadow-sm">
-              <span className="absolute inset-0 rounded-full bg-rose-500 animate-ping opacity-40" />
-              <Mic className="w-4 h-4 relative z-10" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-rose-600 dark:text-rose-400">
-                  Listening ({activeSpeechOption.nativeLabel} / {activeSpeechOption.label})
-                </span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-700 dark:text-rose-300 font-semibold">
-                  {Math.floor(listeningSeconds / 60)}:
-                  {String(listeningSeconds % 60).padStart(2, '0')}
-                </span>
-                <div className="flex items-end gap-0.5 h-3.5" aria-hidden="true">
-                  <span className="w-1 h-2 bg-rose-500 rounded-full animate-bounce" />
-                  <span className="w-1 h-3.5 bg-rose-500 rounded-full animate-pulse" />
-                  <span className="w-1 h-2.5 bg-rose-500 rounded-full animate-bounce" />
-                  <span className="w-1 h-3 bg-rose-500 rounded-full animate-pulse" />
-                </div>
-              </div>
-              <p className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                {interimTranscript
-                  ? `"${interimTranscript}"`
-                  : voiceModeUsed === 'cloud-recorder'
-                  ? 'Speak clearly into your microphone, then click Finish & Transcribe...'
-                  : 'Speak now — your words appear directly in the editable box below...'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                autoSendAfterVoiceRef.current = true;
-                toggleListening();
-              }}
-              className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer keep-emerald"
-              title="Finish speaking, transcribe, and send immediately"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>Stop &amp; Send</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                autoSendAfterVoiceRef.current = false;
-                toggleListening();
-              }}
-              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all cursor-pointer"
-              title="Stop speaking and keep text in input box to edit"
-            >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              <span>Stop &amp; Edit</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                autoSendAfterVoiceRef.current = false;
-                stopListeningSession(true);
-              }}
-              className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-semibold flex items-center gap-1 transition-all cursor-pointer"
-              title="Cancel voice input"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Cancel</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 6. ATTACHMENT PREVIEW TRAY (IMAGES & FILES) */}
-      {attachments.length > 0 && (
-        <div className="px-4 py-2.5 bg-[var(--surface-secondary)] border-t border-[var(--border)] flex items-center gap-3 overflow-x-auto">
-          {attachments.map((att) => (
-            <div
-              key={att.id}
-              className="relative group flex items-center gap-2.5 p-2 pr-7 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-2xs shrink-0"
-            >
-              {att.type === 'image' && att.previewUrl ? (
-                <img
-                  src={att.previewUrl}
-                  alt={att.name}
-                  className="w-11 h-11 rounded-xl object-cover border border-[var(--border)]"
-                />
-              ) : (
-                <div className="w-11 h-11 rounded-xl bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center border border-[var(--accent-border)]">
-                  <FileText className="w-5 h-5" />
+              {isLoading && !regeneratingId && (
+                <div className="flex items-start gap-3 sm:gap-4">
+                  <PakLingoMark size="sm" className="mt-0.5 shrink-0" />
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent-text)]" />
+                    <span>
+                      {t('common.loading', 'Generating response in {lang}...', {
+                        lang: currentLanguage.name,
+                      })}
+                    </span>
+                  </div>
                 </div>
               )}
-              <div className="max-w-[140px]">
-                <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                  {att.name}
-                </p>
-                <p className="text-[10px] text-[var(--text-muted)] uppercase">
-                  {att.type === 'image' ? 'Image' : 'Document'} • {formatFileSize(att.size)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => removeAttachment(att.id)}
-                className="absolute top-1.5 right-1.5 p-1 rounded-full bg-[var(--surface-secondary)] hover:bg-rose-500 hover:text-white text-[var(--text-muted)] transition-colors cursor-pointer"
-                title="Remove attachment"
-                aria-label={`Remove ${att.name}`}
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
 
-      {/* 7. COMPLETE INTERACTIVE INPUT COMPOSER & MULTIMODAL TOOLBAR */}
-      <div className="p-3 sm:p-4 border-t border-[var(--border)] bg-[var(--surface)] space-y-2.5 min-w-0 max-w-full">
-        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            {/* 🎤 Microphone Button */}
-            <button
-              type="button"
-              onClick={toggleListening}
-              disabled={isBusy || isTranscribingAudio}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer border ${
-                isListening
-                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                  : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-text)] border-[var(--border)]'
-              } disabled:opacity-40`}
-              title={isListening ? 'Stop Microphone' : 'Microphone Voice Input'}
-              aria-label={isListening ? 'Stop Microphone' : 'Start Microphone Voice Input'}
-            >
-              {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-              <span>{t('assistant.mic', 'Mic')}</span>
-            </button>
-
-            {/* 👂 Listen Control Button */}
-            <button
-              type="button"
-              onClick={toggleListening}
-              disabled={isBusy || isTranscribingAudio}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer border ${
-                isListening
-                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/30 animate-pulse'
-                  : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-text)] border-[var(--border)]'
-              } disabled:opacity-40`}
-              title="Start or stop voice recognition"
-            >
-              <Radio className={`w-3.5 h-3.5 ${isListening ? 'text-rose-500 animate-spin' : ''}`} />
-              <span>
-                {isListening
-                  ? t('voice.listeningShort', 'Listening...')
-                  : t('assistant.listenControl', 'Voice Input')}
-              </span>
-            </button>
-
-            {/* 🖼️ Upload Image Button */}
-            <button
-              type="button"
-              onClick={() => imageInputRef.current?.click()}
-              disabled={isBusy}
-              className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-text)] border border-[var(--border)] text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40"
-              title="Upload Image (PNG, JPG, WEBP)"
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              <span>{t('assistant.uploadImage', 'Upload Image')}</span>
-            </button>
-
-            {/* 📎 Upload File / Document Button */}
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isBusy}
-              className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-text)] border border-[var(--border)] text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-40"
-              title="Attach Document (PDF, TXT, CSV, JSON, MD)"
-            >
-              <Paperclip className="w-3.5 h-3.5" />
-              <span>{t('assistant.uploadFile', 'Attach File')}</span>
-            </button>
-
-            {/* ⏹️ Stop Speaking Control */}
-            {(isSpeaking || isPaused) && (
-              <button
-                type="button"
-                onClick={handleStopMessageAudio}
-                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
-                title="Stop reading aloud immediately"
-              >
-                <Square className="w-3 h-3 fill-current" />
-                <span>{t('voice.stopSpeaking', 'Stop Speaking')}</span>
-              </button>
-            )}
-          </div>
-
-          {/* Speech Recognition Language Selector */}
-          <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] min-w-0 max-w-full">
-            <span className="hidden sm:inline font-medium shrink-0">Speech Input:</span>
-            <select
-              value={speechLang}
-              onChange={(e) => setSpeechLang(e.target.value as LanguageCode)}
-              aria-label="Speech recognition language"
-              title={activeSpeechOption.supportNote}
-              className="bg-[var(--surface-secondary)] border border-[var(--border)] rounded-lg px-2 py-1 text-[11px] font-semibold text-[var(--text-primary)] focus:outline-none cursor-pointer max-w-[190px] sm:max-w-none truncate"
-            >
-              {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
-                <option
-                  key={opt.code}
-                  value={opt.code}
-                  className="bg-[var(--surface)] text-[var(--text-primary)]"
-                >
-                  {opt.nativeLabel} ({opt.label}){' '}
-                  {opt.browserNativeSupport === 'full' ? '• Live STT' : '• AI Cloud STT'}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Text Input & ➤ Send Button Row */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleSendMessage();
-          }}
-          className="flex items-center gap-2 min-w-0"
-        >
-          <div className="relative flex-1 min-w-0">
-            <textarea
-              ref={textareaRef}
-              rows={1}
-              value={
-                isListening && interimTranscript
-                  ? `${input}${input ? ' ' : ''}${interimTranscript}`
-                  : input
-              }
-              onChange={(e) => {
-                setInput(e.target.value);
-                if (interimTranscript) setInterimTranscript('');
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSendMessage();
-                }
-              }}
-              placeholder={t(
-                'hero.searchPlaceholder',
-                'Type a question, use the microphone to speak, or attach an image/document...'
+              {isTranscribingAudio && (
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-rose-500/15 text-rose-600 flex items-center justify-center shrink-0">
+                    <Mic className="w-4 h-4 animate-pulse" />
+                  </div>
+                  <div className="px-3.5 py-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)] flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-rose-500" />
+                    <span>
+                      Transcribing your spoken {activeSpeechOption.label} audio...
+                    </span>
+                  </div>
+                </div>
               )}
-              className="w-full min-h-[44px] max-h-28 bg-[var(--surface-secondary)] border border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none resize-none leading-relaxed"
-            />
+
+              {error && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-600 dark:text-rose-300 text-xs flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setError(null)}
+                    className="p-1 rounded hover:bg-rose-500/20 cursor-pointer"
+                    aria-label="Dismiss error"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={(!input.trim() && attachments.length === 0) || isBusy || isTranscribingAudio}
-            className="h-11 px-5 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--button-primary-text)] font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs disabled:cursor-not-allowed shrink-0"
-            title={t('common.send', 'Send Message')}
-          >
-            {isBusy ? (
-              <RefreshCw className="w-4 h-4 animate-spin" />
-            ) : (
-              <>
-                <span className="hidden sm:inline">{t('common.send', 'Send')}</span>
-                <Send className={`w-4 h-4 ${isRTL ? 'rotate-180' : ''}`} />
-              </>
-            )}
-          </button>
-        </form>
-      </div>
-      </div>
+          {/* Fixed Bottom Auto-Expanding Composer */}
+          <div className="shrink-0 border-t border-[var(--border)] bg-[var(--background)] px-3 sm:px-6 py-3">
+            {renderComposerCard(false)}
+          </div>
+        </>
+      )}
 
       {/* Lightbox Modal for Viewing Uploaded Images */}
       {lightboxImage && (
@@ -2754,17 +2794,17 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           onClick={() => setLightboxImage(null)}
         >
           <div
-            className="relative max-w-3xl max-h-[85vh] bg-[var(--surface)] p-3 rounded-2xl border border-[var(--border)] shadow-2xl flex flex-col gap-2"
+            className="relative max-w-3xl max-h-[85vh] bg-[var(--surface)] p-3 rounded-xl border border-[var(--border)] shadow-2xl flex flex-col gap-2"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-2">
-              <span className="text-xs font-bold text-[var(--text-primary)] truncate">
+              <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
                 {lightboxImage.name}
               </span>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
-                className="p-1.5 rounded-lg hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] cursor-pointer"
+                className="p-1 rounded-lg hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] cursor-pointer"
                 aria-label="Close image preview"
               >
                 <X className="w-4 h-4" />
@@ -2773,7 +2813,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             <img
               src={lightboxImage.url}
               alt={lightboxImage.name}
-              className="max-h-[75vh] w-auto object-contain rounded-xl"
+              className="max-h-[75vh] w-auto object-contain rounded-lg"
             />
           </div>
         </div>

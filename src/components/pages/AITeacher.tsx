@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   GraduationCap,
   Search,
@@ -21,11 +21,13 @@ import {
   XCircle,
   Maximize2,
   Minimize2,
-  Play,
   ArrowRight,
   RotateCcw,
   Mic,
   Square,
+  CalendarDays,
+  FileText,
+  BookmarkCheck,
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
@@ -36,15 +38,17 @@ import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { SmartVisualCard } from '../SmartVisualCard';
 import { EducationalYouTubeSection } from '../EducationalYouTubeSection';
-import { MathFormula } from '../MathFormula';
 import { useAuth } from '../../context/AuthContext';
 import { saveFeatureHistoryItem, FeatureHistoryItem } from '../../lib/firestoreService';
+import { getAuthHeaders, workspaceService } from '../../lib/workspaceService';
+import { Telemetry } from '../../lib/telemetry';
 
 interface AITeacherProps {
   selectedLanguage: LanguageCode;
 }
 
-type TeacherMode = 'lesson' | 'solver' | 'quiz' | 'flashcards';
+type TeacherMode = 'lesson' | 'solver' | 'quiz' | 'flashcards' | 'study-plan' | 'summarize';
+type DifficultyLevel = 'Beginner' | 'Intermediate' | 'Advanced';
 
 interface QuizItem {
   id: string;
@@ -148,6 +152,8 @@ const GRADE_LEVELS = [
   'University / O & A Levels',
 ];
 
+const DIFFICULTIES: DifficultyLevel[] = ['Beginner', 'Intermediate', 'Advanced'];
+
 function isRTLText(text: string, fallbackRTL: boolean): boolean {
   if (!text) return fallbackRTL;
   const arabicChars = (text.match(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length;
@@ -164,17 +170,19 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
   const [mode, setMode] = useState<TeacherMode>('lesson');
   const [subject, setSubject] = useState<string>('Mathematics');
   const [grade, setGrade] = useState<string>('Class 10 (Matric SSC Part 2)');
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>('Intermediate');
   const [query, setQuery] = useState<string>('');
+  const [availableTime, setAvailableTime] = useState<string>('2 hours daily');
+  const [studyTarget, setStudyTarget] = useState<string>('Board Exam Preparation');
+  const [summarizeText, setSummarizeText] = useState<string>('');
   const [lessonLang, setLessonLang] = useState<LanguageCode>(selectedLanguage);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  // Sync lesson language when global language changes
-  React.useEffect(() => {
+  useEffect(() => {
     setLessonLang(selectedLanguage);
   }, [selectedLanguage]);
 
-  // Load saved active inquiry when opened from HistoryPage
-  React.useEffect(() => {
+  useEffect(() => {
     try {
       const stored = sessionStorage.getItem('paklingo_active_query_teacher');
       if (stored) {
@@ -187,16 +195,19 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         if (item.resultText) setLessonText(item.resultText);
         sessionStorage.removeItem('paklingo_active_query_teacher');
       }
-    } catch {}
+    } catch {
+      // ignore
+    }
   }, []);
 
-  // Output States
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [lessonText, setLessonText] = useState<string>('');
   const [activeTopicTitle, setActiveTopicTitle] = useState<string>('');
   const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
+  const [quizSavedId, setQuizSavedId] = useState<string | null>(null);
+  const [quizSessionKey, setQuizSessionKey] = useState<string>('');
   const [flashcards, setFlashcards] = useState<FlashcardItem[]>([]);
   const [flippedCards, setFlippedCards] = useState<Record<number, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -208,6 +219,15 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
     SUBJECTS_CONFIG.find((s) => s.id === subject) || SUBJECTS_CONFIG[0];
   const activeLangMeta =
     SUPPORTED_LANGUAGES.find((l) => l.code === lessonLang) || currentLanguage;
+
+  const handleStopGenerating = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setIsLoading(false);
+    setIsStreaming(false);
+  }, []);
 
   const handleSubjectSelect = (subId: string) => {
     setSubject(subId);
@@ -221,7 +241,6 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
     }
   };
 
-  // Stream or fetch lesson / solver response rapidly
   const runStreamableRequest = useCallback(
     async (endpoint: string, payload: Record<string, any>, topicLabel: string) => {
       if (abortControllerRef.current) {
@@ -240,7 +259,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       try {
         const res = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders(),
           body: JSON.stringify({ ...payload, stream: true }),
           signal: controller.signal,
         });
@@ -277,26 +296,13 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 if (parsed.chunk) {
                   fullText += parsed.chunk;
                   setLessonText(fullText);
-                  setIsLoading(false); // Hide initial spinner as soon as first tokens arrive
+                  setIsLoading(false);
                 }
-                if (parsed.done && (parsed.answer || parsed.explanation || parsed.solution)) {
-                  fullText = parsed.answer || parsed.explanation || parsed.solution;
+                const resolvedText =
+                  parsed.answer || parsed.explanation || parsed.solution || parsed.plan || parsed.summary;
+                if (parsed.done && resolvedText) {
+                  fullText = resolvedText;
                   setLessonText(fullText);
-                  if (fullText) {
-                    saveFeatureHistoryItem(
-                      'teacher',
-                      {
-                        title: `${subject} — ${topicLabel}`,
-                        subtitle: `${grade} • ${activeLangMeta.nativeName}`,
-                        query: topicLabel,
-                        subject,
-                        topic: topicLabel,
-                        resultText: fullText,
-                        language: payload.language || lessonLang,
-                      },
-                      user?.id
-                    );
-                  }
                 }
               } catch (parseErr: any) {
                 if (parseErr?.message && !parseErr.message.includes('JSON')) {
@@ -305,10 +311,37 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               }
             }
           }
+
+          if (fullText) {
+            saveFeatureHistoryItem(
+              'teacher',
+              {
+                title: `${subject} — ${topicLabel}`,
+                subtitle: `${grade} • ${activeLangMeta.nativeName}`,
+                query: topicLabel,
+                subject,
+                topic: topicLabel,
+                resultText: fullText,
+                language: payload.language || lessonLang,
+              },
+              user?.id
+            );
+            Telemetry.trackEvent('teacher_content_generated', {
+              feature: 'ai_teacher',
+              language: payload.language || lessonLang,
+              summary: `${subject}: ${topicLabel}`.slice(0, 80),
+            });
+          }
         } else {
           const data = await res.json();
           const textResult =
-            data.answer || data.explanation || data.solution || data.summary || data.text || '';
+            data.answer ||
+            data.explanation ||
+            data.solution ||
+            data.plan ||
+            data.summary ||
+            data.text ||
+            '';
           setLessonText(textResult);
           if (textResult) {
             saveFeatureHistoryItem(
@@ -324,6 +357,11 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               },
               user?.id
             );
+            Telemetry.trackEvent('teacher_content_generated', {
+              feature: 'ai_teacher',
+              language: payload.language || lessonLang,
+              summary: `${subject}: ${topicLabel}`.slice(0, 80),
+            });
           }
         }
       } catch (err: any) {
@@ -334,17 +372,24 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         setIsStreaming(false);
       }
     },
-    [stopSpeaking]
+    [activeLangMeta.nativeName, grade, lessonLang, stopSpeaking, subject, user?.id]
   );
 
-  // Main action dispatcher based on current mode
   const handleRunAction = useCallback(
     async (overrideTopic?: string, overrideLang?: LanguageCode, overrideMode?: TeacherMode) => {
       const targetTopic = (overrideTopic !== undefined ? overrideTopic : query).trim();
       const targetLang = overrideLang || lessonLang;
       const targetMode = overrideMode || mode;
 
-      if (!targetTopic && targetMode !== 'quiz' && targetMode !== 'flashcards') return;
+      if (
+        !targetTopic &&
+        targetMode !== 'quiz' &&
+        targetMode !== 'flashcards' &&
+        targetMode !== 'study-plan' &&
+        targetMode !== 'summarize'
+      ) {
+        return;
+      }
       const effectiveTopic = targetTopic || `${subject} Core Concepts`;
 
       if (targetMode === 'lesson') {
@@ -355,6 +400,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             query: effectiveTopic,
             subject,
             grade,
+            difficulty,
             language: targetLang,
           },
           effectiveTopic
@@ -367,31 +413,71 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             question: effectiveTopic,
             subject,
             grade,
+            difficulty,
             language: targetLang,
           },
           effectiveTopic
+        );
+      } else if (targetMode === 'study-plan') {
+        await runStreamableRequest(
+          '/api/teacher/study-plan',
+          {
+            subject,
+            grade,
+            difficulty,
+            availableTime: availableTime.trim() || '2 hours daily',
+            target: studyTarget.trim() || effectiveTopic,
+            language: targetLang,
+          },
+          `${subject} Study Plan (${studyTarget || grade})`
+        );
+      } else if (targetMode === 'summarize') {
+        const material = (summarizeText.trim() || targetTopic).trim();
+        if (!material) {
+          setError('Please enter or paste chapter notes or a topic to summarize.');
+          return;
+        }
+        await runStreamableRequest(
+          '/api/teacher/summarize',
+          {
+            text: material,
+            topic: effectiveTopic,
+            subject,
+            grade,
+            difficulty,
+            language: targetLang,
+          },
+          targetTopic || `${subject} Notes Summary`
         );
       } else if (targetMode === 'quiz') {
         stopSpeaking();
         setIsLoading(true);
         setError(null);
         setSelectedAnswers({});
+        setQuizSavedId(null);
         setActiveTopicTitle(effectiveTopic);
         try {
           const res = await fetch('/api/teacher/quiz', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(),
             body: JSON.stringify({
               subject,
               grade,
+              difficulty,
               topic: effectiveTopic,
               numQuestions: 4,
               language: targetLang,
             }),
           });
-          if (!res.ok) throw new Error('Unable to generate quiz right now.');
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || data.message || 'Unable to generate quiz right now.');
           setQuizzes(data.quizzes || data.questions || []);
+          setQuizSessionKey(`${Date.now()}`);
+          Telemetry.trackEvent('teacher_quiz_generated', {
+            feature: 'ai_teacher',
+            language: targetLang,
+            summary: `${subject} Quiz: ${effectiveTopic}`.slice(0, 80),
+          });
         } catch (err: any) {
           setError(err.message || 'Quiz generation failed.');
         } finally {
@@ -406,18 +492,24 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         try {
           const res = await fetch('/api/teacher/flashcards', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(),
             body: JSON.stringify({
               subject,
               grade,
+              difficulty,
               topic: effectiveTopic,
               numCards: 6,
               language: targetLang,
             }),
           });
-          if (!res.ok) throw new Error('Unable to generate flashcards right now.');
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || data.message || 'Unable to generate flashcards right now.');
           setFlashcards(data.flashcards || []);
+          Telemetry.trackEvent('teacher_flashcards_generated', {
+            feature: 'ai_teacher',
+            language: targetLang,
+            summary: `${subject} Flashcards: ${effectiveTopic}`.slice(0, 80),
+          });
         } catch (err: any) {
           setError(err.message || 'Flashcards generation failed.');
         } finally {
@@ -425,10 +517,70 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         }
       }
     },
-    [grade, lessonLang, mode, query, runStreamableRequest, stopSpeaking, subject]
+    [
+      availableTime,
+      difficulty,
+      grade,
+      lessonLang,
+      mode,
+      query,
+      runStreamableRequest,
+      stopSpeaking,
+      studyTarget,
+      subject,
+      summarizeText,
+    ]
   );
 
-  // Switch lesson language and automatically refresh active lesson if one is open
+  const correctQuizCount = Object.entries(selectedAnswers).filter(
+    ([qIdx, ansIdx]) => quizzes[Number(qIdx)]?.correctIndex === ansIdx
+  ).length;
+
+  // Automatically persist completed quiz score once all questions in the session are answered
+  useEffect(() => {
+    if (
+      mode === 'quiz' &&
+      quizzes.length > 0 &&
+      quizSessionKey &&
+      !quizSavedId &&
+      Object.keys(selectedAnswers).length === quizzes.length
+    ) {
+      let active = true;
+      workspaceService
+        .saveQuizResult(
+          {
+            subject,
+            topic: activeTopicTitle || query || subject,
+            grade,
+            score: correctQuizCount,
+            totalQuestions: quizzes.length,
+            language: lessonLang,
+          },
+          user?.id
+        )
+        .then((saved) => {
+          if (active) setQuizSavedId(saved.id);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }
+  }, [
+    activeTopicTitle,
+    correctQuizCount,
+    grade,
+    lessonLang,
+    mode,
+    query,
+    quizSavedId,
+    quizSessionKey,
+    quizzes.length,
+    selectedAnswers,
+    subject,
+    user?.id,
+  ]);
+
   const handleLanguageSwitch = (newLang: LanguageCode) => {
     setLessonLang(newLang);
     setSelectedLanguage(newLang);
@@ -458,10 +610,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
   };
 
   const lessonDirRTL = isRTLText(lessonText, isRTL);
-
-  const correctQuizCount = Object.entries(selectedAnswers).filter(
-    ([qIdx, ansIdx]) => quizzes[Number(qIdx)]?.correctIndex === ansIdx
-  ).length;
+  const isTextOutputMode =
+    mode === 'lesson' || mode === 'solver' || mode === 'study-plan' || mode === 'summarize';
 
   return (
     <div
@@ -490,13 +640,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
               {t(
                 'teacher.subtitle',
-                'Fast streaming lessons, step-by-step problem solving, quizzes, flashcards, and natural voice playback in Pakistani languages'
+                'Interactive lessons, step-by-step solver, board quizzes, flashcards, study plans, and natural voice playback'
               )}
             </p>
           </div>
         </div>
 
-        {/* Language Quick Switcher + Fullscreen Toggle */}
         <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
           <div className="flex flex-wrap items-center gap-1.5 bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl px-3 py-1.5 min-w-0 max-w-full">
             <Languages className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
@@ -525,7 +674,6 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             type="button"
             onClick={() => setIsFullscreen((prev) => !prev)}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] transition-colors cursor-pointer"
-            title={isFullscreen ? 'Exit Full-Screen' : 'Expand to Full-Screen'}
           >
             {isFullscreen ? (
               <>
@@ -542,90 +690,47 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         </div>
       </div>
 
-      {/* 2. MODE TABS & GRADE SELECTOR */}
+      {/* 2. MODE TABS, GRADE & DIFFICULTY */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('lesson');
-              if (activeTopicTitle || query.trim()) {
-                handleRunAction(activeTopicTitle || query.trim(), lessonLang, 'lesson');
-              }
-            }}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
-              mode === 'lesson'
-                ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>{t('teacher.modeLesson', 'Interactive Lesson')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMode('solver');
-              if (activeTopicTitle || query.trim()) {
-                handleRunAction(activeTopicTitle || query.trim(), lessonLang, 'solver');
-              }
-            }}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
-              mode === 'solver'
-                ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]'
-            }`}
-          >
-            <Calculator className="w-4 h-4" />
-            <span>{t('teacher.modeSolver', 'Step-by-Step Solver')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMode('quiz');
-              handleRunAction(activeTopicTitle || query.trim() || subject, lessonLang, 'quiz');
-            }}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
-              mode === 'quiz'
-                ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]'
-            }`}
-          >
-            <HelpCircle className="w-4 h-4" />
-            <span>{t('teacher.modeQuiz', 'Practice Quiz')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMode('flashcards');
-              handleRunAction(
-                activeTopicTitle || query.trim() || subject,
-                lessonLang,
-                'flashcards'
-              );
-            }}
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
-              mode === 'flashcards'
-                ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]'
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>{t('teacher.modeFlashcards', 'Audio Flashcards')}</span>
-          </button>
+          {[
+            { id: 'lesson' as TeacherMode, label: t('teacher.modeLesson', 'Interactive Lesson'), icon: BookOpen },
+            { id: 'solver' as TeacherMode, label: t('teacher.modeSolver', 'Step-by-Step Solver'), icon: Calculator },
+            { id: 'quiz' as TeacherMode, label: t('teacher.modeQuiz', 'Practice Quiz'), icon: HelpCircle },
+            { id: 'flashcards' as TeacherMode, label: t('teacher.modeFlashcards', 'Audio Flashcards'), icon: Layers },
+            { id: 'study-plan' as TeacherMode, label: 'Study Plan', icon: CalendarDays },
+            { id: 'summarize' as TeacherMode, label: 'Summarize Notes', icon: FileText },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setMode(tab.id);
+                  setError(null);
+                  if (tab.id === 'quiz' || tab.id === 'flashcards') {
+                    handleRunAction(activeTopicTitle || query.trim() || subject, lessonLang, tab.id);
+                  }
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  mode === tab.id
+                    ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] shadow-xs'
+                    : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Grade Selector */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-[var(--text-muted)]">
-            {t('student.selectGrade', 'Grade / Board')}:
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={grade}
             onChange={(e) => setGrade(e.target.value)}
+            aria-label="Grade level"
             className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] focus:outline-hidden cursor-pointer"
           >
             {GRADE_LEVELS.map((g) => (
@@ -634,14 +739,26 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               </option>
             ))}
           </select>
+
+          <select
+            value={difficulty}
+            onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+            aria-label="Difficulty level"
+            className="px-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] focus:outline-hidden cursor-pointer"
+          >
+            {DIFFICULTIES.map((d) => (
+              <option key={d} value={d}>
+                {d} Level
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
-      {/* 3. MAIN FULL-SCREEN WORKSPACE GRID */}
+      {/* 3. MAIN WORKSPACE GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
-        {/* LEFT COLUMN (4 cols on desktop): SUBJECTS & CURATED QUICK LESSONS */}
+        {/* LEFT COLUMN */}
         <div className="lg:col-span-4 space-y-5 min-w-0">
-          {/* Subject Picker Card */}
           <div className="p-4 sm:p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3.5 min-w-0">
             <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
               {t('teacher.subjects', 'Select Academic Subject')}
@@ -669,7 +786,6 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             </div>
           </div>
 
-          {/* Curated One-Click Lessons for Active Subject */}
           <div className="p-4 sm:p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3.5 min-w-0">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
@@ -677,10 +793,6 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               </h2>
               <Sparkles className="w-4 h-4 text-[var(--accent-text)]" />
             </div>
-            <p className="text-[11px] text-[var(--text-secondary)]">
-              Click any curriculum topic below to generate and listen in{' '}
-              <strong>{activeLangMeta.nativeName}</strong>:
-            </p>
             <div className="space-y-2 min-w-0">
               {currentSubjectConfig.topics.map((topicItem, idx) => {
                 const isCurrent = activeTopicTitle === topicItem;
@@ -690,7 +802,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     type="button"
                     onClick={() => {
                       setQuery(topicItem);
-                      handleRunAction(topicItem, lessonLang, mode);
+                      handleRunAction(topicItem, lessonLang, mode === 'summarize' ? 'lesson' : mode);
                     }}
                     disabled={isLoading && isCurrent}
                     className={`w-full p-3 rounded-2xl border text-xs font-medium text-start flex items-center justify-between gap-2 transition-all cursor-pointer min-w-0 ${
@@ -700,9 +812,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     }`}
                   >
                     <span className="line-clamp-2 leading-snug min-w-0 break-words">{topicItem}</span>
-                    <ArrowRight
-                      className={`w-3.5 h-3.5 shrink-0 ${isRTL ? 'rotate-180' : ''}`}
-                    />
+                    <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${isRTL ? 'rotate-180' : ''}`} />
                   </button>
                 );
               })}
@@ -710,10 +820,49 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           </div>
         </div>
 
-        {/* RIGHT COLUMN (8 cols on desktop): SEARCH BAR + INTERACTIVE LESSON / QUIZ / FLASHCARDS DISPLAY */}
+        {/* RIGHT COLUMN */}
         <div className="lg:col-span-8 space-y-5 min-w-0">
-          {/* Topic / Question Input Bar with Microphone Voice-to-Text */}
+          {/* Input Bar */}
           <div className="p-4 sm:p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3 min-w-0">
+            {mode === 'study-plan' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-1">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    Daily Available Time
+                  </label>
+                  <input
+                    type="text"
+                    value={availableTime}
+                    onChange={(e) => setAvailableTime(e.target.value)}
+                    placeholder="e.g. 2 hours daily"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    Exam / Revision Target
+                  </label>
+                  <input
+                    type="text"
+                    value={studyTarget}
+                    onChange={(e) => setStudyTarget(e.target.value)}
+                    placeholder="e.g. FBISE Annual Exam in 30 days"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {mode === 'summarize' && (
+              <textarea
+                rows={4}
+                value={summarizeText}
+                onChange={(e) => setSummarizeText(e.target.value)}
+                placeholder="Paste chapter notes, textbook paragraphs, or key points you want summarized into crisp exam revision notes..."
+                className="w-full px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:border-[var(--accent)]"
+              />
+            )}
+
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 min-w-0">
               <input
                 type="text"
@@ -722,14 +871,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 onKeyDown={(e) => e.key === 'Enter' && handleRunAction()}
                 placeholder={
                   mode === 'solver'
-                    ? t(
-                        'teacher.searchPlaceholder',
-                        'Enter a Math equation, Physics numerical, or Chemistry reaction to solve step-by-step...'
-                      )
-                    : t(
-                        'teacher.lessonPlaceholder',
-                        'Enter any topic, chapter name, or question to start an interactive lesson...'
-                      )
+                    ? t('teacher.searchPlaceholder', 'Enter a Math equation, Physics numerical, or Chemistry reaction to solve step-by-step...')
+                    : mode === 'study-plan'
+                    ? 'Optional focus topics (or leave blank for full subject study plan)...'
+                    : mode === 'summarize'
+                    ? 'Optional title or chapter topic...'
+                    : t('teacher.lessonPlaceholder', 'Enter any topic, chapter name, or question to start an interactive lesson...')
                 }
                 className="flex-1 min-w-0 px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden focus:border-[var(--accent)]"
               />
@@ -742,7 +889,6 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
                     : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] border-[var(--border)]'
                 }`}
-                title={t('assistant.listenControl', 'Voice Input')}
               >
                 {isListening ? (
                   <>
@@ -761,30 +907,40 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                   </>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => handleRunAction()}
-                disabled={(!query.trim() && mode !== 'quiz' && mode !== 'flashcards') || isLoading}
-                className="px-6 py-3 rounded-2xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--button-primary-text)] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-xs cursor-pointer shrink-0"
-              >
-                {isLoading ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>{t('common.generating', 'Generating...')}</span>
-                  </>
-                ) : (
-                  <>
-                    <Search className="w-4 h-4" />
-                    <span>
-                      {mode === 'lesson' && t('teacher.startLessonBtn', 'Start Lesson')}
-                      {mode === 'solver' && t('teacher.inquireBtn', 'Solve Step-by-Step')}
-                      {mode === 'quiz' && t('teacher.generateQuizBtn', 'Generate Quiz')}
-                      {mode === 'flashcards' &&
-                        t('teacher.generateCardsBtn', 'Generate Flashcards')}
-                    </span>
-                  </>
-                )}
-              </button>
+
+              {isLoading || isStreaming ? (
+                <button
+                  type="button"
+                  onClick={handleStopGenerating}
+                  className="px-5 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-xs cursor-pointer shrink-0"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  <span>{t('voice.stopBtn', 'Stop')}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleRunAction()}
+                  disabled={
+                    !query.trim() &&
+                    mode !== 'quiz' &&
+                    mode !== 'flashcards' &&
+                    mode !== 'study-plan' &&
+                    !(mode === 'summarize' && summarizeText.trim())
+                  }
+                  className="px-6 py-3 rounded-2xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--button-primary-text)] text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-xs cursor-pointer shrink-0"
+                >
+                  <Search className="w-4 h-4" />
+                  <span>
+                    {mode === 'lesson' && t('teacher.startLessonBtn', 'Start Lesson')}
+                    {mode === 'solver' && t('teacher.inquireBtn', 'Solve Step-by-Step')}
+                    {mode === 'quiz' && t('teacher.generateQuizBtn', 'Generate Quiz')}
+                    {mode === 'flashcards' && t('teacher.generateCardsBtn', 'Generate Flashcards')}
+                    {mode === 'study-plan' && 'Create Study Plan'}
+                    {mode === 'summarize' && 'Summarize Notes'}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -804,28 +960,24 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             </div>
           )}
 
-          {/* MODE 1 & 2: LESSON & STEP-BY-STEP SOLVER OUTPUT */}
-          {(mode === 'lesson' || mode === 'solver') && (
+          {/* TEXT OUTPUT MODES: LESSON, SOLVER, STUDY PLAN, SUMMARIZE */}
+          {isTextOutputMode && (
             <>
               {isLoading && !lessonText && (
                 <div className="p-10 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-3">
                   <RefreshCw className="w-8 h-8 animate-spin text-[var(--accent-text)] mx-auto" />
                   <p className="text-sm font-bold text-[var(--text-primary)]">
-                    Preparing your {subject} lesson in {activeLangMeta.nativeName}...
-                  </p>
-                  <p className="text-xs text-[var(--text-muted)]">
-                    Streaming live response with audio support
+                    Preparing your {subject} content ({difficulty}) in {activeLangMeta.nativeName}...
                   </p>
                 </div>
               )}
 
               {lessonText ? (
                 <div className="p-6 sm:p-8 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-sm space-y-5">
-                  {/* Top Lesson Toolbar with Listen / Play Audio & Copy */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
                     <div className="space-y-0.5">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                        {subject} • {grade}
+                        {subject} • {grade} • {difficulty}
                       </span>
                       <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
                         {activeTopicTitle || query}
@@ -833,11 +985,10 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {/* Full Lesson Audio Player */}
                       <AudioControlBar
                         text={lessonText}
                         language={lessonLang}
-                        label={t('teacher.listenLesson', 'Listen to Lesson')}
+                        label={t('teacher.listenLesson', 'Listen')}
                       />
 
                       <button
@@ -845,22 +996,13 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                         onClick={handleCopy}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
                       >
-                        {copied ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
+                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                         <span>{copied ? 'Copied!' : 'Copy'}</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* Lesson & Diagram Content Area: Side-by-Side on Desktop/Tablet, Compact on Mobile */}
-                  <div
-                    dir={lessonDirRTL ? 'rtl' : 'ltr'}
-                    className="flex flex-col lg:flex-row gap-6 items-start"
-                  >
-                    {/* Main Lesson Content with Per-Heading Audio Play Button */}
+                  <div dir={lessonDirRTL ? 'rtl' : 'ltr'} className="flex flex-col lg:flex-row gap-6 items-start">
                     <div
                       className={`flex-1 min-w-0 prose prose-sm sm:prose-base dark:prose-invert max-w-none text-[var(--text-primary)] ${
                         lessonDirRTL ? 'text-right leading-[2.0]' : 'text-left leading-relaxed'
@@ -873,12 +1015,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                           <button
                             type="button"
                             onClick={() => {
-                              // Find section text following this heading for targeted audio playback
                               const idx = lessonText.indexOf(headingText);
-                              const slice =
-                                idx >= 0
-                                  ? lessonText.slice(idx, idx + 700)
-                                  : headingText;
+                              const slice = idx >= 0 ? lessonText.slice(idx, idx + 700) : headingText;
                               const detected = detectSpeechLanguage(slice, lessonLang);
                               speak(slice, detected);
                             }}
@@ -895,46 +1033,35 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                       )}
                     </div>
 
-                    {/* Compact Side Educational Visual Card - sits beside text on desktop, click to enlarge */}
-                    <div className="w-full lg:w-72 xl:w-80 shrink-0 lg:sticky lg:top-4 order-first lg:order-last">
-                      <SmartVisualCard
-                        key={`${subject}_${activeTopicTitle || query}_${grade}`}
-                        title={`${subject} — ${activeTopicTitle || query}`}
-                        prompt={`Educational diagram and scientific textbook illustration explaining ${activeTopicTitle || query} for ${subject} ${grade} in Pakistan boards`}
-                        category="student"
-                        language={lessonLang}
-                        initialAspectRatio="4:3"
-                        autoGenerate={true}
-                        compact={true}
-                      />
-                    </div>
+                    {(mode === 'lesson' || mode === 'solver') && (
+                      <div className="w-full lg:w-72 xl:w-80 shrink-0 lg:sticky lg:top-4 order-first lg:order-last">
+                        <SmartVisualCard
+                          key={`${subject}_${activeTopicTitle || query}_${grade}`}
+                          title={`${subject} — ${activeTopicTitle || query}`}
+                          prompt={`Educational diagram and scientific textbook illustration explaining ${activeTopicTitle || query} for ${subject} ${grade} in Pakistan boards`}
+                          category="student"
+                          language={lessonLang}
+                          initialAspectRatio="4:3"
+                          autoGenerate={true}
+                          compact={true}
+                        />
+                      </div>
+                    )}
                   </div>
 
-                  {/* Automatic Educational YouTube Video Lessons */}
-                  <EducationalYouTubeSection
-                    topic={activeTopicTitle || query}
-                    subject={subject}
-                  />
+                  {(mode === 'lesson' || mode === 'solver') && (
+                    <EducationalYouTubeSection topic={activeTopicTitle || query} subject={subject} />
+                  )}
 
-                  {/* Bottom Lesson Actions */}
                   {!isStreaming && (
                     <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
-                      <AudioControlBar
-                        text={lessonText}
-                        language={lessonLang}
-                        label={t('teacher.listenLesson', 'Listen to Lesson')}
-                      />
-
+                      <AudioControlBar text={lessonText} language={lessonLang} label={t('teacher.listenLesson', 'Listen')} />
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => {
                             setMode('quiz');
-                            handleRunAction(
-                              activeTopicTitle || query || subject,
-                              lessonLang,
-                              'quiz'
-                            );
+                            handleRunAction(activeTopicTitle || query || subject, lessonLang, 'quiz');
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
@@ -946,11 +1073,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                           type="button"
                           onClick={() => {
                             setMode('flashcards');
-                            handleRunAction(
-                              activeTopicTitle || query || subject,
-                              lessonLang,
-                              'flashcards'
-                            );
+                            handleRunAction(activeTopicTitle || query || subject, lessonLang, 'flashcards');
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-bold text-[var(--text-primary)] transition-colors cursor-pointer"
                         >
@@ -969,11 +1092,14 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                     </div>
                     <div className="space-y-1 max-w-md mx-auto">
                       <h3 className="text-base font-bold text-[var(--text-primary)]">
-                        Select a Lesson Topic or Enter Any Question
+                        {mode === 'study-plan'
+                          ? 'Generate a Personalized Study Plan'
+                          : mode === 'summarize'
+                          ? 'Summarize Notes or Chapters'
+                          : 'Select a Lesson Topic or Enter Any Question'}
                       </h3>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                        Choose any ready-to-start curriculum topic on the left or type a question
-                        above to stream an interactive lesson with natural voice playback in{' '}
+                        Choose a topic on the left or enter your request above to stream AI Teacher output in{' '}
                         <strong>{activeLangMeta.nativeName}</strong>.
                       </p>
                     </div>
@@ -983,13 +1109,13 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             </>
           )}
 
-          {/* MODE 3: INTERACTIVE PRACTICE QUIZ WITH MULTILINGUAL AUDIO */}
+          {/* QUIZ MODE */}
           {mode === 'quiz' && (
             <div className="p-6 sm:p-8 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-sm space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                    Interactive Board Exam Quiz • {activeLangMeta.nativeName}
+                    Interactive Board Exam Quiz • {difficulty} • {activeLangMeta.nativeName}
                   </span>
                   <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
                     {activeTopicTitle || subject} ({grade})
@@ -1001,11 +1127,15 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                       Score: {correctQuizCount} / {quizzes.length}
                     </span>
                   )}
+                  {quizSavedId && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-500/10 text-blue-600 text-[11px] font-bold">
+                      <BookmarkCheck className="w-3.5 h-3.5" />
+                      Saved
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={() =>
-                      handleRunAction(activeTopicTitle || query || subject, lessonLang, 'quiz')
-                    }
+                    onClick={() => handleRunAction(activeTopicTitle || query || subject, lessonLang, 'quiz')}
                     disabled={isLoading}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                   >
@@ -1060,8 +1190,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                                 btnStyle =
                                   'bg-emerald-500/15 border-emerald-500 text-emerald-800 dark:text-emerald-200 font-bold';
                               } else if (isThisSelected && !isThisCorrectOption) {
-                                btnStyle =
-                                  'bg-rose-500/15 border-rose-500 text-rose-700 dark:text-rose-300';
+                                btnStyle = 'bg-rose-500/15 border-rose-500 text-rose-700 dark:text-rose-300';
                               }
                             }
 
@@ -1069,18 +1198,12 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                               <button
                                 key={optIdx}
                                 type="button"
-                                onClick={() =>
-                                  setSelectedAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))
-                                }
+                                onClick={() => setSelectedAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))}
                                 className={`p-3.5 rounded-xl border text-xs sm:text-sm text-start flex items-center justify-between gap-2 transition-all cursor-pointer ${btnStyle}`}
                               >
                                 <span>{opt}</span>
-                                {isAnswered && isThisCorrectOption && (
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                )}
-                                {isAnswered && isThisSelected && !isThisCorrectOption && (
-                                  <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                                )}
+                                {isAnswered && isThisCorrectOption && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
+                                {isAnswered && isThisSelected && !isThisCorrectOption && <XCircle className="w-4 h-4 text-rose-600 shrink-0" />}
                               </button>
                             );
                           })}
@@ -1095,17 +1218,10 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                             }`}
                           >
                             <div>
-                              <strong className="block mb-0.5">
-                                {isCorrect ? '✅ Correct!' : '💡 Explanation:'}
-                              </strong>
+                              <strong className="block mb-0.5">{isCorrect ? 'Correct!' : 'Explanation:'}</strong>
                               <span>{qItem.explanation}</span>
                             </div>
-                            <AudioControlBar
-                              text={qItem.explanation}
-                              language={lessonLang}
-                              label="Listen"
-                              compact
-                            />
+                            <AudioControlBar text={qItem.explanation} language={lessonLang} label="Listen" compact />
                           </div>
                         )}
                       </div>
@@ -1116,13 +1232,13 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             </div>
           )}
 
-          {/* MODE 4: AUDIO REVISION FLASHCARDS */}
+          {/* FLASHCARDS MODE */}
           {mode === 'flashcards' && (
             <div className="p-6 sm:p-8 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-sm space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border)]">
                 <div>
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                    Interactive Audio Flashcards • {activeLangMeta.nativeName}
+                    Interactive Audio Flashcards • {difficulty} • {activeLangMeta.nativeName}
                   </span>
                   <h2 className="text-base sm:text-lg font-extrabold text-[var(--text-primary)]">
                     {activeTopicTitle || subject} — Click any card to flip
@@ -1130,13 +1246,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    handleRunAction(
-                      activeTopicTitle || query || subject,
-                      lessonLang,
-                      'flashcards'
-                    )
-                  }
+                  onClick={() => handleRunAction(activeTopicTitle || query || subject, lessonLang, 'flashcards')}
                   disabled={isLoading}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                 >
@@ -1156,9 +1266,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {flashcards.map((card, idx) => {
                     const isFlipped = Boolean(flippedCards[idx]);
-                    const activeCardText = isFlipped
-                      ? `${card.back}${card.notes ? `. ${card.notes}` : ''}`
-                      : card.front;
+                    const activeCardText = isFlipped ? `${card.back}${card.notes ? `. ${card.notes}` : ''}` : card.front;
                     const cardRTL = isRTLText(activeCardText, isRTL);
 
                     return (
@@ -1171,41 +1279,28 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                           <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[10px] font-bold text-[var(--text-muted)]">
                             Card #{idx + 1} • {isFlipped ? 'Answer / Back' : 'Question / Front'}
                           </span>
-                          <AudioControlBar
-                            text={activeCardText}
-                            language={lessonLang}
-                            label="Listen"
-                            compact
-                          />
+                          <AudioControlBar text={activeCardText} language={lessonLang} label="Listen" compact />
                         </div>
 
                         <div
-                          onClick={() =>
-                            setFlippedCards((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                          }
+                          onClick={() => setFlippedCards((prev) => ({ ...prev, [idx]: !prev[idx] }))}
                           className="flex-1 flex flex-col justify-center cursor-pointer py-2"
                         >
                           <p
                             className={`text-sm sm:text-base ${
-                              isFlipped
-                                ? 'font-medium text-[var(--text-primary)]'
-                                : 'font-extrabold text-[var(--text-primary)]'
+                              isFlipped ? 'font-medium text-[var(--text-primary)]' : 'font-extrabold text-[var(--text-primary)]'
                             } leading-relaxed`}
                           >
                             {isFlipped ? card.back : card.front}
                           </p>
                           {isFlipped && card.notes && (
-                            <p className="mt-2 text-xs text-[var(--accent-text)] font-medium">
-                              💡 {card.notes}
-                            </p>
+                            <p className="mt-2 text-xs text-[var(--accent-text)] font-medium">{card.notes}</p>
                           )}
                         </div>
 
                         <button
                           type="button"
-                          onClick={() =>
-                            setFlippedCards((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                          }
+                          onClick={() => setFlippedCards((prev) => ({ ...prev, [idx]: !prev[idx] }))}
                           className="w-full py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text-secondary)] flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <RotateCcw className="w-3 h-3" />

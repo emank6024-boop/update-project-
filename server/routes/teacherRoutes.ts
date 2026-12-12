@@ -11,11 +11,7 @@ import {
   deduplicateRequest,
 } from '../geminiService.js';
 import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
-import {
-  generateCurriculumLesson,
-  generateCurriculumQuiz,
-  generateCurriculumFlashcards,
-} from '../curriculumEngine.js';
+import { requireAuth, requireRole, AuthenticatedRequest } from '../firebaseAuth.js';
 
 export const teacherRouter = Router();
 
@@ -170,11 +166,8 @@ async function handleTeacherTextGeneration(
     });
   }
 
-  const subject = req.body?.subject || 'General Science';
-  const rawTopic = req.body?.topic || req.body?.question || req.body?.query || req.body?.problem || req.body?.text || subject;
-  const topic = typeof rawTopic === 'string' && rawTopic.trim() ? rawTopic.trim() : subject;
-  const grade = req.body?.grade || req.body?.gradeLevel || 'Matric (Class 9-10)';
-  const language = req.body?.language || req.body?.targetLanguage || 'ur';
+  const topic = req.body?.topic || req.body?.question || req.body?.query || req.body?.problem || req.body?.text;
+  void topic;
 
   const ai = getGemini();
 
@@ -248,87 +241,59 @@ async function handleTeacherTextGeneration(
       }
     }
 
-    // High-quality curriculum synthesis fallback ensuring every subject and topic generates properly
-    const fallbackText = generateCurriculumLesson({
-      subject: String(subject),
-      topic: String(topic),
-      grade: String(grade),
-      language: String(language),
-    });
-
-    teacherTextCache.set(cacheKey, fallbackText);
-    const paragraphs = fallbackText.split('\n\n');
-    for (const p of paragraphs) {
-      res.write(`data: ${JSON.stringify({ chunk: p + '\n\n' })}\n\n`);
-    }
-
     res.write(
       `data: ${JSON.stringify({
+        error: 'AI Tutor is temporarily unavailable. Please try again shortly.',
         done: true,
-        [responseField]: fallbackText,
-        answer: fallbackText,
-        explanation: fallbackText,
-        solution: fallbackText,
       })}\n\n`
     );
     return res.end();
   }
 
   // Non-streaming handling
-  try {
-    if (ai) {
-      const generatedText = await deduplicateRequest(`inflight_${cacheKey}`, async () => {
-        const response = await callWithCandidateModels(
-          actionName,
-          (modelName) =>
-            ai.models.generateContent({
-              model: modelName,
-              contents: prompt,
-              config: getFastModelConfig(modelName, {
-                systemInstruction,
-                temperature: 0.35,
-              }),
-            }),
-          16000
-        );
-        return (
-          response.text ||
-          response?.candidates?.[0]?.content?.parts
-            ?.map((p: any) => p.text)
-            .filter(Boolean)
-            .join('\n') ||
-          ''
-        );
-      });
-
-      if (generatedText) {
-        teacherTextCache.set(cacheKey, generatedText);
-        return res.json({
-          [responseField]: generatedText,
-          answer: generatedText,
-          explanation: generatedText,
-          solution: generatedText,
-        });
-      }
-    }
-  } catch (err: any) {
-    console.warn(`${actionName} AI call failed, activating curriculum generator:`, err?.message || err);
+  if (!ai) {
+    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
   }
 
-  // Fallback to curriculum lesson generator
-  const fallbackText = generateCurriculumLesson({
-    subject: String(subject),
-    topic: String(topic),
-    grade: String(grade),
-    language: String(language),
-  });
-  teacherTextCache.set(cacheKey, fallbackText);
-  return res.json({
-    [responseField]: fallbackText,
-    answer: fallbackText,
-    explanation: fallbackText,
-    solution: fallbackText,
-  });
+  try {
+    const generatedText = await deduplicateRequest(`inflight_${cacheKey}`, async () => {
+      const response = await callWithCandidateModels(
+        actionName,
+        (modelName) =>
+          ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, {
+              systemInstruction,
+              temperature: 0.35,
+            }),
+          }),
+        16000
+      );
+      return (
+        response.text ||
+        response?.candidates?.[0]?.content?.parts
+          ?.map((p: any) => p.text)
+          .filter(Boolean)
+          .join('\n') ||
+        ''
+      );
+    });
+
+    if (generatedText) {
+      teacherTextCache.set(cacheKey, generatedText);
+      return res.json({
+        [responseField]: generatedText,
+        answer: generatedText,
+        explanation: generatedText,
+        solution: generatedText,
+      });
+    }
+    return res.status(503).json({ error: 'AI Tutor returned an empty response. Please try again.' });
+  } catch (err: any) {
+    console.error(`${actionName} error:`, err?.message || err);
+    return res.status(503).json({ error: 'AI Tutor is temporarily unavailable. Please try again shortly.' });
+  }
 }
 
 // 1. AI Teacher: Ask Teacher / Interactive Lesson (any educational question or topic)
@@ -337,6 +302,7 @@ teacherRouter.post('/api/teacher/ask', async (req: Request, res: Response) => {
   const question = typeof rawQuestion === 'string' ? rawQuestion.trim() : '';
   const subject = req.body.subject || 'General Science';
   const grade = req.body.grade || req.body.gradeLevel || req.body.targetClass || 'Matric (Class 9-10)';
+  const difficulty = req.body.difficulty || 'Intermediate';
   const language = req.body.language || 'ur';
   const stream = Boolean(req.body.stream);
 
@@ -349,9 +315,9 @@ teacherRouter.post('/api/teacher/ask', async (req: Request, res: Response) => {
   const systemInstruction = `You are the PakLingo AI Teacher, an elite academic educator for Pakistani students following FBISE and Provincial Board syllabi (Punjab, Sindh, KPK, Balochistan).
 
 CRITICAL CONSTRAINTS:
-1. STRICT SUBJECT FOCUS:
-   - You are teaching: "${subject}" at Academic Level: "${grade}".
-   - Keep examples, definitions, and explanations focused on "${subject}".
+1. STRICT SUBJECT & LEVEL FOCUS:
+   - You are teaching: "${subject}" at Academic Level: "${grade}", Difficulty: "${difficulty}".
+   - Keep examples, definitions, depth, and explanations focused on "${subject}" and calibrated for ${difficulty} learners.
 
 2. STRUCTURED VISUAL LESSON LAYOUT:
    Format the lesson to be clear, visual, well-organized, and easy to read and listen to using these Markdown section headings:
@@ -369,11 +335,12 @@ ${getEducationLanguageInstruction(language)}`;
 
   const prompt = `SUBJECT: ${subject}
 ACADEMIC LEVEL: ${grade}
+DIFFICULTY: ${difficulty}
 TOPIC / QUESTION: "${question}"
 
 Teach this lesson clearly in ${getLanguageName(language)}.`;
 
-  const cacheKey = `teacher_ask_${language}_${subject}_${grade}_${question.toLowerCase()}`;
+  const cacheKey = `teacher_ask_${language}_${subject}_${grade}_${difficulty}_${question.toLowerCase()}`;
 
   return handleTeacherTextGeneration(req, res, {
     actionName: 'Teacher Ask Question',
@@ -461,6 +428,7 @@ teacherRouter.post('/api/teacher/quiz', async (req: Request, res: Response) => {
     subject = 'General Science',
     grade = 'Matric (Class 9-10)',
     gradeLevel,
+    difficulty = 'Intermediate',
     topic,
     query,
     numQuestions = 4,
@@ -472,7 +440,7 @@ teacherRouter.post('/api/teacher/quiz', async (req: Request, res: Response) => {
 
   const ai = getGemini();
   const count = Math.min(Math.max(parseInt(String(numQuestions), 10) || 4, 1), 8);
-  const cacheKey = `teacher_quiz_${language}_${subject}_${effectiveGrade}_${count}_${effectiveTopic.toLowerCase()}`;
+  const cacheKey = `teacher_quiz_${language}_${subject}_${effectiveGrade}_${difficulty}_${count}_${effectiveTopic.toLowerCase()}`;
 
   const cached = teacherJsonCache.get(cacheKey);
   if (cached) {
@@ -480,15 +448,7 @@ teacherRouter.post('/api/teacher/quiz', async (req: Request, res: Response) => {
   }
 
   if (!ai) {
-    const fallbackQuiz = generateCurriculumQuiz({
-      subject: String(subject),
-      topic: String(effectiveTopic),
-      grade: String(effectiveGrade),
-      language: String(language),
-      count,
-    });
-    teacherJsonCache.set(cacheKey, fallbackQuiz);
-    return res.json(fallbackQuiz);
+    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
   }
 
   const systemInstruction = `You are an expert examiner for Pakistani education boards (FBISE, Punjab, Sindh, KPK, Balochistan) specializing in ${subject}.
@@ -510,11 +470,12 @@ ${getEducationLanguageInstruction(language)}`;
 
   const prompt = `SUBJECT: ${subject}
 ACADEMIC LEVEL: ${effectiveGrade}
+DIFFICULTY: ${difficulty}
 TOPIC: "${effectiveTopic}"
 NUMBER OF QUESTIONS: ${count}
 LANGUAGE: ${getLanguageName(language)}
 
-Generate ${count} multiple-choice question(s) in ${getLanguageName(language)}.`;
+Generate ${count} multiple-choice question(s) at ${difficulty} level in ${getLanguageName(language)}.`;
 
   try {
     const payload = await deduplicateRequest(`inflight_${cacheKey}`, async () => {
@@ -561,16 +522,8 @@ Generate ${count} multiple-choice question(s) in ${getLanguageName(language)}.`;
     teacherJsonCache.set(cacheKey, payload);
     return res.json(payload);
   } catch (err: any) {
-    console.warn('Teacher Quiz AI failed, using curriculum quiz generator:', err?.message || err);
-    const fallback = generateCurriculumQuiz({
-      subject: String(subject),
-      topic: String(effectiveTopic),
-      grade: String(effectiveGrade),
-      language: String(language),
-      count,
-    });
-    teacherJsonCache.set(cacheKey, fallback);
-    return res.json(fallback);
+    console.error('Teacher Quiz AI failed:', err?.message || err);
+    return res.status(503).json({ error: 'Unable to generate practice quiz right now. Please try again shortly.' });
   }
 });
 
@@ -583,6 +536,7 @@ teacherRouter.post('/api/teacher/flashcards', async (req: Request, res: Response
     subject = 'General Science',
     grade = 'Matric (Class 9-10)',
     gradeLevel,
+    difficulty = 'Intermediate',
     numCards = 5,
     count: rawCount,
     language = 'ur',
@@ -593,7 +547,7 @@ teacherRouter.post('/api/teacher/flashcards', async (req: Request, res: Response
 
   const requestedCount = rawCount || numCards;
   const count = Math.min(Math.max(parseInt(String(requestedCount), 10) || 5, 3), 8);
-  const cacheKey = `teacher_cards_${language}_${subject}_${effectiveGrade}_${count}_${effectiveTopic.toLowerCase()}`;
+  const cacheKey = `teacher_cards_${language}_${subject}_${effectiveGrade}_${difficulty}_${count}_${effectiveTopic.toLowerCase()}`;
 
   const cached = teacherJsonCache.get(cacheKey);
   if (cached) {
@@ -602,15 +556,7 @@ teacherRouter.post('/api/teacher/flashcards', async (req: Request, res: Response
 
   const ai = getGemini();
   if (!ai) {
-    const fallback = generateCurriculumFlashcards({
-      subject: String(subject),
-      topic: String(effectiveTopic),
-      grade: String(effectiveGrade),
-      language: String(language),
-      count,
-    });
-    teacherJsonCache.set(cacheKey, fallback);
-    return res.json(fallback);
+    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
   }
 
   const systemInstruction = `You are the PakLingo Flashcard Maker for Pakistani students specializing in ${subject}.
@@ -635,6 +581,7 @@ ${getEducationLanguageInstruction(language)}`;
 
   const prompt = `SUBJECT: ${subject}
 ACADEMIC LEVEL: ${effectiveGrade}
+DIFFICULTY: ${difficulty}
 TOPIC: "${effectiveTopic}"
 ${sourceText ? `Provided Text:\n"""\n${sourceText}\n"""\n` : ''}Number of Flashcards: ${count}`;
 
@@ -675,16 +622,8 @@ ${sourceText ? `Provided Text:\n"""\n${sourceText}\n"""\n` : ''}Number of Flashc
     teacherJsonCache.set(cacheKey, payload);
     return res.json(payload);
   } catch (err: any) {
-    console.warn('Teacher Flashcards AI failed, using curriculum flashcards generator:', err?.message || err);
-    const fallback = generateCurriculumFlashcards({
-      subject: String(subject),
-      topic: String(effectiveTopic),
-      grade: String(effectiveGrade),
-      language: String(language),
-      count,
-    });
-    teacherJsonCache.set(cacheKey, fallback);
-    return res.json(fallback);
+    console.error('Teacher Flashcards AI failed:', err?.message || err);
+    return res.status(503).json({ error: 'Unable to generate flashcards right now. Please try again shortly.' });
   }
 });
 
@@ -694,6 +633,7 @@ teacherRouter.post('/api/teacher/solve', async (req: Request, res: Response) => 
   const problem = typeof rawProblem === 'string' ? rawProblem.trim() : '';
   const subject = req.body.subject || 'Mathematics';
   const grade = req.body.grade || req.body.gradeLevel || 'Matric';
+  const difficulty = req.body.difficulty || 'Intermediate';
   const language = req.body.language || 'ur';
   const stream = Boolean(req.body.stream);
 
@@ -712,8 +652,8 @@ Help the student understand how to solve the problem step-by-step:
 ${MATH_AND_SCIENCE_FORMATTING_RULE}
 ${getEducationLanguageInstruction(language)}`;
 
-  const prompt = `Subject: ${subject}\nGrade Level: ${grade}\nProblem to solve:\n"${problem}"`;
-  const cacheKey = `teacher_solve_${language}_${subject}_${grade}_${problem.toLowerCase()}`;
+  const prompt = `Subject: ${subject}\nGrade Level: ${grade}\nDifficulty: ${difficulty}\nProblem to solve:\n"${problem}"`;
+  const cacheKey = `teacher_solve_${language}_${subject}_${grade}_${difficulty}_${problem.toLowerCase()}`;
 
   return handleTeacherTextGeneration(req, res, {
     actionName: 'Teacher Solve',
@@ -727,7 +667,7 @@ ${getEducationLanguageInstruction(language)}`;
 
 // 7. AI Teacher: Study Plan Generator
 teacherRouter.post('/api/teacher/study-plan', async (req: Request, res: Response) => {
-  const { subject = 'All Core Subjects', grade = 'Matric', availableTime = '2 hours daily', target = 'Board Exam Preparation', language = 'ur', stream = false } = req.body;
+  const { subject = 'All Core Subjects', grade = 'Matric', difficulty = 'Intermediate', availableTime = '2 hours daily', target = 'Board Exam Preparation', language = 'ur', stream = false } = req.body;
 
   const systemInstruction = `You are the PakLingo Academic Study Mentor.
 Generate a realistic, motivating study plan for Pakistani students:
@@ -738,8 +678,8 @@ Generate a realistic, motivating study plan for Pakistani students:
 
 ${getEducationLanguageInstruction(language)}`;
 
-  const prompt = `Subject: ${subject}\nGrade Level: ${grade}\nAvailable Study Time: "${availableTime}"\nTarget / Exam Goal: "${target}"`;
-  const cacheKey = `teacher_plan_${language}_${subject}_${grade}_${availableTime}_${target}`;
+  const prompt = `Subject: ${subject}\nGrade Level: ${grade}\nDifficulty: ${difficulty}\nAvailable Study Time: "${availableTime}"\nTarget / Exam Goal: "${target}"`;
+  const cacheKey = `teacher_plan_${language}_${subject}_${grade}_${difficulty}_${availableTime}_${target}`;
 
   return handleTeacherTextGeneration(req, res, {
     actionName: 'Teacher Study Plan',
@@ -750,3 +690,88 @@ ${getEducationLanguageInstruction(language)}`;
     stream: Boolean(stream),
   });
 });
+
+// 8. Faculty-Only Content Generator (RBAC Protected: faculty & admin)
+teacherRouter.post(
+  '/api/teacher/faculty-generate',
+  requireAuth,
+  requireRole('faculty', 'admin'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const {
+      toolType = 'lesson-plan',
+      subject = 'Computer Science',
+      grade = 'Matric (Class 9-10)',
+      topic,
+      difficulty = 'Intermediate',
+      instructions = '',
+      count = 5,
+      language = 'en',
+    } = req.body;
+
+    const cleanTopic = typeof topic === 'string' ? topic.trim() : '';
+    if (!cleanTopic) {
+      return res.status(400).json({ error: 'Topic or syllabus unit is required.' });
+    }
+
+    const ai = getGemini();
+    if (!ai) {
+      return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+    }
+
+    const toolInstructionsMap: Record<string, string> = {
+      'lesson-plan': 'Create a classroom-ready Lesson Plan with Learning Outcomes (SLOs), Prior Knowledge Check, 40-minute Instructional Timeline, Board/Visual Activities, Differentiation, and Formative Exit Ticket.',
+      'question-bank': `Create a Pakistani Board-style Question Bank (${count} MCQs with answer key, ${Math.max(2, Math.floor(Number(count) / 2))} Short Questions with marking schemes, and 2 Long Questions) aligned with FBISE/BISE SLO exams.`,
+      'rubric': 'Create an analytical Grading Rubric table (Criteria, Marks Distribution, Exemplary, Proficient, Developing, Needs Improvement) with clear grading descriptors.',
+      'lecture-outline': 'Create a structured Faculty Lecture Outline & Slide-by-Slide Teaching Script with key definitions, board diagrams/examples, and student discussion prompts.',
+      'assignment': 'Create a structured Student Homework / Lab Assignment Sheet with clear instructions, submission guidelines, evaluation criteria, and model solution notes for the instructor.',
+    };
+
+    const chosenGuidance = toolInstructionsMap[String(toolType)] || toolInstructionsMap['lesson-plan'];
+
+    const systemInstruction = `You are the PakLingo Faculty Academic Authoring Engine for Pakistani school, college, and university educators.
+${chosenGuidance}
+FORMAT RULES:
+- Output crisp, professional Markdown ready for classroom printing or LMS export.
+- Include realistic Pakistani curriculum (FBISE / BISE / HEC) pedagogical alignment where relevant.
+${MATH_AND_SCIENCE_FORMATTING_RULE}
+${getEducationLanguageInstruction(language)}`;
+
+    const prompt = `Faculty Tool Type: ${toolType}
+Subject: ${subject}
+Grade / Level: ${grade}
+Difficulty: ${difficulty}
+Topic / Unit: "${cleanTopic}"
+Instructor Notes: "${instructions || 'Standard board-aligned classroom delivery'}"`;
+
+    try {
+      const response = await callWithCandidateModels(
+        'Faculty Generate',
+        (modelName) =>
+          ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, temperature: 0.35 }),
+          }),
+        22000
+      );
+
+      const content = response.text || '';
+      if (!content) {
+        return res.status(503).json({ error: 'Unable to generate teaching material right now.' });
+      }
+
+      return res.json({
+        success: true,
+        toolType,
+        subject,
+        grade,
+        title: `${subject}: ${cleanTopic}`,
+        content,
+        createdBy: req.user?.email || 'faculty',
+      });
+    } catch (err: any) {
+      console.error('Faculty Generate Error:', err?.message || err);
+      return res.status(503).json({ error: 'Unable to generate teaching material right now.' });
+    }
+  }
+);

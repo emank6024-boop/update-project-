@@ -10,7 +10,12 @@ export const paTranslations: TranslationDictionary = {
   'nav.home': 'ہوم (گھر)',
   'nav.assistant': 'اے آئی معاون',
   'nav.translator': 'مترجم (بولی وٹاندرا)',
+  'nav.voiceAssistant': 'آواز تے آڈیو',
   'nav.documents': 'دستاویزاں تے او سی آر',
+  'nav.features': 'سہولتاں',
+  'nav.studentDashboard': 'طالبعلم پورٹل',
+  'nav.facultyDashboard': 'استاد پورٹل',
+  'nav.dedicatedTools': 'خاص اے آئی صفحے',
   'nav.factCheck': 'سچ پرکھ (حقائق تصدیق)',
   'nav.modules': 'سارے ماڈیولز',
   'nav.accessibility': 'سوکھیاں ترتیبات',
@@ -63,7 +68,7 @@ export const paTranslations: TranslationDictionary = {
 
   'module.translate.title': 'علاقائی لائیو مترجم',
   'module.translate.desc': 'پنجابی، اردو، سندھی، پشتو، بلوچی تے انگریزی وچ ترت ترجمہ تے رومن بول۔',
-  'module.translate.badge': '۱۰ بولیاں',
+  'module.translate.badge': '۱۱ بولیاں',
   'module.translate.action': 'ترجمہ کرو',
 
   'module.documents.title': 'دستاویزاں تے او سی آر پرکھ',
@@ -114,7 +119,7 @@ export const paTranslations: TranslationDictionary = {
   // Stats
   'stats.citizens': '۲۴ کروڑ+',
   'stats.citizensLabel': 'پاکستانی شہریاں دی خدمت',
-  'stats.languages': '۱۰+',
+  'stats.languages': '۱۱',
   'stats.languagesLabel': 'علاقائی بولیاں دی مدد',
   'stats.accuracy': '۹۹.۴٪',
   'stats.accuracyLabel': 'سرکاری معلومات دی درستی',
@@ -514,7 +519,6 @@ export const paTranslations: TranslationDictionary = {
   // Additional Navigation & Common Keys
   'nav.aiAssistant': 'اے آئی اسسٹنٹ',
   'nav.themeColor': 'تھیم رنگ',
-  'nav.dedicatedTools': 'خصوصی اے آئی ٹولز',
   'nav.viewAllFeatures': 'سارے فیچرز ویکھو ←',
   'common.send': 'گھلو',
   'common.generating': 'تیار ہو رہیا اے...',
@@ -576,4 +580,14 @@ export const paTranslations: TranslationDictionary = {
   'settings.presetColors': 'پہلاں توں تیار رنگ',
   'settings.customColorPicker': 'اپنی مرضی دا رنگ چنو (HEX)',
   'settings.customColorDesc': 'کوئی وی رنگ چنو یا 6 ہنسیاں دا کوڈ لکھو۔ لکھائی دی صفائی خودکار طریقے نال محفوظ رہوے گی۔',
+
+  // Extended Accessibility & Auth RBAC Keys
+  'settings.screenReaderMode': 'سکرین ریڈر واضح موڈ',
+  'settings.screenReaderModeDesc': 'کی بورڈ فوکس تے سکرین ریڈرز لئی واضح فریم تے پڑھن دی سوکھ ودھاندا اے',
+  'settings.reducedMotion': 'گھٹ حرکت (Reduced Motion)',
+  'settings.reducedMotionDesc': 'سارے صفحیاں تے اینیمیشن تے حرکت نوں گھٹ کردا اے',
+  'auth.loginRequired': 'اجازت یافتہ رسائی ضروری اے',
+  'auth.loginRequiredDesc': 'اس پورٹل تیکر جان لئی مہربانی کر کے اپنے مجاز اکاؤنٹ نال لاگ ان کرو۔',
+  'auth.signInOrCreate': 'لاگ ان / اکاؤنٹ بناؤ',
+  'common.backToHome': 'ہوم تے واپس جاؤ',
 };

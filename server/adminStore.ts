@@ -1,7 +1,7 @@
-/**
- * PakLingo AI - Enterprise Administrative Data Store
- * Secure server-side in-memory repository for users, activity, telemetry, conversations, and audit logs.
- */
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { AuthService, PRIMARY_ADMIN_EMAIL, UserRole } from './authService.js';
 
 export interface AdminUser {
   id: string;
@@ -17,6 +17,7 @@ export interface AppUserRecord {
   id: string;
   name: string;
   email: string;
+  role: UserRole;
   provider: 'google' | 'email' | 'guest';
   status: 'active' | 'deactivated';
   createdAt: string;
@@ -101,7 +102,15 @@ export interface DocumentRecord {
 export interface AdminAuditLog {
   id: string;
   adminEmail: string;
-  action: 'user_deactivated' | 'user_reactivated' | 'export_data' | 'settings_updated' | 'admin_login' | 'admin_logout';
+  action:
+    | 'user_deactivated'
+    | 'user_reactivated'
+    | 'user_role_updated'
+    | 'export_data'
+    | 'settings_updated'
+    | 'admin_login'
+    | 'admin_logout'
+    | 'admin_setup';
   targetType: 'user' | 'system' | 'export' | 'session';
   targetId?: string;
   details: string;
@@ -137,6 +146,76 @@ export interface SystemSettingsConfig {
   auditLogRetentionDays: number;
 }
 
+interface PersistedAdminState {
+  adminPasscodeHash?: string;
+  adminPasscodeSalt?: string;
+  users: AppUserRecord[];
+  activities: UserActivityEvent[];
+  conversations: ConversationRecord[];
+  translations: TranslationRecord[];
+  documents: DocumentRecord[];
+  auditLogs: AdminAuditLog[];
+  settings: SystemSettingsConfig;
+  latencySamplesMs: number[];
+  requestOutcomes: { success: number; failure: number };
+}
+
+const DATA_DIR = path.join(process.cwd(), 'data');
+const STORE_FILE = path.join(DATA_DIR, 'admin-store.json');
+
+if (!fs.existsSync(DATA_DIR)) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  } catch (e) {
+    console.error('Failed to create data directory:', e);
+  }
+}
+
+const DEFAULT_SETTINGS: SystemSettingsConfig = {
+  siteName: 'PakLingo AI - Pakistan Multilingual AI Platform',
+  maintenanceMode: false,
+  allowPublicSignups: true,
+  dataRetentionDays: 90,
+  rateLimitPerMinute: 60,
+  defaultLanguage: 'ur',
+  enabledFeatures: {
+    chat: true,
+    translate: true,
+    ocrDocuments: true,
+    governmentAssistant: true,
+    teacher: true,
+    medical: true,
+    farmer: true,
+    legal: true,
+    voiceAssistant: true,
+    fakeNewsDetector: true,
+    signLanguage: true,
+  },
+  aiModels: {
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModel: 'gemini-3.5-flash-lite',
+    ttsModel: 'gemini-3.8-flash-lite-tts',
+  },
+  auditLogRetentionDays: 180,
+};
+
+function hashPasscode(passcode: string, saltHex?: string): { salt: string; hash: string } {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(passcode, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPasscodeHash(passcode: string, salt: string, expectedHash: string): boolean {
+  try {
+    const derived = crypto.scryptSync(passcode, salt, 64);
+    const expected = Buffer.from(expectedHash, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
 class AdminStore {
   private adminSessions = new Map<string, { admin: AdminUser; expiresAt: number }>();
   private users = new Map<string, AppUserRecord>();
@@ -145,512 +224,258 @@ class AdminStore {
   private translations: TranslationRecord[] = [];
   private documents: DocumentRecord[] = [];
   private auditLogs: AdminAuditLog[] = [];
-  private settings: SystemSettingsConfig;
+  private settings: SystemSettingsConfig = { ...DEFAULT_SETTINGS };
+  private adminPasscodeHash?: string;
+  private adminPasscodeSalt?: string;
+  private latencySamplesMs: number[] = [];
+  private requestOutcomes = { success: 0, failure: 0 };
 
   constructor() {
-    this.settings = {
-      siteName: 'PakLingo AI - Pakistan Multilingual AI Platform',
-      maintenanceMode: false,
-      allowPublicSignups: true,
-      dataRetentionDays: 90,
-      rateLimitPerMinute: 60,
-      defaultLanguage: 'ur',
-      enabledFeatures: {
-        chat: true,
-        translate: true,
-        ocrDocuments: true,
-        governmentAssistant: true,
-        teacher: true,
-        medical: true,
-        farmer: true,
-        legal: true,
-        voiceAssistant: true,
-        fakeNewsDetector: true,
-        signLanguage: true,
-      },
-      aiModels: {
-        primaryModel: 'gemini-3.1-flash-lite',
-        fallbackModel: 'gemini-3.8-flash',
-        ttsModel: 'gemini-3.1-flash-tts-preview',
-      },
-      auditLogRetentionDays: 180,
-    };
-
-    this.seedInitialData();
+    this.loadFromDisk();
   }
 
-  private seedInitialData() {
-    // Seed initial users
-    const seedUsers: AppUserRecord[] = [
-      {
-        id: 'usr_eman_01',
-        name: 'Eman Paracha',
-        email: 'emanparacha6024@gmail.com',
-        provider: 'google',
-        status: 'active',
-        createdAt: '2026-08-10T09:15:00Z',
-        lastActiveAt: new Date().toISOString(),
-        preferredLanguage: 'ur',
-        theme: 'dark',
-        fontSize: 'md',
-        voicePreference: 'Kore (Urdu/English)',
-        mostRecentFeature: 'Government Assistant',
-        stats: {
-          conversationsCount: 14,
-          searchesCount: 28,
-          translationsCount: 19,
-          documentsCount: 6,
-          aiRequestsCount: 67,
-          featuresUsed: ['Government Assistant', 'Live Translator', 'AI Teacher', 'Document Intelligence', 'Legal Assistant'],
-          languagesUsed: ['Urdu', 'English', 'Pashto', 'Punjabi'],
-        },
-      },
-      {
-        id: 'usr_tariq_02',
-        name: 'Tariq Mehmood',
-        email: 'tariq.mehmood@uet.edu.pk',
-        provider: 'email',
-        status: 'active',
-        createdAt: '2026-08-14T11:20:00Z',
-        lastActiveAt: new Date(Date.now() - 42 * 60 * 1000).toISOString(),
-        preferredLanguage: 'pa',
-        theme: 'blue',
-        fontSize: 'lg',
-        voicePreference: 'Fenrir',
-        mostRecentFeature: 'Farmer Assistant',
-        stats: {
-          conversationsCount: 8,
-          searchesCount: 15,
-          translationsCount: 11,
-          documentsCount: 2,
-          aiRequestsCount: 36,
-          featuresUsed: ['Farmer Assistant', 'Live Translator', 'Medical Assistant'],
-          languagesUsed: ['Punjabi', 'Urdu'],
-        },
-      },
-      {
-        id: 'usr_fatima_03',
-        name: 'Dr. Fatima Noor',
-        email: 'dr.fatima@kemu.edu.pk',
-        provider: 'email',
-        status: 'active',
-        createdAt: '2026-08-18T14:45:00Z',
-        lastActiveAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
-        preferredLanguage: 'en',
-        theme: 'purple',
-        fontSize: 'md',
-        voicePreference: 'Zephyr',
-        mostRecentFeature: 'Medical Assistant',
-        stats: {
-          conversationsCount: 22,
-          searchesCount: 45,
-          translationsCount: 38,
-          documentsCount: 9,
-          aiRequestsCount: 114,
-          featuresUsed: ['Medical Assistant', 'Live Translator', 'Document Intelligence', 'Legal Assistant'],
-          languagesUsed: ['English', 'Urdu', 'Sindhi'],
-        },
-      },
-      {
-        id: 'usr_gul_04',
-        name: 'Gul Khan Baloch',
-        email: 'gulkhan.quetta@gmail.com',
-        provider: 'google',
-        status: 'active',
-        createdAt: '2026-08-22T08:10:00Z',
-        lastActiveAt: new Date(Date.now() - 6 * 3600 * 1000).toISOString(),
-        preferredLanguage: 'bal',
-        theme: 'dark',
-        fontSize: 'lg',
-        voicePreference: 'Charon',
-        mostRecentFeature: 'Live Translator',
-        stats: {
-          conversationsCount: 5,
-          searchesCount: 12,
-          translationsCount: 27,
-          documentsCount: 1,
-          aiRequestsCount: 45,
-          featuresUsed: ['Live Translator', 'Government Assistant'],
-          languagesUsed: ['Balochi', 'Urdu', 'English'],
-        },
-      },
-      {
-        id: 'usr_zainab_05',
-        name: 'Zainab Bibi',
-        email: 'zainab.student@gmail.com',
-        provider: 'email',
-        status: 'active',
-        createdAt: '2026-08-25T16:30:00Z',
-        lastActiveAt: new Date(Date.now() - 14 * 3600 * 1000).toISOString(),
-        preferredLanguage: 'ur',
-        theme: 'pink',
-        fontSize: 'md',
-        voicePreference: 'Kore',
-        mostRecentFeature: 'AI Teacher',
-        stats: {
-          conversationsCount: 19,
-          searchesCount: 34,
-          translationsCount: 14,
-          documentsCount: 5,
-          aiRequestsCount: 72,
-          featuresUsed: ['AI Teacher', 'Fake News Detector', 'Live Translator'],
-          languagesUsed: ['Urdu', 'English'],
-        },
-      },
-      {
-        id: 'usr_guest_demo',
-        name: 'Guest Explorer',
-        email: 'guest@paklingo.ai',
-        provider: 'guest',
-        status: 'active',
-        createdAt: '2026-09-01T10:00:00Z',
-        lastActiveAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-        preferredLanguage: 'ur',
-        theme: 'dark',
-        fontSize: 'md',
-        voicePreference: 'Puck',
-        mostRecentFeature: 'Chat Assistant',
-        stats: {
-          conversationsCount: 4,
-          searchesCount: 9,
-          translationsCount: 6,
-          documentsCount: 1,
-          aiRequestsCount: 20,
-          featuresUsed: ['Chat Assistant', 'Live Translator', 'Tools'],
-          languagesUsed: ['Urdu', 'English'],
-        },
-      },
-    ];
-
-    for (const u of seedUsers) {
-      this.users.set(u.id, u);
+  private loadFromDisk() {
+    try {
+      if (fs.existsSync(STORE_FILE)) {
+        const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<PersistedAdminState>;
+        this.adminPasscodeHash = parsed.adminPasscodeHash;
+        this.adminPasscodeSalt = parsed.adminPasscodeSalt;
+        if (Array.isArray(parsed.users)) {
+          this.users = new Map(
+            parsed.users.map((u) => [
+              u.id,
+              {
+                ...u,
+                role:
+                  u.email.toLowerCase() === PRIMARY_ADMIN_EMAIL
+                    ? 'admin'
+                    : u.role || AuthService.getRoleForEmail(u.email),
+              },
+            ])
+          );
+        }
+        if (Array.isArray(parsed.activities)) this.activities = parsed.activities;
+        if (Array.isArray(parsed.conversations)) {
+          this.conversations = new Map(parsed.conversations.map((c) => [c.id, c]));
+        }
+        if (Array.isArray(parsed.translations)) this.translations = parsed.translations;
+        if (Array.isArray(parsed.documents)) this.documents = parsed.documents;
+        if (Array.isArray(parsed.auditLogs)) this.auditLogs = parsed.auditLogs;
+        if (parsed.settings) {
+          this.settings = {
+            ...DEFAULT_SETTINGS,
+            ...parsed.settings,
+            enabledFeatures: {
+              ...DEFAULT_SETTINGS.enabledFeatures,
+              ...(parsed.settings.enabledFeatures || {}),
+            },
+            aiModels: {
+              ...DEFAULT_SETTINGS.aiModels,
+              ...(parsed.settings.aiModels || {}),
+            },
+          };
+        }
+        if (Array.isArray(parsed.latencySamplesMs)) {
+          this.latencySamplesMs = parsed.latencySamplesMs.slice(-200);
+        }
+        if (parsed.requestOutcomes) {
+          this.requestOutcomes = {
+            success: Number(parsed.requestOutcomes.success) || 0,
+            failure: Number(parsed.requestOutcomes.failure) || 0,
+          };
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load admin-store.json:', err);
     }
 
-    // Seed initial conversations
-    const seedConversations: ConversationRecord[] = [
-      {
-        id: 'conv_nadra_01',
-        userId: 'usr_eman_01',
-        userName: 'Eman Paracha',
-        userEmail: 'emanparacha6024@gmail.com',
-        title: 'NADRA Smart NIC renewal and fee verification',
-        category: 'Government Services',
-        language: 'Urdu',
-        messageCount: 4,
-        createdAt: '2026-09-04T10:20:00Z',
-        updatedAt: '2026-09-04T10:24:00Z',
-        messages: [
-          {
-            id: 'm1',
-            sender: 'user',
-            text: 'NADRA Smart CNIC renewal ke liye fee aur documents kya hain?',
-            timestamp: '2026-09-04T10:20:00Z',
-          },
-          {
-            id: 'm2',
-            sender: 'assistant',
-            text: 'نادرا اسمارٹ سی این آئی سی کی تجدید کے لیے نارمل فیس 750 روپے، ارجنٹ 1500 روپے، اور ایگزیکٹو فیس 2500 روپے ہے۔ آپ کا پرانا شناختی کارڈ اور والدین یا شریک حیات کا شناختی کارڈ درکار ہوتا ہے۔',
-            timestamp: '2026-09-04T10:21:00Z',
-          },
-          {
-            id: 'm3',
-            sender: 'user',
-            text: 'Kya Pak-ID app se online renew ho sakta hai?',
-            timestamp: '2026-09-04T10:23:00Z',
-          },
-          {
-            id: 'm4',
-            sender: 'assistant',
-            text: 'جی ہاں، آپ آفیشل Pak-ID موبائل ایپ یا id.nadra.gov.pk پر جا کر بائیو میٹرک فنگر پرنٹ اسکین کر کے گھر بیٹھے آن لائن اپلائی کر سکتے ہیں۔',
-            timestamp: '2026-09-04T10:24:00Z',
-          },
-        ],
-      },
-      {
-        id: 'conv_physics_02',
-        userId: 'usr_zainab_05',
-        userName: 'Zainab Bibi',
-        userEmail: 'zainab.student@gmail.com',
-        title: 'Matric Physics: Newton third law of motion explanation',
-        category: 'Education (Matric)',
-        language: 'English / Urdu',
-        messageCount: 3,
-        createdAt: '2026-09-04T16:15:00Z',
-        updatedAt: '2026-09-04T16:18:00Z',
-        messages: [
-          {
-            id: 'm1',
-            sender: 'user',
-            text: 'Please explain Newton third law of motion with cricket ball example.',
-            timestamp: '2026-09-04T16:15:00Z',
-          },
-          {
-            id: 'm2',
-            sender: 'assistant',
-            text: 'Newton\'s Third Law states: "To every action there is always an equal and opposite reaction." When a cricket bat hits the ball, the bat exerts an action force on the ball, driving it forward. Simultaneously, the ball exerts an equal reaction force backward onto the bat.',
-            timestamp: '2026-09-04T16:16:30Z',
-          },
-        ],
-      },
-      {
-        id: 'conv_wheat_03',
-        userId: 'usr_tariq_02',
-        userName: 'Tariq Mehmood',
-        userEmail: 'tariq.mehmood@uet.edu.pk',
-        title: 'Kanak de pille te bhure rung de nishan (Wheat rust diagnosis)',
-        category: 'Agriculture',
-        language: 'Punjabi',
-        messageCount: 2,
-        createdAt: '2026-09-05T08:10:00Z',
-        updatedAt: '2026-09-05T08:12:00Z',
-        messages: [
-          {
-            id: 'm1',
-            sender: 'user',
-            text: 'گندم دے پتیاں تے پیلا سفوف جم ریا اے، کی علاج کیتا جائے؟',
-            timestamp: '2026-09-05T08:10:00Z',
-          },
-          {
-            id: 'm2',
-            sender: 'assistant',
-            text: 'ایہ کنک دی زرد کنگی (Yellow Rust) دے علامات نیں۔ محکمہ زراعت پنجاب دی ہدایت مطابق پروپیکونازول (Propiconazole) 250 EC 200 ملی لیٹر فی ایکڑ سپرے کرو۔',
-            timestamp: '2026-09-05T08:12:00Z',
-          },
-        ],
-      },
-    ];
-
-    for (const c of seedConversations) {
-      this.conversations.set(c.id, c);
-    }
-
-    // Seed initial translations
-    this.translations = [
-      {
-        id: 'tr_1',
-        userId: 'usr_eman_01',
-        userName: 'Eman Paracha',
-        userEmail: 'emanparacha6024@gmail.com',
-        sourceLang: 'en',
-        targetLang: 'ps',
-        sourceTextSnippet: 'Residential Lease Agreement: The tenant agrees not to sublet the premises...',
-        translatedSnippet: 'د استوګنې د کرایې تړون: کرایه کوونکی موافقه کوي چې کور په فرعي توګه بل چا ته په کرایه ورنه کړي...',
-        charCount: 215,
-        timestamp: new Date(Date.now() - 35 * 60 * 1000).toISOString(),
-        tool: 'Live Translator',
-      },
-      {
-        id: 'tr_2',
-        userId: 'usr_fatima_03',
-        userName: 'Dr. Fatima Noor',
-        userEmail: 'dr.fatima@kemu.edu.pk',
-        sourceLang: 'en',
-        targetLang: 'sd',
-        sourceTextSnippet: 'Take one tablet twice daily after meals. Maintain adequate fluid intake.',
-        translatedSnippet: 'کاڌي کان پوءِ ڏينهن ۾ ٻه ڀيرا هڪ گوري کائو. پاڻي جو سٺو استعمال رکو.',
-        charCount: 78,
-        timestamp: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
-        tool: 'Medical Assistant',
-      },
-      {
-        id: 'tr_3',
-        userId: 'usr_tariq_02',
-        userName: 'Tariq Mehmood',
-        userEmail: 'tariq.mehmood@uet.edu.pk',
-        sourceLang: 'en',
-        targetLang: 'pa',
-        sourceTextSnippet: 'Irrigation should be delayed if rainfall exceeds 25mm in the next 48 hours.',
-        translatedSnippet: 'جے اگلے 48 گھنٹیاں وچ 25 ملی میٹر توں ودھ بارش ہووے تاں پانی نہ لاؤ۔',
-        charCount: 82,
-        timestamp: new Date(Date.now() - 300 * 60 * 1000).toISOString(),
-        tool: 'Farmer Assistant',
-      },
-      {
-        id: 'tr_4',
-        userId: 'usr_gul_04',
-        userName: 'Gul Khan Baloch',
-        userEmail: 'gulkhan.quetta@gmail.com',
-        sourceLang: 'ur',
-        targetLang: 'bal',
-        sourceTextSnippet: 'تعلیمی وظیفے کے لیے ڈومیسائل اور مارکس شیٹ کی تصدیق لازمی ہے۔',
-        translatedSnippet: 'وانگ ءُ زانگ ءِ اسکالرشپ ءِ واستہ ڈومیسائل ءُ مارکس شیٹ تصدیق کنگ المی اِنت۔',
-        charCount: 95,
-        timestamp: new Date(Date.now() - 600 * 60 * 1000).toISOString(),
-        tool: 'Live Translator',
-      },
-    ];
-
-    // Seed initial documents
-    this.documents = [
-      {
-        id: 'doc_101',
-        userId: 'usr_eman_01',
-        userName: 'Eman Paracha',
-        userEmail: 'emanparacha6024@gmail.com',
-        fileName: 'LESCO_Electricity_Bill_Aug2026.pdf',
-        fileSize: '1.4 MB',
-        mimeType: 'application/pdf',
-        processingStatus: 'completed',
-        feature: 'OCR Document Intelligence',
-        language: 'English / Urdu',
-        summary: 'Extracted consumer ref 08-11254-0984321, consumption 384 units, payable PKR 18,930.',
-        timestamp: new Date(Date.now() - 180 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 'doc_102',
-        userId: 'usr_fatima_03',
-        userName: 'Dr. Fatima Noor',
-        userEmail: 'dr.fatima@kemu.edu.pk',
-        fileName: 'Lab_Pathology_Report_CBC.jpg',
-        fileSize: '2.8 MB',
-        mimeType: 'image/jpeg',
-        processingStatus: 'completed',
-        feature: 'Medical Assistant',
-        language: 'English',
-        summary: 'Identified Hb 10.2 g/dL (mild microcytic anemia), normal TLC and platelet counts.',
-        timestamp: new Date(Date.now() - 360 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 'doc_103',
-        userId: 'usr_tariq_02',
-        userName: 'Tariq Mehmood',
-        userEmail: 'tariq.mehmood@uet.edu.pk',
-        fileName: 'Challan_32A_Agricultural_Fee.png',
-        fileSize: '850 KB',
-        mimeType: 'image/png',
-        processingStatus: 'completed',
-        feature: 'Government Assistant',
-        language: 'Urdu',
-        summary: 'Verified Head of Account C03136 for provincial irrigation water cess payment.',
-        timestamp: new Date(Date.now() - 720 * 60 * 1000).toISOString(),
-      },
-    ];
-
-    // Seed initial activity logs
-    this.activities = [
-      {
-        id: 'act_1',
-        userId: 'usr_eman_01',
-        userName: 'Eman Paracha',
-        userEmail: 'emanparacha6024@gmail.com',
-        type: 'chat',
-        feature: 'Government Assistant',
-        language: 'Urdu',
-        summary: 'Queried NADRA Smart CNIC renewal fee and required documents',
-        timestamp: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 'act_2',
-        userId: 'usr_eman_01',
-        userName: 'Eman Paracha',
-        userEmail: 'emanparacha6024@gmail.com',
-        type: 'translation',
-        feature: 'Live Translator',
-        language: 'Pashto',
-        summary: 'Translated 215 characters from English to Pashto',
-        timestamp: new Date(Date.now() - 35 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 'act_3',
-        userId: 'usr_tariq_02',
-        userName: 'Tariq Mehmood',
-        userEmail: 'tariq.mehmood@uet.edu.pk',
-        type: 'tool_use',
-        feature: 'Farmer Assistant',
-        language: 'Punjabi',
-        summary: 'Wheat crop yellow rust diagnosis inquiry',
-        timestamp: new Date(Date.now() - 50 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 'act_4',
-        userId: 'usr_fatima_03',
-        userName: 'Dr. Fatima Noor',
-        userEmail: 'dr.fatima@kemu.edu.pk',
-        type: 'document',
-        feature: 'OCR Document Intelligence',
-        language: 'English',
-        summary: 'Uploaded and analyzed Lab_Pathology_Report_CBC.jpg',
-        timestamp: new Date(Date.now() - 110 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 'act_5',
-        userId: 'usr_zainab_05',
-        userName: 'Zainab Bibi',
-        userEmail: 'zainab.student@gmail.com',
-        type: 'search',
-        feature: 'AI Teacher',
-        language: 'Urdu',
-        summary: 'Searched for Matric Class 9 Physics kinematics questions',
-        timestamp: new Date(Date.now() - 140 * 60 * 1000).toISOString(),
-      },
-      {
-        id: 'act_6',
-        userId: 'usr_gul_04',
-        userName: 'Gul Khan Baloch',
-        userEmail: 'gulkhan.quetta@gmail.com',
-        type: 'translation',
-        feature: 'Live Translator',
-        language: 'Balochi',
-        summary: 'Translated official domicile notice from Urdu to Balochi',
-        timestamp: new Date(Date.now() - 240 * 60 * 1000).toISOString(),
-      },
-    ];
-
-    // Seed audit log
-    this.auditLogs.push({
-      id: 'audit_init',
-      adminEmail: 'system@paklingo.ai',
-      action: 'admin_login',
-      targetType: 'system',
-      details: 'PakLingo Enterprise Administrative Gateway initialized with secure authorization enforcement.',
-      timestamp: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
-    });
+    // Ensure real registered users from AuthService are reflected in users map
+    this.reconcileAuthUsers();
   }
 
-  // --- Authentication & Session Management ---
+  private reconcileAuthUsers() {
+    let changed = false;
+    for (const authUser of AuthService.getAllUsers()) {
+      if (authUser.isDemo) continue;
+      if (!this.users.has(authUser.id)) {
+        this.users.set(authUser.id, {
+          id: authUser.id,
+          name: authUser.name,
+          email: authUser.email,
+          role: authUser.role,
+          provider: authUser.provider,
+          status: 'active',
+          createdAt: authUser.createdAt,
+          lastActiveAt: authUser.createdAt,
+          preferredLanguage: 'ur',
+          theme: 'dark',
+          fontSize: 'md',
+          voicePreference: 'Kore',
+          mostRecentFeature: 'Login',
+          stats: {
+            conversationsCount: 0,
+            searchesCount: 0,
+            translationsCount: 0,
+            documentsCount: 0,
+            aiRequestsCount: 0,
+            featuresUsed: [],
+            languagesUsed: [],
+          },
+        });
+        changed = true;
+      } else {
+        const existing = this.users.get(authUser.id)!;
+        if (existing.role !== authUser.role) {
+          existing.role = authUser.role;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.saveToDisk();
+  }
 
-  public authenticateAdmin(email: string, password: string): { token: string; admin: AdminUser } | null {
-    const cleanEmail = email.trim().toLowerCase();
-    
-    // Authorized administrator accounts
-    const isAuthorizedEmail =
-      cleanEmail === 'admin@paklingo.ai' ||
-      cleanEmail === 'emanparacha6024@gmail.com' ||
-      cleanEmail === 'emank20061@gmail.com';
+  private saveToDisk() {
+    try {
+      const payload: PersistedAdminState = {
+        adminPasscodeHash: this.adminPasscodeHash,
+        adminPasscodeSalt: this.adminPasscodeSalt,
+        users: Array.from(this.users.values()),
+        activities: this.activities.slice(0, 2000),
+        conversations: Array.from(this.conversations.values()),
+        translations: this.translations.slice(0, 1000),
+        documents: this.documents.slice(0, 500),
+        auditLogs: this.auditLogs.slice(0, 500),
+        settings: this.settings,
+        latencySamplesMs: this.latencySamplesMs.slice(-200),
+        requestOutcomes: this.requestOutcomes,
+      };
+      fs.writeFileSync(STORE_FILE, JSON.stringify(payload, null, 2), 'utf-8');
+    } catch (err) {
+      console.error('Failed to persist admin-store.json:', err);
+    }
+  }
 
-    // Standard secure admin verification
-    const isValidPassword = password === 'Admin@PakLingo2026!' || password === 'paklingo2026' || password === 'admin123';
+  // --- Admin Auth & Bootstrap ---
 
-    if (!isAuthorizedEmail || !isValidPassword) {
-      return null;
+  public isAuthorizedAdminEmail(email: string): boolean {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) return false;
+    if (clean === PRIMARY_ADMIN_EMAIL) return true;
+    const role = AuthService.getRoleForEmail(clean);
+    return role === 'admin';
+  }
+
+  public hasPasscodeConfigured(): boolean {
+    return Boolean(process.env.ADMIN_PASSCODE?.trim() || (this.adminPasscodeHash && this.adminPasscodeSalt));
+  }
+
+  public setupInitialPasscode(
+    email: string,
+    passcode: string
+  ): { success: true; token: string; admin: AdminUser } | { success: false; error: string } {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (cleanEmail !== PRIMARY_ADMIN_EMAIL) {
+      return {
+        success: false,
+        error: `Only the primary owner (${PRIMARY_ADMIN_EMAIL}) can initialize the admin passcode.`,
+      };
+    }
+    if (this.hasPasscodeConfigured()) {
+      return {
+        success: false,
+        error: 'Administrator passcode is already configured. Please sign in normally.',
+      };
+    }
+    if (!passcode || passcode.length < 8) {
+      return {
+        success: false,
+        error: 'Passcode must be at least 8 characters long.',
+      };
     }
 
-    const isOwner = cleanEmail === 'emanparacha6024@gmail.com' || cleanEmail === 'emank20061@gmail.com';
-    const admin: AdminUser = {
-      id: isOwner ? 'adm_eman_owner' : 'adm_super_01',
-      name: isOwner ? 'Eman (System Owner)' : 'Principal System Administrator',
-      email: cleanEmail,
-      role: 'super_admin',
-      createdAt: '2026-08-01T00:00:00Z',
-      lastLoginAt: new Date().toISOString(),
-    };
-
-    const token = `adm_tok_${Date.now()}_${Math.random().toString(36).substring(2, 12)}`;
-    // Session valid for 24 hours
-    const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
-
-    this.adminSessions.set(token, { admin, expiresAt });
-
+    const { salt, hash } = hashPasscode(passcode);
+    this.adminPasscodeSalt = salt;
+    this.adminPasscodeHash = hash;
     this.auditLogs.unshift({
       id: `audit_${Date.now()}`,
       adminEmail: cleanEmail,
-      action: 'admin_login',
+      action: 'admin_setup',
       targetType: 'session',
-      details: `Administrator authenticated successfully from admin portal`,
+      details: 'Initial administrator passcode configured securely.',
       timestamp: new Date().toISOString(),
     });
+    this.saveToDisk();
 
-    return { token, admin };
+    return this.createAdminSession(cleanEmail, 'Eman (Administrator)');
+  }
+
+  private createAdminSession(email: string, name?: string): { success: true; token: string; admin: AdminUser } {
+    const cleanEmail = email.trim().toLowerCase();
+    const admin: AdminUser = {
+      id: cleanEmail === PRIMARY_ADMIN_EMAIL ? 'adm_owner' : `adm_${crypto.createHash('sha256').update(cleanEmail).digest('hex').slice(0, 10)}`,
+      name: name || (cleanEmail === PRIMARY_ADMIN_EMAIL ? 'Eman (System Owner)' : cleanEmail.split('@')[0]),
+      email: cleanEmail,
+      role: 'super_admin',
+      createdAt: new Date().toISOString(),
+      lastLoginAt: new Date().toISOString(),
+    };
+
+    const token = 'adm_tok_' + crypto.randomBytes(32).toString('hex');
+    const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+    this.adminSessions.set(token, { admin, expiresAt });
+
+    this.auditLogs.unshift({
+      id: `audit_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      adminEmail: cleanEmail,
+      action: 'admin_login',
+      targetType: 'session',
+      details: 'Administrator authenticated via admin gateway.',
+      timestamp: new Date().toISOString(),
+    });
+    this.saveToDisk();
+
+    return { success: true, token, admin };
+  }
+
+  public authenticateAdmin(email: string, password: string): { token: string; admin: AdminUser } | null {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!this.isAuthorizedAdminEmail(cleanEmail) || !password) {
+      return null;
+    }
+
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    let valid = false;
+
+    if (envPasscode) {
+      const bufA = crypto.createHash('sha256').update(password).digest();
+      const bufB = crypto.createHash('sha256').update(envPasscode).digest();
+      valid = crypto.timingSafeEqual(bufA, bufB);
+    } else if (this.adminPasscodeHash && this.adminPasscodeSalt) {
+      valid = verifyPasscodeHash(password, this.adminPasscodeSalt, this.adminPasscodeHash);
+    }
+
+    if (!valid) {
+      return null;
+    }
+
+    const session = this.createAdminSession(cleanEmail);
+    return { token: session.token, admin: session.admin };
+  }
+
+  public authenticateVerifiedAdminIdentity(user: {
+    email: string;
+    name?: string;
+    role?: UserRole;
+    emailVerified?: boolean;
+  }): { token: string; admin: AdminUser } | null {
+    const cleanEmail = (user.email || '').trim().toLowerCase();
+    if (!cleanEmail || user.emailVerified === false) return null;
+    if (cleanEmail !== PRIMARY_ADMIN_EMAIL && user.role !== 'admin') {
+      return null;
+    }
+    const session = this.createAdminSession(cleanEmail, user.name);
+    return { token: session.token, admin: session.admin };
   }
 
   public verifyAdminToken(token: string): AdminUser | null {
@@ -672,33 +497,64 @@ class AdminStore {
         adminEmail: session.admin.email,
         action: 'admin_logout',
         targetType: 'session',
-        details: `Administrator logged out`,
+        details: 'Administrator logged out.',
         timestamp: new Date().toISOString(),
       });
       this.adminSessions.delete(token);
+      this.saveToDisk();
     }
   }
 
   // --- Telemetry & Live User Synchronization ---
 
-  public syncUserFromClient(user: { id: string; name: string; email: string; provider?: string; preferredLanguage?: string; theme?: string; fontSize?: string }): AppUserRecord {
+  public recordApiPerformance(latencyMs: number, success: boolean): void {
+    if (Number.isFinite(latencyMs) && latencyMs >= 0) {
+      this.latencySamplesMs.push(Math.round(latencyMs));
+      if (this.latencySamplesMs.length > 200) {
+        this.latencySamplesMs.shift();
+      }
+    }
+    if (success) {
+      this.requestOutcomes.success += 1;
+    } else {
+      this.requestOutcomes.failure += 1;
+    }
+  }
+
+  public syncUserFromClient(user: {
+    id: string;
+    name: string;
+    email: string;
+    role?: UserRole;
+    provider?: string;
+    preferredLanguage?: string;
+    theme?: string;
+    fontSize?: string;
+  }): AppUserRecord {
     const existing = this.users.get(user.id);
     const now = new Date().toISOString();
+    const resolvedRole: UserRole =
+      (user.email || '').trim().toLowerCase() === PRIMARY_ADMIN_EMAIL
+        ? 'admin'
+        : user.role || AuthService.getRoleForEmail(user.email);
 
     if (existing) {
       existing.name = user.name || existing.name;
       existing.email = user.email || existing.email;
+      existing.role = resolvedRole;
       existing.lastActiveAt = now;
       if (user.preferredLanguage) existing.preferredLanguage = user.preferredLanguage;
       if (user.theme) existing.theme = user.theme;
       if (user.fontSize) existing.fontSize = user.fontSize;
+      this.saveToDisk();
       return existing;
     }
 
     const newUser: AppUserRecord = {
       id: user.id,
       name: user.name || 'PakLingo User',
-      email: user.email || 'user@paklingo.ai',
+      email: user.email || 'user@paklingo.local',
+      role: resolvedRole,
       provider: (user.provider as any) || 'email',
       status: 'active',
       createdAt: now,
@@ -706,27 +562,28 @@ class AdminStore {
       preferredLanguage: user.preferredLanguage || 'ur',
       theme: user.theme || 'dark',
       fontSize: user.fontSize || 'md',
-      voicePreference: 'Kore (Urdu/English)',
+      voicePreference: 'Kore',
       mostRecentFeature: 'Home',
       stats: {
         conversationsCount: 0,
         searchesCount: 0,
         translationsCount: 0,
         documentsCount: 0,
-        aiRequestsCount: 1,
-        featuresUsed: ['Home'],
-        languagesUsed: [user.preferredLanguage || 'Urdu'],
+        aiRequestsCount: 0,
+        featuresUsed: [],
+        languagesUsed: user.preferredLanguage ? [user.preferredLanguage] : [],
       },
     };
 
     this.users.set(newUser.id, newUser);
+    this.saveToDisk();
     return newUser;
   }
 
   public recordActivity(activity: {
-    userId?: string;
-    userName?: string;
-    userEmail?: string;
+    userId: string;
+    userName: string;
+    userEmail: string;
     type: 'chat' | 'search' | 'translation' | 'document' | 'tool_use' | 'settings_change' | 'auth';
     feature: string;
     language?: string;
@@ -734,13 +591,13 @@ class AdminStore {
     details?: Record<string, any>;
   }): UserActivityEvent {
     const event: UserActivityEvent = {
-      id: `act_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      userId: activity.userId || 'usr_guest',
-      userName: activity.userName || 'Guest Explorer',
-      userEmail: activity.userEmail || 'guest@paklingo.ai',
+      id: `act_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      userId: activity.userId,
+      userName: activity.userName,
+      userEmail: activity.userEmail,
       type: activity.type,
       feature: activity.feature,
-      language: activity.language || 'Urdu',
+      language: activity.language || 'ur',
       summary: activity.summary,
       details: activity.details,
       timestamp: new Date().toISOString(),
@@ -751,9 +608,8 @@ class AdminStore {
       this.activities.pop();
     }
 
-    // Update user stats if user exists
-    if (activity.userId && this.users.has(activity.userId)) {
-      const u = this.users.get(activity.userId)!;
+    const u = this.users.get(activity.userId);
+    if (u) {
       u.lastActiveAt = event.timestamp;
       u.mostRecentFeature = activity.feature;
       u.stats.aiRequestsCount += 1;
@@ -771,10 +627,12 @@ class AdminStore {
       }
     }
 
+    this.saveToDisk();
     return event;
   }
 
   public recordConversation(record: {
+    id?: string;
     userId: string;
     userName: string;
     userEmail: string;
@@ -783,7 +641,7 @@ class AdminStore {
     language: string;
     messages: Array<{ sender: 'user' | 'assistant' | 'system'; text: string }>;
   }): ConversationRecord {
-    const convId = `conv_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const convId = record.id || `conv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const now = new Date().toISOString();
     const conv: ConversationRecord = {
       id: convId,
@@ -794,7 +652,7 @@ class AdminStore {
       category: record.category,
       language: record.language,
       messageCount: record.messages.length,
-      createdAt: now,
+      createdAt: this.conversations.get(convId)?.createdAt || now,
       updatedAt: now,
       messages: record.messages.map((m, idx) => ({
         id: `m_${idx}_${Date.now()}`,
@@ -821,7 +679,7 @@ class AdminStore {
   public recordTranslation(record: Omit<TranslationRecord, 'id' | 'timestamp'>): TranslationRecord {
     const tr: TranslationRecord = {
       ...record,
-      id: `tr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: `tr_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       timestamp: new Date().toISOString(),
     };
     this.translations.unshift(tr);
@@ -843,7 +701,7 @@ class AdminStore {
   public recordDocument(record: Omit<DocumentRecord, 'id' | 'timestamp'>): DocumentRecord {
     const doc: DocumentRecord = {
       ...record,
-      id: `doc_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: `doc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       timestamp: new Date().toISOString(),
     };
     this.documents.unshift(doc);
@@ -862,17 +720,17 @@ class AdminStore {
     return doc;
   }
 
-  // --- Admin Queries & Operations ---
+  // --- Admin Queries & Operations (100% Real Data) ---
 
   public getOverview() {
+    this.reconcileAuthUsers();
     const userList = Array.from(this.users.values());
     const totalUsers = userList.length;
     const activeUsers = userList.filter((u) => u.status === 'active').length;
-    
-    // New users in past 30 days
+
     const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
     const newUsers = userList.filter((u) => new Date(u.createdAt).getTime() > thirtyDaysAgo).length;
-    const returningUsers = totalUsers - newUsers;
+    const returningUsers = Math.max(0, totalUsers - newUsers);
 
     let totalConversations = 0;
     let totalSearches = 0;
@@ -888,44 +746,22 @@ class AdminStore {
       totalAiRequests += u.stats.aiRequestsCount;
     }
 
-    // Most used features
-    const featureCount: Record<string, number> = {
-      'Government Assistant': 48,
-      'Live Translator': 64,
-      'Chat Assistant': 52,
-      'AI Teacher': 39,
-      'Document Intelligence': 24,
-      'Farmer Assistant': 28,
-      'Medical Assistant': 35,
-      'Legal Assistant': 18,
-    };
+    const featureCount: Record<string, number> = {};
+    const languageCount: Record<string, number> = {};
 
     for (const act of this.activities) {
-      featureCount[act.feature] = (featureCount[act.feature] || 0) + 1;
+      if (act.feature) {
+        featureCount[act.feature] = (featureCount[act.feature] || 0) + 1;
+      }
+      if (act.language) {
+        languageCount[act.language] = (languageCount[act.language] || 0) + 1;
+      }
     }
 
     const mostUsedFeatures = Object.entries(featureCount)
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 8);
-
-    // Most used languages
-    const languageCount: Record<string, number> = {
-      Urdu: 185,
-      English: 110,
-      'Roman Urdu': 65,
-      Punjabi: 42,
-      Pashto: 38,
-      Sindhi: 30,
-      Balochi: 19,
-      Saraiki: 14,
-    };
-
-    for (const act of this.activities) {
-      if (act.language) {
-        languageCount[act.language] = (languageCount[act.language] || 0) + 1;
-      }
-    }
 
     const mostUsedLanguages = Object.entries(languageCount)
       .map(([language, count]) => ({ language, count }))
@@ -941,11 +777,11 @@ class AdminStore {
         totalSearches,
         totalTranslations: Math.max(totalTranslations, this.translations.length),
         totalDocumentsProcessed: Math.max(totalDocuments, this.documents.length),
-        totalAiRequests: Math.max(totalAiRequests, 350),
+        totalAiRequests: Math.max(totalAiRequests, this.activities.length),
       },
       mostUsedFeatures,
       mostUsedLanguages,
-      recentActivity: this.activities.slice(0, 10),
+      recentActivity: this.activities.slice(0, 15),
     };
   }
 
@@ -958,9 +794,9 @@ class AdminStore {
     page?: number;
     limit?: number;
   }) {
+    this.reconcileAuthUsers();
     let list = Array.from(this.users.values());
 
-    // Search filter
     if (options.search && options.search.trim()) {
       const q = options.search.trim().toLowerCase();
       list = list.filter(
@@ -972,17 +808,14 @@ class AdminStore {
       );
     }
 
-    // Status filter
     if (options.status && options.status !== 'all') {
       list = list.filter((u) => u.status === options.status);
     }
 
-    // Language filter
     if (options.language && options.language !== 'all') {
       list = list.filter((u) => u.preferredLanguage.toLowerCase() === options.language?.toLowerCase());
     }
 
-    // Sorting
     const sortBy = options.sortBy || 'lastActiveAt';
     const isAsc = options.sortOrder === 'asc';
 
@@ -1013,35 +846,22 @@ class AdminStore {
   }
 
   public getUserDetail(id: string) {
+    this.reconcileAuthUsers();
     const user = this.users.get(id);
     if (!user) return null;
-
-    const userActivities = this.activities.filter((a) => a.userId === id).slice(0, 20);
-    const userConversations = Array.from(this.conversations.values())
-      .filter((c) => c.userId === id)
-      .slice(0, 10);
-    const userTranslations = this.translations.filter((t) => t.userId === id).slice(0, 10);
-    const userDocuments = this.documents.filter((d) => d.userId === id).slice(0, 10);
 
     return {
       profile: {
         id: user.id,
         name: user.name,
         email: user.email,
+        role: user.role,
         status: user.status,
         provider: user.provider,
         createdAt: user.createdAt,
         lastActiveAt: user.lastActiveAt,
       },
-      usage: {
-        conversationsCount: user.stats.conversationsCount,
-        searchesCount: user.stats.searchesCount,
-        translationsCount: user.stats.translationsCount,
-        documentsCount: user.stats.documentsCount,
-        aiRequestsCount: user.stats.aiRequestsCount,
-        featuresUsed: user.stats.featuresUsed,
-        languagesUsed: user.stats.languagesUsed,
-      },
+      usage: { ...user.stats },
       preferences: {
         selectedTheme: user.theme,
         fontSizePreference: user.fontSize,
@@ -1049,10 +869,12 @@ class AdminStore {
         voicePreference: user.voicePreference,
       },
       activity: {
-        recentActivities: userActivities,
-        recentConversations: userConversations,
-        recentTranslations: userTranslations,
-        recentDocuments: userDocuments,
+        recentActivities: this.activities.filter((a) => a.userId === id).slice(0, 20),
+        recentConversations: Array.from(this.conversations.values())
+          .filter((c) => c.userId === id)
+          .slice(0, 10),
+        recentTranslations: this.translations.filter((t) => t.userId === id).slice(0, 10),
+        recentDocuments: this.documents.filter((d) => d.userId === id).slice(0, 10),
       },
     };
   }
@@ -1060,6 +882,9 @@ class AdminStore {
   public setUserStatus(id: string, status: 'active' | 'deactivated', adminEmail: string) {
     const user = this.users.get(id);
     if (!user) return null;
+    if (user.email.toLowerCase() === PRIMARY_ADMIN_EMAIL && status === 'deactivated') {
+      return null;
+    }
 
     user.status = status;
     this.auditLogs.unshift({
@@ -1071,7 +896,30 @@ class AdminStore {
       details: `User "${user.name}" (${user.email}) status changed to ${status}`,
       timestamp: new Date().toISOString(),
     });
+    this.saveToDisk();
 
+    return user;
+  }
+
+  public setUserRole(id: string, role: UserRole, adminEmail: string): AppUserRecord | null {
+    const user = this.users.get(id);
+    if (!user) return null;
+    if (user.email.toLowerCase() === PRIMARY_ADMIN_EMAIL && role !== 'admin') {
+      return user;
+    }
+
+    user.role = role;
+    AuthService.setUserRole(user.email, role);
+    this.auditLogs.unshift({
+      id: `audit_${Date.now()}`,
+      adminEmail,
+      action: 'user_role_updated',
+      targetType: 'user',
+      targetId: id,
+      details: `User "${user.name}" (${user.email}) role set to ${role}`,
+      timestamp: new Date().toISOString(),
+    });
+    this.saveToDisk();
     return user;
   }
 
@@ -1212,66 +1060,149 @@ class AdminStore {
   }
 
   public getAnalytics(timeframe: 'day' | 'week' | 'month' | 'all' = 'week') {
-    const mostSearchedTopics = [
-      { topic: 'NADRA Smart Card renewal fee', count: 142, category: 'Civic Services' },
-      { topic: 'Matric Physics Newton laws FBISE', count: 98, category: 'Education' },
-      { topic: 'Wheat yellow rust treatment Punjab', count: 76, category: 'Agriculture' },
-      { topic: 'Passport token online appointment', count: 64, category: 'Civic Services' },
-      { topic: 'Residential tenancy agreement notice', count: 47, category: 'Legal' },
-      { topic: 'FBR active taxpayer list status', count: 41, category: 'Finance' },
-      { topic: 'Medical prescription dosage Sindhi', count: 35, category: 'Healthcare' },
-      { topic: 'LESCO bill reading discrepancy', count: 28, category: 'Utilities' },
-    ];
+    const now = Date.now();
+    const cutoffMs =
+      timeframe === 'day'
+        ? now - 24 * 3600 * 1000
+        : timeframe === 'week'
+          ? now - 7 * 24 * 3600 * 1000
+          : timeframe === 'month'
+            ? now - 30 * 24 * 3600 * 1000
+            : 0;
 
-    const featureUsageStats = [
-      { feature: 'Live Translator', count: 285, percentage: 32, trend: '+14%' },
-      { feature: 'Chat Assistant', count: 210, percentage: 24, trend: '+8%' },
-      { feature: 'Government Assistant', count: 165, percentage: 19, trend: '+22%' },
-      { feature: 'AI Teacher', count: 98, percentage: 11, trend: '+5%' },
-      { feature: 'Farmer Assistant', count: 54, percentage: 6, trend: '+18%' },
-      { feature: 'OCR Document Intelligence', count: 45, percentage: 5, trend: '+12%' },
-      { feature: 'Medical Assistant', count: 27, percentage: 3, trend: '+4%' },
-    ];
+    const filteredActivities = this.activities.filter(
+      (a) => !cutoffMs || new Date(a.timestamp).getTime() >= cutoffMs
+    );
 
-    const languageUsageStats = [
-      { code: 'ur', name: 'Urdu', native: 'اردو', share: 44, requestCount: 382 },
-      { code: 'en', name: 'English', native: 'English', share: 26, requestCount: 226 },
-      { code: 'roman_ur', name: 'Roman Urdu', native: 'Roman Urdu', share: 14, requestCount: 121 },
-      { code: 'pa', name: 'Punjabi', native: 'پنجابی', share: 7, requestCount: 61 },
-      { code: 'ps', name: 'Pashto', native: 'پښتو', share: 4, requestCount: 35 },
-      { code: 'sd', name: 'Sindhi', native: 'سنڌي', share: 3, requestCount: 26 },
-      { code: 'bal', name: 'Balochi', native: 'بلوچی', share: 2, requestCount: 17 },
-    ];
+    const topicCounts = new Map<string, { topic: string; count: number; category: string }>();
+    const featureCounts = new Map<string, number>();
+    const langCounts = new Map<string, number>();
 
-    // Activity timeline for chart visualization
-    const activityTimeline = [
-      { date: 'Mon', requests: 48, users: 22, translations: 34 },
-      { date: 'Tue', requests: 62, users: 31, translations: 45 },
-      { date: 'Wed', requests: 55, users: 27, translations: 39 },
-      { date: 'Thu', requests: 78, users: 38, translations: 52 },
-      { date: 'Fri', requests: 84, users: 44, translations: 61 },
-      { date: 'Sat', requests: 92, users: 51, translations: 68 },
-      { date: 'Sun', requests: 74, users: 39, translations: 49 },
-    ];
+    for (const act of filteredActivities) {
+      featureCounts.set(act.feature, (featureCounts.get(act.feature) || 0) + 1);
+      if (act.language) {
+        langCounts.set(act.language, (langCounts.get(act.language) || 0) + 1);
+      }
+      if (act.summary) {
+        const key = act.summary.slice(0, 70);
+        const existing = topicCounts.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          topicCounts.set(key, { topic: key, count: 1, category: act.feature });
+        }
+      }
+    }
+
+    const totalActs = filteredActivities.length || 1;
+    const featureUsageStats = Array.from(featureCounts.entries())
+      .map(([feature, count]) => ({
+        feature,
+        count,
+        percentage: Math.round((count / totalActs) * 100),
+        trend: 'Live',
+      }))
+      .sort((a, b) => b.count - a.count);
+
+    const LANG_META: Record<string, { name: string; native: string }> = {
+      ur: { name: 'Urdu', native: 'اردو' },
+      en: { name: 'English', native: 'English' },
+      roman_ur: { name: 'Roman Urdu', native: 'Roman Urdu' },
+      pa: { name: 'Punjabi', native: 'پنجابی' },
+      sd: { name: 'Sindhi', native: 'سنڌي' },
+      ps: { name: 'Pashto', native: 'پښتو' },
+      bal: { name: 'Balochi', native: 'بلوچی' },
+      skr: { name: 'Saraiki', native: 'سرائیکی' },
+      hnd: { name: 'Hindko', native: 'ہندکو' },
+      ks: { name: 'Kashmiri', native: 'کشمیری' },
+      brh: { name: 'Brahui', native: 'براہوئی' },
+    };
+
+    const languageUsageStats = Array.from(langCounts.entries())
+      .map(([code, count]) => ({
+        code,
+        name: LANG_META[code]?.name || code,
+        native: LANG_META[code]?.native || code,
+        share: Math.round((count / totalActs) * 100),
+        requestCount: count,
+      }))
+      .sort((a, b) => b.requestCount - a.requestCount);
+
+    // Real language pairs computed from persisted translations
+    const pairCounts = new Map<string, number>();
+    for (const tr of this.translations) {
+      if (cutoffMs && new Date(tr.timestamp).getTime() < cutoffMs) continue;
+      const label = `${(LANG_META[tr.sourceLang]?.name || tr.sourceLang).toUpperCase()} -> ${(LANG_META[tr.targetLang]?.name || tr.targetLang).toUpperCase()}`;
+      pairCounts.set(label, (pairCounts.get(label) || 0) + 1);
+    }
+    const languagePairs = Array.from(pairCounts.entries())
+      .map(([pair, count]) => ({ pair, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
+    // 7-day rolling timeline built from real activity timestamps
+    const dayBuckets: Array<{ date: string; key: string; requests: number; usersSet: Set<string>; translations: number }> = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now - i * 24 * 3600 * 1000);
+      dayBuckets.push({
+        date: d.toLocaleDateString('en-US', { weekday: 'short' }),
+        key: d.toISOString().slice(0, 10),
+        requests: 0,
+        usersSet: new Set<string>(),
+        translations: 0,
+      });
+    }
+
+    for (const act of filteredActivities) {
+      const dayKey = act.timestamp.slice(0, 10);
+      const bucket = dayBuckets.find((b) => b.key === dayKey);
+      if (bucket) {
+        bucket.requests += 1;
+        bucket.usersSet.add(act.userId);
+        if (act.type === 'translation') bucket.translations += 1;
+      }
+    }
+
+    const activityTimeline = dayBuckets.map((b) => ({
+      date: b.date,
+      requests: b.requests,
+      users: b.usersSet.size,
+      translations: b.translations,
+    }));
+
+    const avgLatency =
+      this.latencySamplesMs.length > 0
+        ? Math.round(
+            this.latencySamplesMs.reduce((a, b) => a + b, 0) / this.latencySamplesMs.length
+          )
+        : 0;
+    const totalOutcomes = this.requestOutcomes.success + this.requestOutcomes.failure;
+    const successRate =
+      totalOutcomes > 0
+        ? `${((this.requestOutcomes.success / totalOutcomes) * 100).toFixed(1)}%`
+        : '—';
 
     return {
       timeframe,
-      mostSearchedTopics,
+      mostSearchedTopics: Array.from(topicCounts.values())
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 10),
       featureUsageStats,
       languageUsageStats,
+      languagePairs,
       activityTimeline,
       summary: {
-        totalQueries: 890,
-        averageResponseTimeMs: 420,
-        cacheHitRate: '41.2%',
-        successRate: '99.4%',
+        totalQueries: filteredActivities.length,
+        averageResponseTimeMs: avgLatency,
+        cacheHitRate: '—',
+        successRate,
       },
     };
   }
 
   public globalSearch(query: string) {
     if (!query || !query.trim()) {
-      return { users: [], conversations: [], translations: [], documents: [], activities: [] };
+      return { users: [], conversations: [], translations: [], documents: [], activities: [], totalMatches: 0 };
     }
 
     const q = query.trim().toLowerCase();
@@ -1312,7 +1243,11 @@ class AdminStore {
     };
   }
 
-  public exportData(type: 'users' | 'activity' | 'conversations' | 'documents', format: 'csv' | 'json', adminEmail: string) {
+  public exportData(
+    type: 'users' | 'activity' | 'conversations' | 'documents',
+    format: 'csv' | 'json',
+    adminEmail: string
+  ) {
     this.auditLogs.unshift({
       id: `audit_${Date.now()}`,
       adminEmail,
@@ -1321,12 +1256,14 @@ class AdminStore {
       details: `Administrative data export: "${type}" formatted as ${format.toUpperCase()}`,
       timestamp: new Date().toISOString(),
     });
+    this.saveToDisk();
 
     if (type === 'users') {
       const sanitizedUsers = Array.from(this.users.values()).map((u) => ({
         id: u.id,
         name: u.name,
         email: u.email,
+        role: u.role,
         status: u.status,
         provider: u.provider,
         createdAt: u.createdAt,
@@ -1335,26 +1272,19 @@ class AdminStore {
         theme: u.theme,
         fontSize: u.fontSize,
         totalAiRequests: u.stats.aiRequestsCount,
-        conversationsCount: u.stats.conversationsCount,
-        translationsCount: u.stats.translationsCount,
       }));
-
-      if (format === 'json') {
-        return JSON.stringify(sanitizedUsers, null, 2);
-      }
-
-      // CSV format
-      const headers = ['User ID', 'Name', 'Email', 'Status', 'Provider', 'Created At', 'Last Active', 'Language', 'Theme', 'AI Requests'];
+      if (format === 'json') return JSON.stringify(sanitizedUsers, null, 2);
+      const headers = ['User ID', 'Name', 'Email', 'Role', 'Status', 'Provider', 'Created At', 'Last Active', 'Language', 'AI Requests'];
       const rows = sanitizedUsers.map((u) => [
         u.id,
         `"${u.name.replace(/"/g, '""')}"`,
         `"${u.email.replace(/"/g, '""')}"`,
+        u.role,
         u.status,
         u.provider,
         u.createdAt,
         u.lastActiveAt,
         u.preferredLanguage,
-        u.theme,
         u.totalAiRequests,
       ]);
       return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -1371,7 +1301,6 @@ class AdminStore {
         summary: a.summary,
         timestamp: a.timestamp,
       }));
-
       if (format === 'json') return JSON.stringify(sanitized, null, 2);
       const headers = ['Activity ID', 'User ID', 'User Name', 'Type', 'Feature', 'Language', 'Summary', 'Timestamp'];
       const rows = sanitized.map((a) => [
@@ -1413,7 +1342,6 @@ class AdminStore {
       return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     }
 
-    // Default: documents
     const sanitized = this.documents.map((d) => ({
       id: d.id,
       userId: d.userId,
@@ -1443,11 +1371,11 @@ class AdminStore {
 
   public getSystemInfo() {
     return {
-      version: '2.4.0-enterprise',
+      version: '2.5.0',
       nodeVersion: process.version,
       uptimeSeconds: Math.floor(process.uptime()),
       memoryUsage: process.memoryUsage(),
-      environment: process.env.NODE_ENV || 'production',
+      environment: process.env.NODE_ENV || 'development',
       serverTime: new Date().toISOString(),
       geminiConfigured: !!process.env.GEMINI_API_KEY,
       databaseStatus: 'healthy',
@@ -1481,9 +1409,10 @@ class AdminStore {
       adminEmail,
       action: 'settings_updated',
       targetType: 'system',
-      details: `System configuration updated by administrator`,
+      details: 'System configuration updated by administrator',
       timestamp: new Date().toISOString(),
     });
+    this.saveToDisk();
 
     return { ...this.settings };
   }

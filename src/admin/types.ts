@@ -37,6 +37,7 @@ export interface AppUserRecord {
   name: string;
   email: string;
   provider: 'google' | 'email' | 'guest';
+  role?: 'student' | 'faculty' | 'admin';
   status: 'active' | 'deactivated';
   createdAt: string;
   lastActiveAt: string;
@@ -120,7 +121,15 @@ export interface DocumentRecord {
 export interface AdminAuditLog {
   id: string;
   adminEmail: string;
-  action: 'user_deactivated' | 'user_reactivated' | 'export_data' | 'settings_updated' | 'admin_login' | 'admin_logout';
+  action:
+    | 'user_deactivated'
+    | 'user_reactivated'
+    | 'user_role_updated'
+    | 'admin_passcode_configured'
+    | 'export_data'
+    | 'settings_updated'
+    | 'admin_login'
+    | 'admin_logout';
   targetType: 'user' | 'system' | 'export' | 'session';
   targetId?: string;
   details: string;
@@ -177,6 +186,7 @@ export interface UserDetailData {
     email: string;
     status: 'active' | 'deactivated';
     provider: string;
+    role?: 'student' | 'faculty' | 'admin';
     createdAt: string;
     lastActiveAt: string;
   };

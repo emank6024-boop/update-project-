@@ -20,12 +20,14 @@ translateRouter.post('/api/translate', async (req: Request, res: Response) => {
   }
 
   const trimmed = text.trim();
+  const isAuto = !sourceLang || sourceLang === 'auto';
 
-  // Short-circuit if source and target language are identical
-  if (sourceLang === targetLang) {
+  // Short-circuit if explicit source and target language are identical
+  if (!isAuto && sourceLang === targetLang) {
     return res.json({
       translatedText: trimmed,
       phoneticText: trimmed,
+      detectedSourceLang: sourceLang,
     });
   }
 
@@ -41,7 +43,9 @@ translateRouter.post('/api/translate', async (req: Request, res: Response) => {
     return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
   }
 
-  const sLang = getLanguageName(sourceLang);
+  const sLang = isAuto
+    ? 'Auto-detect source language (identify whether English, Urdu, Roman Urdu, Punjabi, Sindhi, Pashto, Balochi, Saraiki, Hindko, Kashmiri, Brahui, or another language)'
+    : getLanguageName(sourceLang);
   const tLang = getLanguageName(targetLang);
 
   const prompt = `You are the PakLingo Multilingual Translation Engine for Pakistan.
@@ -52,6 +56,7 @@ Input text: "${trimmed}"
 
 Respond in valid JSON format only:
 {
+  "detectedSourceLang": "Short human-readable name of detected source language (e.g. Urdu, English, Punjabi)",
   "translatedText": "Exact translation in the target script/language",
   "phoneticText": "Romanized pronunciation / phonetic transliteration in Latin letters"
 }`;
@@ -83,6 +88,7 @@ Respond in valid JSON format only:
 
       if (parsed.translatedText) {
         return {
+          detectedSourceLang: parsed.detectedSourceLang || (isAuto ? 'Auto-detected' : getLanguageName(sourceLang)),
           translatedText: parsed.translatedText,
           phoneticText: parsed.phoneticText || parsed.translatedText,
         };

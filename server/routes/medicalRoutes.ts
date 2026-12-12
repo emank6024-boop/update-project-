@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
+import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
 export const medicalRouter = Router();
 
@@ -230,12 +231,15 @@ ${getMedicalLanguageInstruction(language)}`;
   try {
     let contents: any;
     if (imageBase64 && typeof imageBase64 === 'string') {
-      const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
+      const validation = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_DOCUMENT_MIMES);
+      if (!validation.ok) {
+        return res.status(400).json({ error: validation.error });
+      }
       contents = [
         {
           inlineData: {
-            mimeType: mimeType || 'image/jpeg',
-            data: cleanBase64,
+            mimeType: validation.mimeType,
+            data: validation.cleanBase64,
           },
         },
         {
@@ -306,5 +310,77 @@ ${getMedicalLanguageInstruction(language)}`;
   } catch (err: any) {
     console.error('Preventive Health Error:', err?.message || err);
     return res.status(503).json({ error: 'Unable to generate preventive health guidance right now.' });
+  }
+});
+
+// Medical Assistant 6: Medical Report & Lab Result Explainer (Supports text, image, and PDF)
+medicalRouter.post('/api/medical/report', async (req: Request, res: Response) => {
+  const { reportText, imageBase64, mimeType, reportType, notes, language = 'en' } = req.body;
+  if (!reportText && !imageBase64) {
+    return res.status(400).json({ error: 'Please paste medical report text or upload a lab report image/PDF.' });
+  }
+
+  const ai = getGemini();
+  if (!ai) {
+    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+  }
+
+  const systemInstruction = `You are the PakLingo Medical Report Education Assistant for patients in Pakistan.
+CRITICAL SAFETY & ACCURACY MANDATES:
+1. EXPLAIN CLEARLY: Break down lab parameters, abbreviations, reference ranges, or imaging/pathology terminology (e.g., CBC, Hemoglobin, Platelets, WBC, LFTs, ALT/SGPT, Bilirubin, Creatinine, HbA1c, Lipid Profile, TSH, Ultrasound findings) into clear, patient-friendly language.
+2. HIGHLIGHT OBSERVED VALUES HONESTLY: Only cite numbers or findings explicitly visible in the report text or uploaded document. Highlight values marked High/Low/Abnormal vs. within reference range.
+3. ZERO FABRICATION: NEVER invent missing values, dates, test units, or conclusions if part of the report is illegible or cut off. State clearly what cannot be read.
+4. NO DIAGNOSIS OR PRESCRIPTION: NEVER declare a definitive medical diagnosis or recommend starting/stopping medication or dosages. Explain what tests generally measure and what questions to ask a qualified physician (MBBS/specialist).
+5. EMERGENCY CHECK: If critically abnormal values or acute warning signs are evident (e.g., dangerously low platelets in suspected Dengue, severe anemia, critical troponin/potassium), advise immediate in-person emergency evaluation or calling Rescue 1122.
+6. STRUCTURE:
+   - ### Report Overview
+   - ### Key Measurements & Plain-Language Meaning
+   - ### Values Marked Outside Reference Range (if any)
+   - ### Suggested Questions for Your Doctor
+   - Always conclude with:
+"Notice: Educational information — not a diagnosis or a substitute for a healthcare professional."
+${getMedicalLanguageInstruction(language)}`;
+
+  try {
+    let contents: any;
+    if (imageBase64 && typeof imageBase64 === 'string') {
+      const validation = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_DOCUMENT_MIMES);
+      if (!validation.ok) {
+        return res.status(400).json({ error: validation.error });
+      }
+      contents = [
+        {
+          inlineData: {
+            mimeType: validation.mimeType,
+            data: validation.cleanBase64,
+          },
+        },
+        {
+          text: `Report Type: ${reportType || 'General Lab / Clinical Report'}\nPatient Notes: "${notes || ''}"\n${reportText ? `Report Text: "${reportText}"` : 'Please read and explain this medical report clearly for the patient.'}`,
+        },
+      ];
+    } else {
+      contents = `Report Type: ${reportType || 'General Lab / Clinical Report'}\nPatient Notes: "${notes || ''}"\nMedical Report Text:\n"""\n${reportText}\n"""`;
+    }
+
+    const response = await callWithCandidateModels(
+      'Medical Report Explain',
+      (modelName) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents,
+          config: { systemInstruction },
+        }),
+      25000
+    );
+
+    const explanation = response.text || '';
+    if (explanation) {
+      return res.json({ explanation, text: explanation });
+    }
+    return res.status(503).json({ error: 'Unable to explain medical report right now.' });
+  } catch (err: any) {
+    console.error('Medical Report Explain Error:', err?.message || err);
+    return res.status(503).json({ error: 'Unable to explain medical report right now.' });
   }
 });

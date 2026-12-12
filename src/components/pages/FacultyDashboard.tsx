@@ -1,9 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   GraduationCap,
   BookOpen,
   Sparkles,
-  Users,
   FileSpreadsheet,
   ArrowRight,
   ClipboardList,
@@ -15,18 +14,30 @@ import {
   Mic,
   Square,
   RefreshCw,
+  AlertCircle,
+  BookmarkPlus,
+  BookmarkCheck,
+  Trash2,
+  Download,
+  FileText,
+  Lock,
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { PageId, LanguageCode } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
+import { SUPPORTED_LANGUAGES } from '../../data/languages';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
+import { FacultyResource, getAuthHeaders, workspaceService } from '../../lib/workspaceService';
+import { Telemetry } from '../../lib/telemetry';
 
 interface FacultyDashboardProps {
   onSelectPage: (page: PageId) => void;
   selectedLanguage: LanguageCode;
 }
+
+type FacultyToolType = 'lesson-plan' | 'rubric' | 'question-bank' | 'lecture-outline' | 'assignment';
 
 export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   onSelectPage,
@@ -35,13 +46,43 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
   const { isRTL, t, currentLanguage } = useLanguage();
   const { user } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<'lessonPlan' | 'rubric' | 'questionBank'>('lessonPlan');
+  const isAuthorizedFaculty = user?.role === 'faculty' || user?.role === 'admin';
+
+  const [toolType, setToolType] = useState<FacultyToolType>('lesson-plan');
   const [topic, setTopic] = useState('');
   const [subject, setSubject] = useState('Physics');
-  const [targetClass, setTargetClass] = useState('Class 10 (Matric)');
+  const [targetClass, setTargetClass] = useState('Class 10 (Matric Part 2)');
+  const [difficulty, setDifficulty] = useState<'Beginner' | 'Intermediate' | 'Advanced'>('Intermediate');
+  const [questionCount, setQuestionCount] = useState<number>(5);
+  const [instructions, setInstructions] = useState('');
+
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generatedTitle, setGeneratedTitle] = useState<string>('');
   const [generatedOutput, setGeneratedOutput] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const [savedResources, setSavedResources] = useState<FacultyResource[]>([]);
+  const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+
+  const loadFacultyLibrary = useCallback(async () => {
+    if (!isAuthorizedFaculty) return;
+    setIsLoadingLibrary(true);
+    try {
+      const resources = await workspaceService.getFacultyResources();
+      setSavedResources(resources);
+    } catch {
+      // ignore initial auth transition errors
+    } finally {
+      setIsLoadingLibrary(false);
+    }
+  }, [isAuthorizedFaculty]);
+
+  useEffect(() => {
+    loadFacultyLibrary();
+  }, [loadFacultyLibrary]);
 
   const {
     isListening,
@@ -54,138 +95,136 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
     },
   });
 
-  const facultyName = user?.name || (user?.isDemo ? 'Prof. Tariq Mahmood' : 'Educator');
+  if (!isAuthorizedFaculty) {
+    return (
+      <div className="w-full py-12 flex items-center justify-center" dir={isRTL ? 'rtl' : 'ltr'}>
+        <div className="max-w-md w-full p-8 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center mx-auto">
+            <Lock className="w-7 h-7" />
+          </div>
+          <h2 className="text-lg font-extrabold text-[var(--text-primary)]">
+            Faculty Authoring Studio Restricted
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+            Curriculum authoring, exam question bank generation, and grading rubrics are restricted to verified Faculty and Admin accounts.
+          </p>
+          <button
+            type="button"
+            onClick={() => onSelectPage('student')}
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+          >
+            Return to Student Portal
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const facultyName = user?.name || 'Educator';
+
+  const uniqueSubjectsCount = new Set(savedResources.map((r) => r.subject)).size;
+  const lessonPlansCount = savedResources.filter((r) => r.toolType === 'lesson-plan').length;
+  const assessmentsCount = savedResources.filter(
+    (r) => r.toolType === 'question-bank' || r.toolType === 'rubric' || r.toolType === 'assignment'
+  ).length;
 
   const facultyStats = [
     {
-      label: t('faculty.activeClasses', 'Active Classes'),
-      value: '4 Sections',
-      icon: Users,
+      label: t('faculty.savedLibrary', 'Saved Resources'),
+      value: `${savedResources.length}`,
+      icon: BookOpen,
       color: 'bg-emerald-500/10 text-emerald-600',
     },
     {
-      label: t('faculty.lessonPlans', 'Curriculum Plans'),
-      value: '18 Generated',
+      label: t('faculty.lessonPlans', 'Saved Lesson Plans'),
+      value: `${lessonPlansCount}`,
       icon: Layers,
       color: 'bg-blue-500/10 text-blue-600',
     },
     {
-      label: t('faculty.questionBank', 'Exam Questions'),
-      value: '140+ Items',
+      label: t('faculty.questionBank', 'Rubrics & Exams'),
+      value: `${assessmentsCount}`,
       icon: ClipboardList,
       color: 'bg-purple-500/10 text-purple-600',
     },
     {
       label: t('faculty.languagesSupported', 'Classroom Languages'),
-      value: 'UR / PA / SD / PS / BAL / EN',
-      icon: BookOpen,
+      value: `${SUPPORTED_LANGUAGES.length} Supported${uniqueSubjectsCount ? ` • ${uniqueSubjectsCount} Subjects` : ''}`,
+      icon: Presentation,
       color: 'bg-amber-500/10 text-amber-600',
     },
   ];
 
-  const handleGenerate = async (type: 'lesson' | 'rubric' | 'questions') => {
+  const handleGenerate = async () => {
     if (!topic.trim() || isGenerating) return;
     setIsGenerating(true);
-    setGeneratedOutput('');
-
-    let promptText = '';
-    if (type === 'lesson') {
-      promptText = `Create a comprehensive 45-minute bilingual lesson plan for teaching '${topic}' in ${subject} (${targetClass}). Include: 1) Learning Objectives (SLOs), 2) Prior Knowledge Activation, 3) 15-minute Direct Instruction Breakdown, 4) Formative Check Activities, 5) Homework Assignment, and 6) Bilingual Vocabulary keywords in English and ${currentLanguage.name}.`;
-    } else if (type === 'rubric') {
-      promptText = `Create a detailed 4-level grading rubric (Exemplary 4, Proficient 3, Developing 2, Novice 1) for an assignment or project on '${topic}' in ${subject} (${targetClass}). Criteria should include Conceptual Understanding, Scientific/Mathematical Accuracy, Presentation, and Inquiry.`;
-    } else {
-      promptText = `Generate a board exam question paper section for '${topic}' in ${subject} (${targetClass}). Include 4 MCQs with answer keys, 3 conceptual Short Answer questions, and 1 Long analytical question according to Pakistani board examination standards.`;
-    }
+    setError(null);
+    setSaveFeedback(null);
+    setGeneratedOutput(null);
 
     try {
-      const res = await fetch('/api/teacher/ask', {
+      const res = await fetch('/api/teacher/faculty-generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
-          question: promptText,
-          query: promptText,
-          language: selectedLanguage,
+          toolType,
           subject,
           grade: targetClass,
-          stream: true,
+          topic: topic.trim(),
+          difficulty,
+          instructions: instructions.trim(),
+          count: questionCount,
+          language: selectedLanguage,
         }),
       });
 
-      if (!res.ok) throw new Error('Generation failed');
-
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('text/event-stream') && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let fullText = '';
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const events = buffer.split('\n\n');
-          buffer = events.pop() || '';
-          for (const evt of events) {
-            const line = evt.trim();
-            if (!line.startsWith('data:')) continue;
-            try {
-              const parsed = JSON.parse(line.replace(/^data:\s*/, ''));
-              if (parsed.chunk) {
-                fullText += parsed.chunk;
-                setGeneratedOutput(fullText);
-              }
-              if (parsed.done && parsed.answer) {
-                fullText = parsed.answer;
-                setGeneratedOutput(fullText);
-              }
-            } catch {
-              // ignore partial json
-            }
-          }
-        }
-      } else {
-        const data = await res.json();
-        setGeneratedOutput(
-          data.explanation ||
-            data.reply ||
-            data.answer ||
-            'Faculty curriculum resource generated successfully.'
-        );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || data.message || 'Faculty resource generation failed.');
       }
-    } catch {
-      if (type === 'lesson') {
-        setGeneratedOutput(
-          `### 📋 Lesson Plan: ${topic}\n` +
-            `**Subject:** ${subject} | **Grade:** ${targetClass} | **Duration:** 45 Minutes\n\n` +
-            `#### 1. Student Learning Objectives (SLOs)\n` +
-            `- Define and explain the primary principles of ${topic}.\n` +
-            `- Differentiate between theoretical models and real-world Pakistani applications.\n` +
-            `- Formulate accurate answers to board past-paper questions.\n\n` +
-            `#### 2. Lesson Phases\n` +
-            `- **00-05 min (Warm-up):** Real-world hook and inquiry question in ${currentLanguage.nativeName}.\n` +
-            `- **05-25 min (Instruction):** Conceptual breakdown on the board with diagrams.\n` +
-            `- **25-35 min (Guided Practice):** Paired student activity solving 2 sample problems.\n` +
-            `- **35-45 min (Wrap-up):** Quick exit slip and homework assigned.`
-        );
-      } else if (type === 'rubric') {
-        setGeneratedOutput(
-          `### 📊 Assessment Rubric: ${topic}\n\n` +
-            `| Criteria | Exemplary (4) | Proficient (3) | Developing (2) | Novice (1) |\n` +
-            `| :--- | :--- | :--- | :--- | :--- |\n` +
-            `| **Concept Mastery** | Flawless definitions and derivations | Clear understanding with minor slips | Partial grasp of core concepts | Misconceptions present |\n` +
-            `| **Problem Solving** | Systematic steps with units & proofs | Accurate answer, minor notation errors | Partial method shown | Incorrect formula used |`
-        );
-      } else {
-        setGeneratedOutput(
-          `### 📝 Question Paper: ${topic} (${subject})\n\n` +
-            `#### Section A: Multiple Choice Questions (4 Marks)\n` +
-            `1. What is the standard definition of the core phenomenon in ${topic}?\n` +
-            `   A) Option A    B) Option B    C) Option C    D) Option D [Answer: A]`
-        );
-      }
+
+      setGeneratedTitle(data.title || `${subject}: ${topic.trim()}`);
+      setGeneratedOutput(data.content || '');
+      Telemetry.trackEvent('faculty_resource_generated', {
+        feature: 'faculty_dashboard',
+        language: selectedLanguage,
+        summary: `${toolType}: ${subject} — ${topic.trim()}`.slice(0, 80),
+      });
+    } catch (err: any) {
+      setError(err.message || 'Could not generate curriculum resource right now.');
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleSaveToLibrary = async () => {
+    if (!generatedOutput || isSaving) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      const resource = await workspaceService.saveFacultyResource({
+        title: generatedTitle || `${subject}: ${topic.trim() || toolType}`,
+        toolType,
+        subject,
+        grade: targetClass,
+        language: selectedLanguage,
+        content: generatedOutput,
+      });
+      setSavedResources((prev) => [resource, ...prev.filter((r) => r.id !== resource.id)]);
+      setSaveFeedback('Saved to Faculty Library');
+    } catch (err: any) {
+      setError(err.message || 'Failed to save faculty resource.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleDeleteResource = async (id: string) => {
+    try {
+      await workspaceService.deleteFacultyResource(id);
+      setSavedResources((prev) => prev.filter((r) => r.id !== id));
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete saved resource.');
     }
   };
 
@@ -196,9 +235,30 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleDownloadMarkdown = () => {
+    if (!generatedOutput) return;
+    const blob = new Blob([generatedOutput], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(generatedTitle || subject).replace(/[^a-z0-9-_]+/gi, '_').toLowerCase()}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const toolTabs: Array<{ id: FacultyToolType; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'lesson-plan', label: t('faculty.tabLessonPlan', 'Lesson Plan'), icon: Layers },
+    { id: 'rubric', label: t('faculty.tabRubric', 'Grading Rubric'), icon: FileSpreadsheet },
+    { id: 'question-bank', label: t('faculty.tabQuestionBank', 'Exam Question Bank'), icon: ClipboardList },
+    { id: 'lecture-outline', label: 'Lecture Outline', icon: Presentation },
+    { id: 'assignment', label: 'Assignment Sheet', icon: FileText },
+  ];
+
   return (
     <div className="w-full space-y-6 py-2" dir={isRTL ? 'rtl' : 'ltr'}>
-      {/* 1. WELCOME HEADER */}
+      {/* 1. HEADER */}
       <div className="p-6 sm:p-7 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
           <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold text-2xl shadow-md shrink-0">
@@ -219,13 +279,12 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
               {t(
                 'faculty.subtitle',
-                'Curriculum authoring, multilingual lesson plan streaming, audio playback, and assessment tools for Pakistani teachers'
+                'Curriculum authoring, exam question banks, grading rubrics, and saved faculty library in Pakistani languages'
               )}
             </p>
           </div>
         </div>
 
-        {/* Quick Return to Student Portal */}
         <button
           type="button"
           onClick={() => onSelectPage('student')}
@@ -237,7 +296,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         </button>
       </div>
 
-      {/* 2. STATS ROW */}
+      {/* 2. REAL COMPUTED STATS ROW */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {facultyStats.map((item, idx) => {
           const Icon = item.icon;
@@ -246,16 +305,14 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               key={idx}
               className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-2xs flex items-center gap-3.5"
             >
-              <div
-                className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${item.color}`}
-              >
+              <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${item.color}`}>
                 <Icon className="w-5 h-5" />
               </div>
-              <div>
-                <span className="text-lg sm:text-xl font-bold text-[var(--text-primary)] block">
+              <div className="min-w-0">
+                <span className="text-lg sm:text-xl font-bold text-[var(--text-primary)] block truncate">
                   {item.value}
                 </span>
-                <span className="text-xs text-[var(--text-secondary)] font-medium">
+                <span className="text-xs text-[var(--text-secondary)] font-medium block truncate">
                   {item.label}
                 </span>
               </div>
@@ -264,198 +321,307 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         })}
       </div>
 
-      {/* 3. TABS NAVIGATION */}
+      {/* 3. TOOL TABS */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('lessonPlan')}
-          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'lessonPlan'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>{t('faculty.tabLessonPlan', 'Lesson Plan Generator')}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('rubric')}
-          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'rubric'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
-          }`}
-        >
-          <FileSpreadsheet className="w-3.5 h-3.5" />
-          <span>{t('faculty.tabRubric', 'Rubric & Assessment Maker')}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('questionBank')}
-          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
-            activeTab === 'questionBank'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
-          }`}
-        >
-          <ClipboardList className="w-3.5 h-3.5" />
-          <span>{t('faculty.tabQuestionBank', 'Board Exam Question Bank')}</span>
-        </button>
+        {toolTabs.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setToolType(tab.id);
+                setError(null);
+                setSaveFeedback(null);
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
+                toolType === tab.id
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] border border-[var(--border)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
+
+      {error && (
+        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            className="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* 4. CONTENT GRID */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Configuration Column (4 cols) */}
-        <div className="lg:col-span-4 p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            {activeTab === 'lessonPlan' && t('faculty.configLesson', 'Configure Lesson Plan')}
-            {activeTab === 'rubric' && t('faculty.configRubric', 'Configure Grading Rubric')}
-            {activeTab === 'questionBank' &&
-              t('faculty.configQuestions', 'Configure Question Paper')}
-          </h3>
+        <div className="lg:col-span-4 space-y-5">
+          <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              Configure {toolTabs.find((x) => x.id === toolType)?.label}
+            </h3>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-              {t('faculty.subject', 'Academic Subject')}
-            </label>
-            <select
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-indigo-500"
-            >
-              <option value="Physics">Physics</option>
-              <option value="Mathematics">Mathematics</option>
-              <option value="Chemistry">Chemistry</option>
-              <option value="Biology">Biology</option>
-              <option value="Computer Science">Computer Science</option>
-              <option value="Pakistan Studies">Pakistan Studies</option>
-              <option value="English Language">English Language</option>
-              <option value="Urdu Adab">Urdu Adab</option>
-            </select>
-          </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                {t('faculty.subject', 'Academic Subject')}
+              </label>
+              <select
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-indigo-500"
+              >
+                <option value="Physics">Physics</option>
+                <option value="Mathematics">Mathematics</option>
+                <option value="Chemistry">Chemistry</option>
+                <option value="Biology">Biology</option>
+                <option value="Computer Science">Computer Science</option>
+                <option value="Pakistan Studies">Pakistan Studies</option>
+                <option value="English Language">English Language</option>
+                <option value="Urdu Adab">Urdu Adab</option>
+              </select>
+            </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-              {t('faculty.classLevel', 'Target Class / Board')}
-            </label>
-            <select
-              value={targetClass}
-              onChange={(e) => setTargetClass(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-indigo-500"
-            >
-              <option value="Class 9 (Matric Part 1)">Class 9 (Matric Part 1)</option>
-              <option value="Class 10 (Matric Part 2)">Class 10 (Matric Part 2)</option>
-              <option value="Class 11 (FSc / Intermediate Part 1)">
-                Class 11 (FSc / Intermediate Part 1)
-              </option>
-              <option value="Class 12 (FSc / Intermediate Part 2)">
-                Class 12 (FSc / Intermediate Part 2)
-              </option>
-              <option value="University Undergraduate">University Undergraduate</option>
-            </select>
-          </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                  {t('faculty.classLevel', 'Target Class')}
+                </label>
+                <select
+                  value={targetClass}
+                  onChange={(e) => setTargetClass(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium"
+                >
+                  <option value="Class 9 (Matric Part 1)">Class 9 (Matric 1)</option>
+                  <option value="Class 10 (Matric Part 2)">Class 10 (Matric 2)</option>
+                  <option value="Class 11 (FSc / ICS Part 1)">Class 11 (FSc 1)</option>
+                  <option value="Class 12 (FSc / ICS Part 2)">Class 12 (FSc 2)</option>
+                  <option value="University Undergraduate">University</option>
+                </select>
+              </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[var(--text-secondary)]">
-              {t('faculty.topic', 'Curriculum Topic / SLO Objective')}
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    if (activeTab === 'lessonPlan') handleGenerate('lesson');
-                    else if (activeTab === 'rubric') handleGenerate('rubric');
-                    else handleGenerate('questions');
-                  }
-                }}
-                placeholder="e.g., Electromagnetic Induction, Cell Division, Quadratic Formula"
-                className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-indigo-500"
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">Difficulty</label>
+                <select
+                  value={difficulty}
+                  onChange={(e) => setDifficulty(e.target.value as any)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium"
+                >
+                  <option value="Beginner">Beginner</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Advanced">Advanced</option>
+                </select>
+              </div>
+            </div>
+
+            {toolType === 'question-bank' && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                  MCQs Count
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  max={20}
+                  value={questionCount}
+                  onChange={(e) => setQuestionCount(Math.max(2, Math.min(20, Number(e.target.value) || 5)))}
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                {t('faculty.topic', 'Curriculum Topic / SLO Objective')}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleGenerate()}
+                  placeholder="e.g., Electromagnetic Induction, Cell Division, Quadratic Formula"
+                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] font-medium focus:outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  disabled={isTranscribing}
+                  className={`px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border shrink-0 ${
+                    isListening
+                      ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
+                      : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] border-[var(--border)]'
+                  }`}
+                >
+                  {isListening ? (
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                  ) : isTranscribing ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5 text-indigo-600" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--text-secondary)]">
+                Instructor Notes / Classroom Requirements (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="e.g., Include lab activity, FBISE SLO tags, or Urdu key terms..."
+                className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] resize-none"
               />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGenerate}
+              disabled={isGenerating || !topic.trim()}
+              className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            >
+              {isGenerating ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{t('faculty.generating', 'Generating Curriculum Material...')}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{t('faculty.generateBtn', 'Generate Curriculum Resource')}</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Saved Faculty Library */}
+          <div className="p-5 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                Saved Faculty Library ({savedResources.length})
+              </h3>
               <button
                 type="button"
-                onClick={toggleListening}
-                disabled={isTranscribing}
-                className={`px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border shrink-0 ${
-                  isListening
-                    ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
-                    : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] border-[var(--border)]'
-                }`}
-                title={t('assistant.listenControl', 'Voice Input')}
+                onClick={loadFacultyLibrary}
+                disabled={isLoadingLibrary}
+                className="text-xs text-indigo-600 hover:underline cursor-pointer flex items-center gap-1"
               >
-                {isListening ? (
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                ) : isTranscribing ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Mic className="w-3.5 h-3.5 text-indigo-600" />
-                )}
+                <RefreshCw className={`w-3 h-3 ${isLoadingLibrary ? 'animate-spin' : ''}`} />
+                Refresh
               </button>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTab === 'lessonPlan') handleGenerate('lesson');
-              else if (activeTab === 'rubric') handleGenerate('rubric');
-              else handleGenerate('questions');
-            }}
-            disabled={isGenerating || !topic.trim()}
-            className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-          >
-            {isGenerating ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>{t('faculty.generating', 'Streaming Curriculum Material...')}</span>
-              </>
+            {savedResources.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-4 text-center">
+                Generated materials you save will appear here for reuse and export.
+              </p>
             ) : (
-              <>
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{t('faculty.generateBtn', 'Generate Lesson Plan / Material')}</span>
-              </>
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {savedResources.map((res) => (
+                  <div
+                    key={res.id}
+                    className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGeneratedTitle(res.title);
+                        setGeneratedOutput(res.content);
+                        setSubject(res.subject);
+                        setTargetClass(res.grade);
+                        setSaveFeedback('Loaded from Faculty Library');
+                      }}
+                      className="flex-1 min-w-0 text-start cursor-pointer"
+                    >
+                      <span className="text-xs font-bold text-[var(--text-primary)] block truncate">
+                        {res.title}
+                      </span>
+                      <span className="text-[10px] text-[var(--text-muted)] block">
+                        {res.toolType} • {res.subject} • {res.grade}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteResource(res.id)}
+                      className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                      title="Delete resource"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
-          </button>
+          </div>
         </div>
 
-        {/* Output Column (8 cols) */}
+        {/* Output Column */}
         <div className="lg:col-span-8 p-6 sm:p-7 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-            <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
-              {t('faculty.outputHeading', 'Curriculum Output & Teaching Resource')} (
-              {currentLanguage.nativeName})
-            </h3>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
+                {generatedTitle || t('faculty.outputHeading', 'Curriculum Output & Teaching Resource')} (
+                {currentLanguage.nativeName})
+              </h3>
+              {saveFeedback && (
+                <span className="text-[11px] font-semibold text-emerald-600 inline-flex items-center gap-1 mt-0.5">
+                  <BookmarkCheck className="w-3.5 h-3.5" />
+                  {saveFeedback}
+                </span>
+              )}
+            </div>
             {generatedOutput && (
               <div className="flex flex-wrap items-center gap-2">
-                <AudioControlBar
-                  text={generatedOutput}
-                  language={selectedLanguage}
-                  label="Listen to Lesson Plan"
-                />
+                <AudioControlBar text={generatedOutput} language={selectedLanguage} label="Listen" />
+                <button
+                  type="button"
+                  onClick={handleSaveToLibrary}
+                  disabled={isSaving}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  <span>{isSaving ? 'Saving...' : 'Save'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadMarkdown}
+                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export .md</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleCopy}
                   className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] transition-colors cursor-pointer flex items-center gap-1.5"
                 >
-                  {copied ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {copied ? t('common.copied', 'Copied!') : t('common.copy', 'Copy Content')}
-                  </span>
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copied ? t('common.copied', 'Copied!') : t('common.copy', 'Copy')}</span>
                 </button>
               </div>
             )}
           </div>
 
-          {generatedOutput ? (
+          {isGenerating ? (
+            <div className="py-20 text-center space-y-3">
+              <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto" />
+              <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                Authoring {toolType} for {subject} ({targetClass})...
+              </p>
+            </div>
+          ) : generatedOutput ? (
             <div className="p-5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)]">
               <FormattedMarkdown content={generatedOutput} isRTL={isRTL} />
             </div>
@@ -465,7 +631,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               <p className="text-xs sm:text-sm text-[var(--text-muted)] max-w-md mx-auto">
                 {t(
                   'faculty.emptyPrompt',
-                  'Select a subject and enter your classroom chapter to stream lesson plans, rubrics, and SLO questions with audio playback in your chosen language.'
+                  'Select a tool, subject, and curriculum topic to generate structured lesson plans, rubrics, lecture outlines, assignments, and board-style exam banks.'
                 )}
               </p>
             </div>

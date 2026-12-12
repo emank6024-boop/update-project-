@@ -19,6 +19,8 @@ import { pslRouter } from './server/routes/pslRoutes.js';
 import { documentRouter } from './server/routes/documentRoutes.js';
 import { imageRouter } from './server/routes/imageRoutes.js';
 import { resourceRouter } from './server/routes/resourceRoutes.js';
+import { workspaceRouter } from './server/routes/workspaceRoutes.js';
+import { adminStore } from './server/adminStore.js';
 
 dotenv.config();
 
@@ -27,6 +29,19 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+
+// Track API performance metrics (real latency & response success rate)
+app.use('/api', (req, res, next) => {
+  if (req.path.startsWith('/admin') || req.path === '/health') {
+    return next();
+  }
+  const start = Date.now();
+  res.on('finish', () => {
+    const duration = Date.now() - start;
+    adminStore.recordApiPerformance(duration, res.statusCode < 500);
+  });
+  next();
+});
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -40,6 +55,7 @@ app.get('/api/health', (req, res) => {
 // Mount domain routes
 app.use(authRouter);
 app.use(adminRouter);
+app.use(workspaceRouter);
 app.use(governmentRouter);
 app.use(chatRouter);
 app.use(teacherRouter);

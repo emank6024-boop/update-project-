@@ -46,6 +46,7 @@ export const Home: React.FC<HomeProps> = ({
   selectedLanguage,
   onSelectLanguage,
   onStartChatWithPrompt,
+  simpleMode = false,
 }) => {
   const { isRTL, t, setSelectedLanguage: setGlobalLanguage, currentLanguage } = useLanguage();
 
@@ -366,11 +367,12 @@ export const Home: React.FC<HomeProps> = ({
     >
       {/* 1. HIGH-CLARITY HERO & MULTIMODAL SEARCH SECTION */}
       <section className="relative z-10 w-full max-w-5xl min-w-0 mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-9 pb-5 sm:pb-7 text-center flex flex-col items-center justify-center flex-1">
-        {/* Brand Tagline Badge */}
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--accent-border)] text-[var(--accent-text)] text-xs font-semibold mb-4 shadow-2xs max-w-full">
-          <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0" />
-          <span className="truncate">{t('hero.badge', 'AI for Pakistan’s Languages & People')}</span>
-        </div>
+        {!simpleMode && (
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--accent-border)] text-[var(--accent-text)] text-xs font-semibold mb-4 shadow-2xs max-w-full">
+            <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0" />
+            <span className="truncate">{t('hero.badge', 'AI for Pakistan’s Languages & People')}</span>
+          </div>
+        )}
 
         {/* Main Headline — Balanced Size, Generous Line Height & High Contrast */}
         <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-[2.5rem] font-extrabold tracking-tight text-[var(--text-primary)] max-w-3xl w-full mx-auto leading-[1.24] mb-3.5 break-words">
@@ -380,13 +382,45 @@ export const Home: React.FC<HomeProps> = ({
           )}
         </h1>
 
-        {/* Supporting Paragraph — Clear Readability & Comfortable Width */}
-        <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed mb-6 font-normal">
-          {t(
-            'hero.description',
-            'PakLingo AI connects Pakistan’s diverse linguistic heritage with cutting-edge artificial intelligence. Ask questions by voice, upload images or documents, or translate across regional languages.'
-          )}
-        </p>
+        {!simpleMode && (
+          <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed mb-6 font-normal">
+            {t(
+              'hero.description',
+              'PakLingo AI connects Pakistan’s diverse linguistic heritage with cutting-edge artificial intelligence. Ask questions by voice, upload images or documents, or translate across regional languages.'
+            )}
+          </p>
+        )}
+
+        {simpleMode && (
+          <div className="w-full max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 mb-6 text-start">
+            {[
+              { id: 'ai-assistant' as PageId, label: t('nav.aiAssistant', 'AI Assistant'), icon: Bot },
+              { id: 'translate' as PageId, label: t('nav.translator', 'Live Translator'), icon: Languages },
+              { id: 'voice-assistant' as PageId, label: t('nav.voiceAssistant', 'Voice Assistant'), icon: Volume2 },
+              { id: 'documents' as PageId, label: t('nav.documents', 'OCR Documents'), icon: FileText },
+              { id: 'medical' as PageId, label: t('module.medical.title', 'Medical Guide'), icon: HeartPulse },
+              { id: 'government' as PageId, label: t('module.government.title', 'Gov Services'), icon: Building2 },
+              { id: 'farmer' as PageId, label: t('module.farmer.title', 'Farmer Help'), icon: Sprout },
+              { id: 'legal' as PageId, label: t('module.legal.title', 'Legal Info'), icon: Scale },
+              { id: 'ai-teacher' as PageId, label: t('nav.aiTeacher', 'AI Teacher'), icon: GraduationCap },
+            ].map((item) => {
+              const IconComp = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectPage(item.id)}
+                  className="p-4 rounded-2xl bg-[var(--surface)] hover:bg-[var(--accent-subtle)] border-2 border-[var(--border-strong)] hover:border-[var(--accent)] flex items-center gap-3 transition-colors cursor-pointer shadow-xs"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                    <IconComp className="w-6 h-6" />
+                  </div>
+                  <span className="text-base font-bold text-[var(--text-primary)]">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* PROFESSIONAL MULTIMODAL AI SEARCH & ASSISTANT HUB */}
         <div className="w-full max-w-3xl mx-auto mb-5">

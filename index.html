@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ur" dir="rtl" class="light" data-theme="emerald">
+<html lang="ur" dir="rtl" class="light" data-theme="light" data-language="ur">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,11 +10,46 @@
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+      (function () {
+        try {
+          var rtlLangs = ['ur', 'ps', 'pa', 'sd', 'skr', 'bal', 'hnd', 'ks', 'brh'];
+          var validLangs = ['en', 'ur', 'ps', 'roman_ur', 'roman', 'pa', 'sd', 'skr', 'bal', 'hnd', 'ks', 'brh'];
+          var lang = localStorage.getItem('paklingo_selected_language') || 'ur';
+          if (lang === 'roman') lang = 'roman_ur';
+          if (validLangs.indexOf(lang) === -1) lang = 'ur';
+          var dir = rtlLangs.indexOf(lang) !== -1 ? 'rtl' : 'ltr';
+          var root = document.documentElement;
+          root.lang = lang;
+          root.dir = dir;
+          root.setAttribute('data-language', lang);
+
+          var mode = localStorage.getItem('paklingo_theme_preference') || localStorage.getItem('paklingo_theme_mode');
+          var themeMode = mode === 'dark' ? 'dark' : 'light';
+          root.setAttribute('data-theme', themeMode);
+          root.classList.remove('light', 'dark');
+          root.classList.add(themeMode);
+
+          var a11yRaw = localStorage.getItem('paklingo_accessibility_v1');
+          if (a11yRaw) {
+            var a11y = JSON.parse(a11yRaw);
+            if (a11y && typeof a11y === 'object') {
+              if (a11y.fontSize) root.setAttribute('data-font-size', a11y.fontSize);
+              if (a11y.reducedMotion) root.classList.add('reduced-motion-mode');
+              if (a11y.highContrast) root.classList.add('high-contrast-mode');
+              if (a11y.screenReaderMode) root.classList.add('screen-reader-mode');
+            }
+          }
+        } catch (e) {
+          // ignore pre-paint bootstrap error
+        }
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Naskh+Arabic:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <!-- KaTeX CSS for beautiful scientific & mathematical formula rendering -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" crossorigin="anonymous">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" crossorigin="anonymous" />
     <!-- Google Identity Services for Google OAuth Sign-In and Token Client -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>

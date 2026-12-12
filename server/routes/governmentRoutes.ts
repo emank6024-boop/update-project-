@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getGemini, callGeminiWithTimeout, callWithCandidateModels, isQuotaExhaustedError, CANDIDATE_GEMINI_MODELS, ServerLRUCache } from '../geminiService.js';
 import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
+import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
 export const governmentRouter = Router();
 
@@ -135,24 +136,10 @@ governmentRouter.post('/api/government/query', async (req: Request, res: Respons
 
   const ai = getGemini();
   if (!ai) {
-    // No API key available or offline
-    return res.json({
-      text: `Current official information could not be verified. Please check the relevant official government website: ${officialPortal.url}`,
-      verifiedOfficialInfo: `Current official information could not be verified. Please check the relevant official government website (${officialPortal.domain}).`,
-      generalGuidance: `1. Visit the nearest official departmental center or registration counter.\n2. Do NOT pay unauthorized agents or intermediaries.\n3. Verify all requirements on ${officialPortal.url}.`,
-      aiExplanation: `Live connection to official sources is currently unconfigured or pending verification. PakLingo AI will not invent government facts.`,
-      sources: [
-        {
-          title: officialPortal.name,
-          uri: officialPortal.url,
-          domain: officialPortal.domain,
-          dateChecked: currentDateStr,
-        },
-      ],
-      isVerified: false,
-      dateChecked: currentDateStr,
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      message: `Live government verification requires GEMINI_API_KEY. Please check ${officialPortal.url} directly.`,
       officialPortalUrl: officialPortal.url,
-      searchQueries: [],
     });
   }
 
@@ -215,7 +202,7 @@ Special instruction: Retrieve current official Pakistani government fees, proces
               tools: [{ googleSearch: {} }],
             },
           }),
-          8000
+          15000
         );
         if (response?.candidates?.[0]) {
           break;
@@ -330,25 +317,11 @@ Special instruction: Retrieve current official Pakistani government fees, proces
 
     res.json(payload);
   } catch (error: any) {
-    console.error('Error querying Gemini for Government Assistant:', error);
-    res.json({
-      text: 'Current official information could not be verified. Please check the relevant official government website.',
-      verifiedOfficialInfo: 'Current official information could not be verified. Please check the relevant official government website.',
-      generalGuidance: `Please refer directly to ${officialPortal.url} or visit the nearest official registration center. Never rely on unofficial sources.`,
-      needsVerificationInfo: 'Live official rates, penalties, and local requirements could not be verified at this moment. Please visit the official counter or portal.',
-      aiExplanation: 'Official data verification requires a direct connection to official Pakistani portals.',
-      sources: [
-        {
-          title: officialPortal.name,
-          uri: officialPortal.url,
-          domain: officialPortal.domain,
-          dateChecked: currentDateStr,
-        },
-      ],
-      isVerified: false,
-      dateChecked: currentDateStr,
+    console.error('Error querying Gemini for Government Assistant:', error?.message || error);
+    return res.status(503).json({
+      error: 'GOVERNMENT_QUERY_FAILED',
+      message: `Current official information could not be verified right now. Please check ${officialPortal.url} directly.`,
       officialPortalUrl: officialPortal.url,
-      searchQueries: [],
     });
   }
 });
@@ -424,14 +397,17 @@ Summarize the provided official document/form (${fileName}) for a Pakistani citi
   const contents: any = [];
 
   if (fileBase64 && typeof fileBase64 === 'string') {
-    const cleanBase64 = fileBase64.replace(/^data:[^;]+;base64,/, '');
+    const check = validateBase64Payload(fileBase64, mimeType || 'image/jpeg', ALLOWED_DOCUMENT_MIMES);
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
     contents.push({
       role: 'user',
       parts: [
         {
           inlineData: {
-            mimeType: mimeType || 'image/jpeg',
-            data: cleanBase64,
+            mimeType: check.mimeType,
+            data: check.cleanBase64,
           },
         },
         {

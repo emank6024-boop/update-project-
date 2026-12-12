@@ -231,24 +231,30 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigate, onSele
           </div>
 
           <div className="space-y-3">
-            {mostUsedFeatures.map((f, i) => {
-              const maxVal = mostUsedFeatures[0]?.count || 1;
-              const pct = Math.round((f.count / maxVal) * 100);
-              return (
-                <div key={i} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[var(--text-primary)]">{f.name}</span>
-                    <span className="text-[var(--text-secondary)] font-mono">{f.count} calls</span>
+            {mostUsedFeatures.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-6 text-center">
+                No module usage telemetry recorded yet.
+              </p>
+            ) : (
+              mostUsedFeatures.map((f, i) => {
+                const maxVal = mostUsedFeatures[0]?.count || 1;
+                const pct = Math.round((f.count / maxVal) * 100);
+                return (
+                  <div key={i} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">{f.name}</span>
+                      <span className="text-[var(--text-secondary)] font-mono">{f.count} calls</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[var(--button-primary-bg)] transition-all duration-500"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[var(--button-primary-bg)] transition-all duration-500"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -268,24 +274,30 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigate, onSele
           </div>
 
           <div className="space-y-3">
-            {mostUsedLanguages.map((l, i) => {
-              const maxVal = mostUsedLanguages[0]?.count || 1;
-              const pct = Math.round((l.count / maxVal) * 100);
-              return (
-                <div key={i} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[var(--text-primary)]">{l.language}</span>
-                    <span className="text-[var(--text-secondary)] font-mono">{l.count} requests</span>
+            {mostUsedLanguages.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-6 text-center">
+                No language telemetry recorded yet.
+              </p>
+            ) : (
+              mostUsedLanguages.map((l, i) => {
+                const maxVal = mostUsedLanguages[0]?.count || 1;
+                const pct = Math.round((l.count / maxVal) * 100);
+                return (
+                  <div key={i} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">{l.language}</span>
+                      <span className="text-[var(--text-secondary)] font-mono">{l.count} requests</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[var(--accent)] transition-all duration-500"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       </div>
@@ -317,34 +329,42 @@ export const AdminOverview: React.FC<AdminOverviewProps> = ({ onNavigate, onSele
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {recentActivity.map((act, i) => (
-                <tr key={i} className="hover:bg-[var(--surface-secondary)]/50 transition-colors">
-                  <td className="py-2.5 px-3">
-                    <button
-                      onClick={() => onSelectUserDetail(act.userId)}
-                      className="text-left hover:underline cursor-pointer"
-                    >
-                      <div className="font-semibold text-[var(--text-primary)]">{act.userName}</div>
-                      <div className="text-[11px] text-[var(--text-muted)] font-mono">{act.userEmail}</div>
-                    </button>
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]">
-                      {act.type}
-                    </span>
-                  </td>
-                  <td className="py-2.5 px-3 font-medium text-[var(--text-primary)]">{act.feature}</td>
-                  <td className="py-2.5 px-3 text-[var(--text-secondary)] max-w-xs truncate" title={act.summary}>
-                    {act.summary}
-                  </td>
-                  <td className="py-2.5 px-3 text-[var(--text-muted)] whitespace-nowrap">
-                    <div className="flex items-center gap-1">
-                      <Clock className="w-3 h-3 text-[var(--text-muted)]" />
-                      <span>{new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                    </div>
+              {recentActivity.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-[var(--text-muted)]">
+                    No activity events recorded yet.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                recentActivity.map((act, i) => (
+                  <tr key={i} className="hover:bg-[var(--surface-secondary)]/50 transition-colors">
+                    <td className="py-2.5 px-3">
+                      <button
+                        onClick={() => onSelectUserDetail(act.userId)}
+                        className="text-left hover:underline cursor-pointer"
+                      >
+                        <div className="font-semibold text-[var(--text-primary)]">{act.userName}</div>
+                        <div className="text-[11px] text-[var(--text-muted)] font-mono">{act.userEmail}</div>
+                      </button>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]">
+                        {act.type}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 font-medium text-[var(--text-primary)]">{act.feature}</td>
+                    <td className="py-2.5 px-3 text-[var(--text-secondary)] max-w-xs truncate" title={act.summary}>
+                      {act.summary}
+                    </td>
+                    <td className="py-2.5 px-3 text-[var(--text-muted)] whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        <Clock className="w-3 h-3 text-[var(--text-muted)]" />
+                        <span>{new Date(act.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

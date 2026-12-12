@@ -10,7 +10,12 @@ export const psTranslations: TranslationDictionary = {
   'nav.home': 'کور (Home)',
   'nav.assistant': 'اي آی مرستیال',
   'nav.translator': 'ژباړن (مترجم)',
+  'nav.voiceAssistant': 'غږ او آډیو',
   'nav.documents': 'اسناد او او سي آر',
+  'nav.features': 'اسانتیاوې',
+  'nav.studentDashboard': 'د زده کوونکو پورټل',
+  'nav.facultyDashboard': 'د ښوونکو پورټل',
+  'nav.dedicatedTools': 'ځانګړې اي آی پاڼې',
   'nav.factCheck': 'د حقایقو تصدیق',
   'nav.modules': 'ټول ماډيولونه',
   'nav.accessibility': 'ځانګړې اسانتیاوې',
@@ -63,7 +68,7 @@ export const psTranslations: TranslationDictionary = {
 
   'module.translate.title': 'سیمه ییز ژوندی ژباړن',
   'module.translate.desc': 'پښتو، اردو، پنجابي، سندي، بلوچي او انګلیسي ژبو ترمنځ چټکه او کره ژباړه او رومن تلفظ.',
-  'module.translate.badge': '۱۰ ژبې',
+  'module.translate.badge': '۱۱ ژبې',
   'module.translate.action': 'ژباړه وکړئ',
 
   'module.documents.title': 'د اسنادو شننه او او سي آر',
@@ -114,7 +119,7 @@ export const psTranslations: TranslationDictionary = {
   // Stats
   'stats.citizens': '۲۴ کروړه+',
   'stats.citizensLabel': 'د پاکستان وګړو ته خدمتونه',
-  'stats.languages': '۱۰+',
+  'stats.languages': '۱۱',
   'stats.languagesLabel': 'د سیمه ییزو ژبو ملاتړ',
   'stats.accuracy': '۹۹.۴٪',
   'stats.accuracyLabel': 'د رسمي معلوماتو دقت',
@@ -514,7 +519,6 @@ export const psTranslations: TranslationDictionary = {
   // Additional Navigation & Common Keys
   'nav.aiAssistant': 'اي آی مرستیال',
   'nav.themeColor': 'د بڼې رنګ',
-  'nav.dedicatedTools': 'ځانګړي اي آی وسایل',
   'nav.viewAllFeatures': 'ټولې برخې وګورئ ←',
   'common.send': 'استول',
   'common.generating': 'چمتو کېږي...',
@@ -576,4 +580,14 @@ export const psTranslations: TranslationDictionary = {
   'settings.presetColors': 'له وړاندې چمتو رنګونه',
   'settings.customColorPicker': 'د خپلې خوښې رنګ وټاکئ (HEX)',
   'settings.customColorDesc': 'هر رنګ وټاکئ یا ۶ عددي کوډ ولیکئ. د متن روښانتیا په خپلکار ډول خوندي پاتې کېږي.',
+
+  // Extended Accessibility & Auth RBAC Keys
+  'settings.screenReaderMode': 'د سکرین ریډر روښانه حالت',
+  'settings.screenReaderModeDesc': 'د کیبورډ فوکس او لوستونکو وسایلو لپاره روښانه چوکاټ او وضاحت زیاتوي',
+  'settings.reducedMotion': 'کم حرکت (Reduced Motion)',
+  'settings.reducedMotionDesc': 'په ټولو پاڼو کې انیمیشن او حرکتونه کموي',
+  'auth.loginRequired': 'مجاز لاسرسی اړین دی',
+  'auth.loginRequiredDesc': 'دې پورټل ته د لاسرسي لپاره مهرباني وکړئ له خپل مجاز حساب سره ننوځئ.',
+  'auth.signInOrCreate': 'ننوتل / حساب جوړول',
+  'common.backToHome': 'کور پاڼې ته بېرته تګ',
 };

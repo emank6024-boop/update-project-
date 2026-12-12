@@ -186,10 +186,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           <div className="flex items-center gap-1.5">
             <a
               href="/"
-              target="_blank"
-              rel="noopener noreferrer"
               className="flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] border border-transparent hover:border-[var(--border)] transition-colors"
-              title="Open Public User Portal in new tab"
+              title="Return to Public User Portal"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>Public App</span>

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
+import { validateBase64Payload, ALLOWED_IMAGE_MIMES } from '../utils/fileValidation.js';
 
 export const pslRouter = Router();
 
@@ -111,42 +112,9 @@ OUTPUT FORMAT (Respond with valid JSON only):
       success: true,
     });
   } catch (err: any) {
-    console.error('PSL Breakdown Error:', err);
-    return res.status(500).json({
-      error: 'Unable to generate PSL breakdown.',
-      originalText: text,
-      sentence: text,
-      meaningHeader,
-      meaning: `Pakistan Sign Language expression for "${text}".`,
-      pslGloss: `[${text.toUpperCase()}]`,
-      urduGloss: text,
-      explanation: 'PSL utilizes visual spatial grammar with expressive facial markers.',
-      grammaticalNotes: 'PSL visual grammar',
-      signs: [
-        {
-          word: text,
-          token: text,
-          urdu: text,
-          handShape: 'Open dominant hand with palm facing comfortably forward',
-          handMovement: 'Smooth outward movement toward conversation partner',
-          movement: 'Smooth outward movement toward conversation partner',
-          location: 'Chest level in comfortable signing space',
-          facialExpression: 'Engaged, supportive eye contact',
-          instruction: 'Position your hand at chest level and form the gesture smoothly facing your conversation partner.',
-          description: 'Position your hand at chest level and form the gesture smoothly facing your conversation partner.',
-          culturalNote: 'PSL signs emphasize clear two-handed symmetry and distinct facial cues.'
-        }
-      ],
-      tokens: [
-        {
-          token: text,
-          urdu: text,
-          handMovement: 'Smooth outward movement toward conversation partner',
-          facialExpression: 'Engaged, supportive eye contact',
-          description: 'Position your hand at chest level and form the gesture smoothly facing your conversation partner.'
-        }
-      ],
-      practiceTip: 'Keep your shoulders relaxed and maintain expressive eye contact while signing.'
+    console.error('PSL Breakdown Error:', err?.message || err);
+    return res.status(503).json({
+      error: 'Unable to generate PSL breakdown right now. Please try again shortly.',
     });
   }
 });
@@ -164,7 +132,11 @@ pslRouter.post('/api/psl/analyze-sign', async (req: Request, res: Response) => {
     return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
   }
 
-  const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
+  const validation = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_IMAGE_MIMES);
+  if (!validation.ok) {
+    return res.status(400).json({ error: validation.error });
+  }
+
   const meaningHeader = language === 'ur'
     ? 'اس سائن کا مطلب:'
     : (language === 'roman_ur' || language === 'roman')
@@ -219,8 +191,8 @@ OUTPUT FORMAT (JSON only):
     const contents = [
       {
         inlineData: {
-          mimeType: mimeType || 'image/jpeg',
-          data: cleanBase64,
+          mimeType: validation.mimeType,
+          data: validation.cleanBase64,
         },
       },
       {

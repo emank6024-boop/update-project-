@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
+import { ALLOWED_IMAGE_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
 export const farmerRouter = Router();
 
@@ -54,19 +55,11 @@ ${getFarmerLanguageInstruction(language)}`;
     if (answer) {
       return res.json({ answer, guidance: answer, advice: answer, text: answer });
     }
+    return res.status(503).json({ error: 'Unable to generate agricultural guidance right now.' });
   } catch (err: any) {
-    console.warn('Farmer Ask AI call failed, generating agronomist guidance:', err?.message || err);
+    console.error('Farmer Ask Error:', err?.message || err);
+    return res.status(503).json({ error: 'Unable to generate agricultural guidance right now. Please retry.' });
   }
-
-  // Graceful agronomist guidance fallback
-  const fallbackAnswer = generateFarmerAskFallback({
-    question,
-    crop: effectiveCrop,
-    province,
-    season,
-    language: String(language || 'ur'),
-  });
-  return res.json({ answer: fallbackAnswer, guidance: fallbackAnswer, advice: fallbackAnswer, text: fallbackAnswer });
 });
 
 // 2. Farmer Assistant: Disease & Crop Health Analysis (Text or Image)
@@ -76,75 +69,67 @@ farmerRouter.post('/api/farmer/disease-analysis', async (req: Request, res: Resp
     return res.status(400).json({ error: 'Please provide symptom details or upload a crop photo.' });
   }
 
+  let validatedImage: { cleanBase64: string; mimeType: string } | null = null;
+  if (imageBase64) {
+    const check = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_IMAGE_MIMES);
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
+    validatedImage = { cleanBase64: check.cleanBase64, mimeType: check.mimeType };
+  }
+
   const ai = getGemini();
+  if (!ai) {
+    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+  }
+
   const systemInstruction = `You are the PakLingo Crop Disease & Plant Pathology Specialist for Pakistan.
 CORE DIAGNOSTIC PRINCIPLES:
 1. Carefully inspect the crop symptoms (discoloration, spots, wilting, curling, rust, smut, blight, chewing marks, whitefly honey-dew, stunting).
-2. Identify likely disease or pest candidate(s) common in Pakistan (e.g. Cotton Leaf Curl Virus [CLCuV], Pink Bollworm, Wheat Rust [Yellow/Brown], Rice Blast, Citrus Canker, Sugarcane Red Rot, Tomato Early Blight).
-3. If an image is provided: Examine leaf, stem, or fruit visually. If the image is blurry, partially obscured, or inconclusive, note the uncertainty clearly.
-4. Provide structured, practical treatment steps:
-   - Immediate cultural/mechanical control (destroying affected debris, pruning, drainage)
-   - Biological / Organic remedies where feasible (neem extract, beneficial insects)
-   - Chemical options (approved fungicides/insecticides with proper dilution, e.g. ml per 100L water / acre)
-   - Protective gear warnings (mask, gloves, spraying downwind, not spraying during peak noon heat)
+2. Identify likely disease or pest candidate(s) common in Pakistan without guessing certainty if visual evidence is inconclusive.
+3. If an image is provided: Examine leaf, stem, or fruit visually. If blurry, poorly lit, or not a plant, honestly explain the limitation.
+4. Provide structured practical treatment steps (cultural/mechanical, biological/organic, approved chemical active ingredients with safety precautions).
 5. Conclude with:
 "> Reminder: Verify severe infestations with your local district Agriculture Extension officer (زراعت توسیع) before mass chemical spraying."
 ${getFarmerLanguageInstruction(language)}`;
 
-  if (ai) {
-    try {
-      let contents: any;
-      if (imageBase64 && typeof imageBase64 === 'string') {
-        const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
-        contents = [
-          {
-            inlineData: {
-              mimeType: mimeType || 'image/jpeg',
-              data: cleanBase64,
-            },
+  try {
+    let contents: any;
+    if (validatedImage) {
+      contents = [
+        {
+          inlineData: {
+            mimeType: validatedImage.mimeType,
+            data: validatedImage.cleanBase64,
           },
-          {
-            text: `Crop: ${crop || 'Not specified'}\nAffected Part: ${plantPart || 'Leaves / Whole Plant'}\nFarmer Description: "${symptoms || 'Please identify the disease or pest visible on this plant and provide treatment remedies.'}"`,
-          },
-        ];
-      } else {
-        contents = `Crop: ${crop || 'Not specified'}\nAffected Part: ${plantPart || 'Leaves / Whole Plant'}\nFarmer Symptom Description:\n"""\n${symptoms}\n"""`;
-      }
-
-      const response = await callWithCandidateModels(
-        'Farmer Disease Analysis',
-        (modelName) =>
-          ai.models.generateContent({
-            model: modelName,
-            contents,
-            config: { systemInstruction },
-          }),
-        25000
-      );
-      const analysis = response.text || '';
-      if (analysis) {
-        return res.json({ analysis, guidance: analysis, advice: analysis, text: analysis });
-      }
-    } catch (err: any) {
-      console.warn('Farmer Disease Analysis AI call failed, activating agronomic diagnosis:', err?.message || err);
+        },
+        {
+          text: `Crop: ${crop || 'Not specified'}\nAffected Part: ${plantPart || 'Leaves / Whole Plant'}\nFarmer Description: "${symptoms || 'Please identify visible disease or pest indicators on this plant and outline safe management options.'}"`,
+        },
+      ];
+    } else {
+      contents = `Crop: ${crop || 'Not specified'}\nAffected Part: ${plantPart || 'Leaves / Whole Plant'}\nFarmer Symptom Description:\n"""\n${symptoms}\n"""`;
     }
+
+    const response = await callWithCandidateModels(
+      'Farmer Disease Analysis',
+      (modelName) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents,
+          config: { systemInstruction },
+        }),
+      25000
+    );
+    const analysis = response.text || '';
+    if (analysis) {
+      return res.json({ analysis, guidance: analysis, advice: analysis, text: analysis });
+    }
+    return res.status(503).json({ error: 'Unable to analyze crop symptoms right now.' });
+  } catch (err: any) {
+    console.error('Farmer Disease Analysis Error:', err?.message || err);
+    return res.status(503).json({ error: 'Unable to analyze crop symptoms or image right now. Please retry.' });
   }
-
-  // High-precision plant pathology & crop advisory fallback
-  const fallbackAnalysis = generateCropAnalysisFallback({
-    crop: String(crop || 'General Crop'),
-    symptoms: String(symptoms || ''),
-    plantPart: String(plantPart || 'Leaves & Stem'),
-    hasImage: Boolean(imageBase64),
-    language: String(language || 'ur'),
-  });
-
-  return res.json({
-    analysis: fallbackAnalysis,
-    guidance: fallbackAnalysis,
-    advice: fallbackAnalysis,
-    text: fallbackAnalysis,
-  });
 });
 
 // 3. Farmer Assistant: Crop Care Guide
@@ -456,12 +441,8 @@ ${getFarmerLanguageInstruction(language)}`;
       return res.json({ advice });
     }
     return res.status(503).json({ error: 'Unable to process farming advisory right now.' });
-  } catch (err: any) {
-    const fallback = generateFarmerAskFallback({
-      question: query,
-      language,
-    });
-    return res.json({ advice: fallback, answer: fallback, guidance: fallback });
+  } catch {
+    return res.status(503).json({ error: 'Unable to process farming advisory right now.' });
   }
 });
 

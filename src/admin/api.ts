@@ -71,6 +71,51 @@ async function adminFetch<T>(endpoint: string, options: RequestInit = {}): Promi
 }
 
 export const AdminAPI = {
+  async getBootstrapStatus(): Promise<{ passcodeConfigured: boolean; primaryAdminEmail: string }> {
+    const res = await fetch('/api/admin/bootstrap-status');
+    if (!res.ok) {
+      throw new Error('Failed to check administrator setup status');
+    }
+    return res.json();
+  },
+
+  async setup(email: string, passcode: string): Promise<{ success: boolean; token: string; admin: AdminUser }> {
+    const res = await fetch('/api/admin/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, passcode }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || 'Administrator setup failed');
+    }
+
+    const data = await res.json();
+    setStoredAdminToken(data.token);
+    return data;
+  },
+
+  async firebaseLogin(token: string): Promise<{ success: boolean; token: string; admin: AdminUser }> {
+    const res = await fetch('/api/admin/firebase-login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ token }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.message || 'Verified account login failed');
+    }
+
+    const data = await res.json();
+    setStoredAdminToken(data.token);
+    return data;
+  },
+
   async login(email: string, password: string): Promise<{ success: boolean; token: string; admin: AdminUser }> {
     const res = await fetch('/api/admin/login', {
       method: 'POST',
@@ -138,6 +183,13 @@ export const AdminAPI = {
     return adminFetch(`/api/admin/users/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    });
+  },
+
+  async setUserRole(id: string, role: 'student' | 'faculty' | 'admin'): Promise<{ success: boolean; user: AppUserRecord; message: string }> {
+    return adminFetch(`/api/admin/users/${id}/role`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
     });
   },
 

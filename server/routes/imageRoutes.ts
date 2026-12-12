@@ -261,54 +261,24 @@ async function searchRealEducationalWebImages(
     console.warn('Wikimedia API image fallback failed:', err);
   }
 
-  // 4. Default guaranteed verified fallback matching subject category
-  const sLower = subjectHint.toLowerCase();
-  if (sLower.includes('bio')) {
-    return {
-      imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Animal_cell_structure_en.svg?width=1000',
-      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Animal_cell_structure_en.svg',
-      sourceName: 'Wikimedia Commons / Biology Archive',
-      title: 'Biological Cell Structure and Functional Organelles',
-    };
-  }
-  if (sLower.includes('chem')) {
-    return {
-      imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Periodic_table_large.svg?width=1200',
-      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Periodic_table_large.svg',
-      sourceName: 'Wikimedia Commons / IUPAC Chemistry',
-      title: 'Periodic Table of Chemical Elements',
-    };
-  }
-  if (sLower.includes('phys')) {
-    return {
-      imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Newton%27s_second_law_3F%3D2ma.png?width=1000',
-      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Newton%27s_second_law_3F%3D2ma.png',
-      sourceName: 'Wikimedia Commons / Physics Mechanics',
-      title: 'Newton’s Second Law: Force, Mass, and Acceleration',
-    };
-  }
-
-  return {
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Polynomialdeg2.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Polynomialdeg2.svg',
-    sourceName: 'Wikimedia Commons / Mathematics',
-    title: 'Mathematical Function Graph and Equations',
-  };
+  return null;
 }
 
 /**
  * POST /api/image/generate
- * Fetches real, topic-relevant educational images from Google Images, Pinterest, or Wikimedia.
- * NEVER generates images using AI. Always returns real image URL and original source link.
+ * Fetches real, topic-relevant educational images from Wikimedia/web search.
+ * Returns 404 if no matching diagram is found instead of substituting an unrelated image.
  */
 imageRouter.post('/api/image/generate', async (req: Request, res: Response) => {
-  const { prompt, title, category, subject, aspectRatio } = req.body;
+  const { prompt, title, category, subject, aspectRatio } = req.body || {};
 
-  const rawQuery = String(prompt || title || subject || 'Educational Diagram').trim();
+  const rawQuery = String(prompt || title || subject || '').trim();
+  if (!rawQuery) {
+    return res.status(400).json({ error: 'Topic or prompt is required to search diagrams.' });
+  }
   const searchSubject = String(subject || category || 'Science');
   const validAspectRatio = aspectRatio || '4:3';
 
-  // Strip Urdu characters to ensure query fetches pure English diagrams from Google/Pinterest/Wikimedia
   const englishQuery = rawQuery
     .replace(/[\u0600-\u06FF]/g, '')
     .replace(/\s+/g, ' ')
@@ -321,17 +291,24 @@ imageRouter.post('/api/image/generate', async (req: Request, res: Response) => {
   }
 
   const realImage = await searchRealEducationalWebImages(englishQuery, searchSubject);
+  if (!realImage) {
+    return res.status(404).json({
+      success: false,
+      error: 'No matching verified diagram found for this topic.',
+      query: englishQuery,
+    });
+  }
 
   const result = {
     success: true,
-    imageUrl: realImage?.imageUrl || 'https://commons.wikimedia.org/wiki/Special:FilePath/Periodic_table_large.svg?width=1200',
-    sourceUrl: realImage?.sourceUrl || 'https://www.google.com/search?q=' + encodeURIComponent(englishQuery) + '&tbm=isch',
-    sourceName: realImage?.sourceName || 'Google Images / Educational Archive',
-    title: realImage?.title || englishQuery,
+    imageUrl: realImage.imageUrl,
+    sourceUrl: realImage.sourceUrl,
+    sourceName: realImage.sourceName,
+    title: realImage.title || englishQuery,
     prompt: englishQuery,
     category: category || 'student',
     aspectRatio: validAspectRatio,
-    language: 'en', // Strictly English only
+    language: 'en',
     provider: 'real-educational-source',
     isRealImage: true,
   };

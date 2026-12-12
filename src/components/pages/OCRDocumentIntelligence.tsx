@@ -11,25 +11,36 @@ import {
   FileCheck,
   Mic,
   Square,
+  Download,
+  X,
 } from 'lucide-react';
+import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
+import { getAuthHeaders } from '../../lib/workspaceService';
+import { Telemetry } from '../../lib/telemetry';
 
 interface OCRDocumentIntelligenceProps {
   selectedLanguage: LanguageCode;
 }
 
+const MAX_DOC_BYTES = 10 * 1024 * 1024;
+const ALLOWED_DOC_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+
 export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = ({ selectedLanguage }) => {
   const { isRTL, t, currentLanguage } = useLanguage();
   const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [fileMimeType, setFileMimeType] = useState<string>('image/jpeg');
   const [fileName, setFileName] = useState<string>('');
+  const [fileSizeLabel, setFileSizeLabel] = useState<string>('');
   const [documentText, setDocumentText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
+  const [resultTab, setResultTab] = useState<'summary' | 'extracted' | 'translated'>('summary');
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'all' | 'extracted' | 'translated' | null>(null);
 
   const {
     isListening,
@@ -47,7 +58,21 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (!ALLOWED_DOC_TYPES.includes(file.type)) {
+      setError('Unsupported file format. Please upload a JPG, PNG, WebP, or PDF file.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_DOC_BYTES) {
+      setError('File exceeds the 10 MB size limit. Please upload a smaller image or PDF.');
+      e.target.value = '';
+      return;
+    }
+
+    setError(null);
     setFileName(file.name);
+    setFileMimeType(file.type);
+    setFileSizeLabel(`${Math.max(1, Math.round(file.size / 1024))} KB`);
     const reader = new FileReader();
     reader.onload = () => {
       setImageBase64(reader.result as string);
@@ -55,28 +80,46 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
     reader.readAsDataURL(file);
   };
 
+  const clearFile = () => {
+    setImageBase64(null);
+    setFileName('');
+    setFileSizeLabel('');
+  };
+
   const handleAnalyze = async () => {
-    if (!imageBase64 && !documentText.trim()) return;
+    if ((!imageBase64 && !documentText.trim()) || isLoading) return;
 
     setIsLoading(true);
     setError(null);
     try {
       const response = await fetch('/api/documents/process', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           imageBase64,
-          documentText,
+          mimeType: imageBase64 ? fileMimeType : undefined,
+          documentText: documentText.trim(),
           targetLanguage: selectedLanguage,
+          task: 'all',
         }),
       });
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(t('common.error', 'Failed to analyze document.'));
+        throw new Error(data.error || data.message || t('common.error', 'Failed to analyze document.'));
       }
 
-      const data = await response.json();
       setResult(data);
+      setResultTab('summary');
+      Telemetry.trackDocument({
+        fileName: fileName || 'Pasted Text Document',
+        fileSize: fileSizeLabel || `${documentText.length} chars`,
+        mimeType: imageBase64 ? fileMimeType : 'text/plain',
+        processingStatus: 'completed',
+        feature: 'ocr_document_intelligence',
+        language: selectedLanguage,
+        summary: data.documentType || 'Processed Document',
+      });
     } catch (err: any) {
       setError(err.message || t('common.error', 'Error occurred during document OCR analysis.'));
     } finally {
@@ -84,17 +127,46 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
     }
   };
 
-  const handleCopy = (text: string) => {
+  const handleCopy = (text: string, key: 'all' | 'extracted' | 'translated') => {
+    if (!text) return;
     navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 2000);
+  };
+
+  const handleDownloadResult = () => {
+    if (!result) return;
+    const keyFieldsLines = Array.isArray(result.keyFields)
+      ? result.keyFields.map((kf: any) => `- ${kf.label}: ${kf.value}`).join('\n')
+      : '';
+    const report = [
+      `Document Type: ${result.documentType || 'Document'}`,
+      `Target Language: ${currentLanguage.nativeName} (${currentLanguage.name})`,
+      '',
+      '=== SUMMARY ===',
+      result.summary || result.translatedSummary || '',
+      '',
+      ...(keyFieldsLines ? ['=== KEY FIELDS ===', keyFieldsLines, ''] : []),
+      '=== EXTRACTED TEXT ===',
+      result.extractedText || '',
+      '',
+      `=== TRANSLATION (${currentLanguage.name}) ===`,
+      result.translatedText || '',
+    ].join('\n');
+
+    const blob = new Blob([report], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(fileName || 'document_analysis').replace(/\.[^.]+$/, '')}_paklingo.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   return (
-    <div
-      className="w-full space-y-6 py-4"
-      dir={isRTL ? 'rtl' : 'ltr'}
-    >
+    <div className="w-full space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       <div className="flex items-center gap-3">
         <div className="w-12 h-12 rounded-2xl bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center border border-[var(--accent-border)]">
           <FileText className="w-6 h-6" />
@@ -111,7 +183,7 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
           <p className="text-xs text-[var(--text-secondary)]">
             {t(
               'ocr.subtitle',
-              'Upload or snap Pakistani identity documents, electricity bills, and legal deeds for instant translation and extraction'
+              'Upload or scan images and PDFs (CNIC, utility bills, notices, forms) for OCR extraction, explanation, and translation'
             )}
           </p>
         </div>
@@ -124,35 +196,40 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
         </div>
         <div className="space-y-1">
           <label className="text-sm font-bold text-[var(--accent-text)] hover:underline cursor-pointer block">
-            <span>{t('ocr.uploadBox', 'Drag & Drop your document here, or click to browse')}</span>
+            <span>{t('ocr.uploadBox', 'Select an image or PDF document to upload')}</span>
             <input
               type="file"
-              accept="image/*,application/pdf"
+              accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
               onChange={handleFileUpload}
               className="hidden"
             />
           </label>
           <p className="text-xs text-[var(--text-muted)]">
-            {t('ocr.supports', 'Supports JPG, PNG, PDF (CNIC, WAPDA Bills, Court Deeds)')}
+            {t('ocr.supports', 'Supports JPG, PNG, WebP, PDF up to 10 MB')}
           </p>
         </div>
 
         {fileName && (
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--accent-subtle)] text-[var(--accent-text)] text-xs font-semibold">
             <FileCheck className="w-4 h-4" />
-            <span>{fileName}</span>
+            <span>
+              {fileName} {fileSizeLabel ? `(${fileSizeLabel})` : ''}
+            </span>
+            <button type="button" onClick={clearFile} className="hover:text-rose-600 cursor-pointer" title="Remove file">
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
       </div>
 
-      {/* Text Input Alternate with Voice Input */}
+      {/* Text Input Alternate */}
       <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">
         <textarea
           value={documentText}
           onChange={(e) => setDocumentText(e.target.value)}
           placeholder={t(
             'ocr.pastePlaceholder',
-            'Or paste extracted document text, bill reference number, or CNIC data here...'
+            'Or paste extracted document text, utility bill details, or form fields here...'
           )}
           rows={3}
           className="w-full bg-transparent border-none text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden resize-none font-medium"
@@ -168,7 +245,6 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
                 ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
                 : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] border-[var(--border)]'
             }`}
-            title={t('assistant.listenControl', 'Voice Input')}
           >
             {isListening ? (
               <>
@@ -189,12 +265,13 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
           </button>
 
           <button
+            type="button"
             onClick={handleAnalyze}
             disabled={(!imageBase64 && !documentText.trim()) || isLoading}
             className="px-5 py-2.5 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] disabled:opacity-40 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
           >
             {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-            <span>{t('ocr.scanBtn', 'Extract Document Data')}</span>
+            <span>{t('ocr.scanBtn', 'Extract & Analyze Document')}</span>
           </button>
         </div>
       </div>
@@ -206,37 +283,115 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
         </div>
       )}
 
-      {/* Result Card */}
+      {/* Structured OCR Result Card */}
       {result && (
         <div className="p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
             <div className="flex items-center gap-2 text-xs font-bold text-[var(--accent-text)]">
               <CheckCircle2 className="w-4 h-4" />
-              <span>{t('ocr.extractionComplete', 'Document Extraction Complete')}</span>
+              <span>{result.documentType || t('ocr.extractionComplete', 'Document Analysis Complete')}</span>
             </div>
-            <button
-              onClick={() => handleCopy(JSON.stringify(result, null, 2))}
-              className="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              {copied ? <Check className="keep-emerald w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? t('common.copied', 'Copied!') : t('common.copy', 'Copy Data')}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleDownloadResult}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download .txt</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCopy(result.extractedText || result.summary || '', 'extracted')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--border)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+              >
+                {copiedKey === 'extracted' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedKey === 'extracted' ? t('common.copied', 'Copied!') : 'Copy Extracted Text'}</span>
+              </button>
+            </div>
           </div>
 
           <AudioControlBar
-            text={result.summary || result.analysis || JSON.stringify(result, null, 2)}
+            text={result.summary || result.translatedSummary || result.extractedText || ''}
             language={selectedLanguage}
-            label={`${currentLanguage.nativeName} Document Audio Summary`}
+            label={`${currentLanguage.nativeName} Audio Summary`}
           />
 
-          <div className="space-y-2">
-            <h3 className="text-sm font-bold text-[var(--text-primary)]">
-              {t('ocr.extractedFields', 'Extracted & Translated Fields:')}
-            </h3>
-            <p className="text-xs leading-relaxed text-[var(--text-secondary)] whitespace-pre-wrap font-mono bg-[var(--surface-secondary)] p-4 rounded-xl border border-[var(--border)]">
-              {result.summary || result.analysis || JSON.stringify(result, null, 2)}
-            </p>
+          {/* Key Fields Table */}
+          {Array.isArray(result.keyFields) && result.keyFields.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {result.keyFields.map((kf: any, idx: number) => (
+                <div key={idx} className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)] block">
+                    {kf.label}
+                  </span>
+                  <span className="text-xs font-semibold text-[var(--text-primary)] break-words">
+                    {kf.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Output View Tabs */}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {[
+              { id: 'summary' as const, label: 'Explanation & Summary' },
+              { id: 'extracted' as const, label: 'Extracted OCR Text' },
+              { id: 'translated' as const, label: `Translation (${currentLanguage.nativeName})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setResultTab(tab.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
+                  resultTab === tab.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] border border-[var(--border)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
+
+          {resultTab === 'summary' && (
+            <div className="p-4 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]">
+              <FormattedMarkdown
+                content={result.summary || result.translatedSummary || result.result || 'No summary returned.'}
+                isRTL={isRTL}
+              />
+            </div>
+          )}
+
+          {resultTab === 'extracted' && (
+            <div className="space-y-2">
+              <pre className="text-xs leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap font-mono bg-[var(--surface-secondary)] p-4 rounded-xl border border-[var(--border)] overflow-x-auto">
+                {result.extractedText || 'No raw text extracted.'}
+              </pre>
+            </div>
+          )}
+
+          {resultTab === 'translated' && (
+            <div className="space-y-2">
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(result.translatedText || result.translatedSummary || '', 'translated')}
+                  className="inline-flex items-center gap-1 text-xs text-emerald-600 hover:underline cursor-pointer"
+                >
+                  {copiedKey === 'translated' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'translated' ? 'Copied!' : 'Copy Translation'}</span>
+                </button>
+              </div>
+              <div className="p-4 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]">
+                <FormattedMarkdown
+                  content={result.translatedText || result.translatedSummary || result.summary || 'No translation returned.'}
+                  isRTL={isRTL}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

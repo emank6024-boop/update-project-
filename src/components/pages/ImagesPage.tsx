@@ -1,0 +1,523 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Image as ImageIcon,
+  Search,
+  Sparkles,
+  Download,
+  Trash2,
+  Maximize2,
+  X,
+  RefreshCw,
+  AlertCircle,
+  ExternalLink,
+  BookmarkPlus,
+  Check,
+} from 'lucide-react';
+import { LanguageCode } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../context/LanguageContext';
+import { workspaceService, WorkspaceImageItem } from '../../lib/workspaceService';
+
+interface ImagesPageProps {
+  selectedLanguage: LanguageCode;
+  onImageSavedToLibrary?: () => void;
+}
+
+const IMAGE_CATEGORIES = [
+  { value: 'general', label: 'General' },
+  { value: 'student', label: 'Science & Study Diagrams' },
+  { value: 'medical', label: 'Biology & Health' },
+  { value: 'farmer', label: 'Agriculture & Crops' },
+  { value: 'heritage', label: 'History & Heritage' },
+];
+
+const ASPECT_RATIOS: Array<'4:3' | '1:1' | '16:9' | '3:4'> = ['4:3', '1:1', '16:9', '3:4'];
+
+export const ImagesPage: React.FC<ImagesPageProps> = ({
+  selectedLanguage,
+  onImageSavedToLibrary,
+}) => {
+  const { user } = useAuth();
+  const { isRTL, t } = useLanguage();
+
+  const [prompt, setPrompt] = useState('');
+  const [category, setCategory] = useState('student');
+  const [aspectRatio, setAspectRatio] = useState<'4:3' | '1:1' | '16:9' | '3:4'>('4:3');
+
+  const [images, setImages] = useState<WorkspaceImageItem[]>([]);
+  const [isLoadingGallery, setIsLoadingGallery] = useState(true);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState('');
+  const [lightboxItem, setLightboxItem] = useState<WorkspaceImageItem | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
+  const [savedLibraryIds, setSavedLibraryIds] = useState<Record<string, boolean>>({});
+
+  const loadImages = useCallback(async () => {
+    setIsLoadingGallery(true);
+    try {
+      const state = await workspaceService.getWorkspaceState(user?.id);
+      setImages(Array.isArray(state.images) ? state.images : []);
+    } catch {
+      setImages([]);
+    } finally {
+      setIsLoadingGallery(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    loadImages();
+  }, [loadImages]);
+
+  const handleGenerateImage = async (e?: React.FormEvent, overridePrompt?: string) => {
+    if (e) e.preventDefault();
+    const targetPrompt = (overridePrompt !== undefined ? overridePrompt : prompt).trim();
+    if (!targetPrompt || isGenerating) return;
+
+    setError(null);
+    setIsGenerating(true);
+
+    try {
+      const res = await fetch('/api/image/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: targetPrompt,
+          title: targetPrompt.slice(0, 80),
+          category,
+          aspectRatio,
+          language: selectedLanguage,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.imageUrl) {
+        throw new Error(
+          data.message ||
+            data.error ||
+            'No matching verified image or diagram was found for this query. Try a more specific topic.'
+        );
+      }
+
+      const saved = await workspaceService.saveImageItem(
+        {
+          title: data.title || targetPrompt.slice(0, 90),
+          prompt: targetPrompt,
+          imageUrl: data.imageUrl,
+          sourceUrl: data.sourceUrl,
+          sourceName: data.sourceName,
+          category,
+          aspectRatio,
+        },
+        user?.id
+      );
+
+      setImages((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)]);
+      if (overridePrompt === undefined) {
+        setPrompt('');
+      }
+      setLightboxItem(saved);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to find or load an image for this prompt.');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleDeleteImage = async (id: string) => {
+    setConfirmDeleteId(null);
+    setImages((prev) => prev.filter((item) => item.id !== id));
+    if (lightboxItem?.id === id) {
+      setLightboxItem(null);
+    }
+    await workspaceService.deleteImageItem(id, user?.id);
+  };
+
+  const handleDownload = (item: WorkspaceImageItem) => {
+    const a = document.createElement('a');
+    a.href = item.imageUrl;
+    a.download = `${(item.title || 'paklingo-image').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 48)}.png`;
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  const handleSaveToLibrary = async (item: WorkspaceImageItem) => {
+    try {
+      await workspaceService.saveLibraryItem(
+        {
+          title: item.title || item.prompt,
+          itemType: 'image',
+          dataUrl: item.imageUrl,
+          content: `Prompt: ${item.prompt}${item.sourceName ? `\nSource: ${item.sourceName}` : ''}`,
+          subject: item.category || 'Visual',
+          language: selectedLanguage,
+        },
+        user?.id
+      );
+      setSavedLibraryIds((prev) => ({ ...prev, [item.id]: true }));
+      onImageSavedToLibrary?.();
+    } catch (err: any) {
+      setError(err?.message || 'Could not save image to Library.');
+    }
+  };
+
+  const filteredImages = useMemo(() => {
+    const q = historyFilter.trim().toLowerCase();
+    if (!q) return images;
+    return images.filter(
+      (item) =>
+        (item.title || '').toLowerCase().includes(q) ||
+        (item.prompt || '').toLowerCase().includes(q) ||
+        (item.category || '').toLowerCase().includes(q)
+    );
+  }, [images, historyFilter]);
+
+  const starterTopics = [
+    'Plant cell structure labeled diagram',
+    'Human heart circulation anatomy',
+    'Periodic table of elements',
+    'Photosynthesis process diagram',
+  ];
+
+  return (
+    <div className="space-y-5" dir={isRTL ? 'rtl' : 'ltr'}>
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[var(--border)]">
+        <div>
+          <h2 className="text-lg font-bold text-[var(--text-primary)]">
+            {t('sidebar.images', 'Images')}
+          </h2>
+          <p className="text-xs text-[var(--text-muted)] mt-0.5">
+            Find educational diagrams, scientific illustrations, and save visuals to your workspace.
+          </p>
+        </div>
+        <span className="text-xs font-medium text-[var(--text-muted)] tabular-nums">
+          {images.length} {images.length === 1 ? 'saved image' : 'saved images'}
+        </span>
+      </div>
+
+      {/* Prompt & Controls */}
+      <form
+        onSubmit={(e) => handleGenerateImage(e)}
+        className="p-4 rounded-xl bg-[var(--surface)] border border-[var(--border)] space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1 min-w-0">
+            <Sparkles className="w-4 h-4 text-[var(--accent-text)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Describe a diagram or visual (e.g., DNA double helix, Ohm's law circuit, plant cell)..."
+              aria-label="Image search or diagram prompt"
+              className="w-full ps-9 pe-3 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-sm text-[var(--text-primary)]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={!prompt.trim() || isGenerating}
+            className="px-4 py-2.5 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 shrink-0"
+          >
+            {isGenerating ? (
+              <>
+                <RefreshCw className="w-4 h-4 animate-spin" />
+                <span>Searching...</span>
+              </>
+            ) : (
+              <>
+                <ImageIcon className="w-4 h-4" />
+                <span>Find Image</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              aria-label="Image category"
+              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              {IMAGE_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={aspectRatio}
+              onChange={(e) => setAspectRatio(e.target.value as any)}
+              aria-label="Aspect ratio"
+              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+            >
+              {ASPECT_RATIOS.map((r) => (
+                <option key={r} value={r}>
+                  Ratio {r}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {starterTopics.map((topic) => (
+              <button
+                key={topic}
+                type="button"
+                onClick={() => handleGenerateImage(undefined, topic)}
+                disabled={isGenerating}
+                className="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-45"
+              >
+                {topic}
+              </button>
+            ))}
+          </div>
+        </div>
+      </form>
+
+      {/* Error State */}
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            aria-label="Dismiss error"
+            className="p-1 rounded hover:bg-rose-500/15 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Search Filter over Saved Images */}
+      {images.length > 0 && (
+        <div className="relative max-w-sm">
+          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={historyFilter}
+            onChange={(e) => setHistoryFilter(e.target.value)}
+            placeholder="Filter saved images by title or prompt..."
+            aria-label="Filter saved images"
+            className="w-full ps-8 pe-7 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-primary)]"
+          />
+          {historyFilter && (
+            <button
+              type="button"
+              onClick={() => setHistoryFilter('')}
+              aria-label="Clear filter"
+              className="absolute end-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Gallery Grid */}
+      {isLoadingGallery ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-60 rounded-xl border border-[var(--border)] bg-[var(--surface-secondary)] animate-shimmer"
+            />
+          ))}
+        </div>
+      ) : filteredImages.length === 0 ? (
+        <div className="py-14 px-4 text-center rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)]">
+          <ImageIcon className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2 opacity-60" />
+          <p className="text-sm font-semibold text-[var(--text-primary)]">
+            {historyFilter ? 'No matching images in your history' : 'No saved images yet'}
+          </p>
+          <p className="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
+            {historyFilter
+              ? 'Try clearing your search filter or search for a new diagram above.'
+              : 'Enter a topic above or click a starter suggestion to find and save diagrams here.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredImages.map((item) => {
+            const isFailed = Boolean(failedIds[item.id]);
+            const isConfirming = confirmDeleteId === item.id;
+            const isSavedToLib = Boolean(savedLibraryIds[item.id]);
+
+            return (
+              <div
+                key={item.id}
+                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden flex flex-col"
+              >
+                <div
+                  onClick={() => setLightboxItem(item)}
+                  className="relative aspect-[4/3] bg-[var(--surface-secondary)] flex items-center justify-center overflow-hidden cursor-pointer group"
+                >
+                  {isFailed ? (
+                    <div className="p-4 text-center space-y-1">
+                      <ImageIcon className="w-6 h-6 text-[var(--text-muted)] mx-auto opacity-60" />
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        Preview unavailable from source host
+                      </p>
+                    </div>
+                  ) : (
+                    <img
+                      src={item.imageUrl}
+                      alt={item.title}
+                      onError={() =>
+                        setFailedIds((prev) => ({ ...prev, [item.id]: true }))
+                      }
+                      className="w-full h-full object-contain p-2 transition-opacity group-hover:opacity-90"
+                    />
+                  )}
+                  <span className="absolute top-2 end-2 p-1.5 rounded-lg bg-black/65 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+
+                <div className="p-3 flex-1 flex flex-col justify-between gap-2.5 border-t border-[var(--border)]">
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-semibold text-[var(--text-primary)] line-clamp-2">
+                      {item.title}
+                    </h3>
+                    <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                      {item.prompt}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[var(--border-subtle)]">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleDownload(item)}
+                        className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        title="Download image"
+                        aria-label={`Download ${item.title}`}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveToLibrary(item)}
+                        disabled={isSavedToLib}
+                        className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--accent-text)] cursor-pointer disabled:opacity-60"
+                        title={isSavedToLib ? 'Saved to Library' : 'Save to Library'}
+                        aria-label={`Save ${item.title} to Library`}
+                      >
+                        {isSavedToLib ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-500 keep-emerald" />
+                        ) : (
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {isConfirming ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteImage(item.id)}
+                          className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-700 cursor-pointer"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1 rounded bg-[var(--surface-secondary)] text-[var(--text-secondary)] text-[10px] font-medium hover:bg-[var(--surface-hover)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                        title="Delete image"
+                        aria-label={`Delete ${item.title}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Lightbox Modal */}
+      {lightboxItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxItem(null)}
+        >
+          <div
+            className="relative max-w-4xl w-full max-h-[90vh] rounded-xl bg-[var(--surface)] border border-[var(--border)] shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                  {lightboxItem.title}
+                </h3>
+                {lightboxItem.sourceName && (
+                  <p className="text-[11px] text-[var(--text-muted)] truncate">
+                    Source: {lightboxItem.sourceName}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {lightboxItem.sourceUrl && (
+                  <a
+                    href={lightboxItem.sourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Source</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleDownload(lightboxItem)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxItem(null)}
+                  aria-label="Close image lightbox"
+                  className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--text-muted)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 bg-[var(--background)] p-4 flex items-center justify-center overflow-auto">
+              <img
+                src={lightboxItem.imageUrl}
+                alt={lightboxItem.title}
+                className="max-h-[70vh] w-auto object-contain rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -7,6 +7,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'اردو',
     script: 'rtl',
     region: 'National / All Pakistan',
+    coverageStatus: 'complete',
     flag: '🇵🇰',
   },
   {
@@ -15,6 +16,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'English',
     script: 'ltr',
     region: 'Official / Global',
+    coverageStatus: 'complete',
     flag: '🌐',
   },
   {
@@ -23,6 +25,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'Roman Urdu',
     script: 'ltr',
     region: 'Digital / Youth',
+    coverageStatus: 'complete',
     flag: '📱',
   },
   {
@@ -31,6 +34,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'پنجابی',
     script: 'rtl',
     region: 'Punjab',
+    coverageStatus: 'complete',
     flag: '🌾',
   },
   {
@@ -39,6 +43,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'سنڌي',
     script: 'rtl',
     region: 'Sindh',
+    coverageStatus: 'complete',
     flag: '🏺',
   },
   {
@@ -47,6 +52,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'پښتو',
     script: 'rtl',
     region: 'Khyber Pakhtunkhwa',
+    coverageStatus: 'complete',
     flag: '⛰️',
   },
   {
@@ -55,6 +61,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'بلوچی',
     script: 'rtl',
     region: 'Balochistan',
+    coverageStatus: 'complete',
     flag: '🏜️',
   },
   {
@@ -63,6 +70,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'سرائیکی',
     script: 'rtl',
     region: 'South Punjab',
+    coverageStatus: 'partial',
     flag: '☀️',
   },
   {
@@ -71,6 +79,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'ہندکو',
     script: 'rtl',
     region: 'Hazara / Peshawar',
+    coverageStatus: 'partial',
     flag: '🌲',
   },
   {
@@ -79,6 +88,7 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'کشمیری',
     script: 'rtl',
     region: 'Azad Kashmir',
+    coverageStatus: 'partial',
     flag: '🍁',
   },
   {
@@ -87,10 +97,22 @@ export const SUPPORTED_LANGUAGES: SupportedLanguage[] = [
     nativeName: 'براہوئی',
     script: 'rtl',
     region: 'Balochistan / Kalat',
+    coverageStatus: 'partial',
     flag: '🦅',
   },
 ];
 
+export function normalizeLanguageCode(code?: string): LanguageCode {
+  if (!code) return 'ur';
+  const clean = code.toLowerCase().trim();
+  if (clean === 'roman') return 'roman_ur';
+  if (SUPPORTED_LANGUAGES.some((l) => l.code === clean)) {
+    return clean as LanguageCode;
+  }
+  return 'ur';
+}
+
 export function getLanguageByCode(code: LanguageCode): SupportedLanguage {
-  return SUPPORTED_LANGUAGES.find((l) => l.code === code) || SUPPORTED_LANGUAGES[0];
+  const normalized = normalizeLanguageCode(code);
+  return SUPPORTED_LANGUAGES.find((l) => l.code === normalized) || SUPPORTED_LANGUAGES[0];
 }

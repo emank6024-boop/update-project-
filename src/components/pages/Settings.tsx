@@ -16,7 +16,7 @@ import {
   Sparkles,
   Pipette,
 } from 'lucide-react';
-import { LanguageCode } from '../../types';
+import { LanguageCode, AccessibilitySettings } from '../../types';
 import { SUPPORTED_LANGUAGES } from '../../data/languages';
 import {
   useTheme,
@@ -36,6 +36,8 @@ interface SettingsProps {
   onToggleHighContrast: () => void;
   simpleMode: boolean;
   onToggleSimpleMode: () => void;
+  accessibility?: AccessibilitySettings;
+  onUpdateAccessibility?: (settings: Partial<AccessibilitySettings>) => void;
 }
 
 export const Settings: React.FC<SettingsProps> = ({
@@ -45,6 +47,8 @@ export const Settings: React.FC<SettingsProps> = ({
   onToggleHighContrast,
   simpleMode,
   onToggleSimpleMode,
+  accessibility,
+  onUpdateAccessibility,
 }) => {
   const {
     mode,
@@ -58,10 +62,16 @@ export const Settings: React.FC<SettingsProps> = ({
     resetThemeToDefault,
     contrastInfo,
   } = useTheme();
-  const { openVoiceModal } = useVoiceSettings();
+  const { openVoiceModal, settings: voiceSettings, updateSettings: updateVoiceSettings } = useVoiceSettings();
   const { isRTL, t, setSelectedLanguage: setGlobalLanguage } = useLanguage();
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
   const [hexDraft, setHexDraft] = useState(accentColor.toUpperCase());
+
+  const fontSize = accessibility?.fontSize || 'md';
+  const reducedMotion = Boolean(accessibility?.reducedMotion);
+  const screenReaderMode = Boolean(accessibility?.screenReaderMode);
+  const voiceFeedback = accessibility?.voiceFeedback ?? true;
+  const speechRate = accessibility?.speechRate ?? voiceSettings.rate ?? 1.0;
 
   useEffect(() => {
     setHexDraft(accentColor.toUpperCase());
@@ -517,26 +527,175 @@ export const Settings: React.FC<SettingsProps> = ({
             </button>
           </div>
 
-          {/* Voice Feedback Modal Trigger */}
+          {/* Text Size */}
+          <div className="py-3 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                {t('settings.fontSize', 'Text Size')}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                Adjust readable typography scale across all pages
+              </div>
+            </div>
+            <div className="inline-flex items-center p-1 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] gap-1">
+              {([
+                { id: 'sm', label: 'Small' },
+                { id: 'md', label: 'Medium' },
+                { id: 'lg', label: 'Large' },
+                { id: 'xl', label: 'Extra Large' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onUpdateAccessibility?.({ fontSize: opt.id });
+                    showConfirmation(t('settings.saveSuccess', 'Settings updated successfully.'));
+                  }}
+                  aria-pressed={fontSize === opt.id}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    fontSize === opt.id
+                      ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] shadow-2xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Reduced Motion */}
           <div className="py-3 flex items-center justify-between gap-4">
             <div>
               <div className="text-xs font-bold text-[var(--text-primary)]">
-                {t('settings.voiceFeedback', 'Voice Feedback on Interactions')}
+                {t('settings.reducedMotion', 'Reduced Motion')}
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
                 {t(
-                  'settings.voiceFeedbackDesc',
-                  'Audibly narrates confirmations and key responses when supported'
+                  'settings.reducedMotionDesc',
+                  'Disables decorative animations and transitions for visual comfort'
                 )}
               </div>
             </div>
             <button
               type="button"
-              onClick={openVoiceModal}
-              className="px-3.5 py-1.5 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
+              role="switch"
+              aria-checked={reducedMotion}
+              aria-label="Toggle Reduced Motion"
+              onClick={() => {
+                onUpdateAccessibility?.({ reducedMotion: !reducedMotion });
+                showConfirmation(t('settings.saveSuccess', 'Settings updated successfully.'));
+              }}
+              className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                reducedMotion ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+              }`}
             >
-              {t('nav.voiceSettings', 'Configure Voice')}
+              <div
+                className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
+                  reducedMotion ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                }`}
+              />
             </button>
+          </div>
+
+          {/* Screen Reader Mode */}
+          <div className="py-3 flex items-center justify-between gap-4">
+            <div>
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                {t('settings.screenReaderMode', 'Screen Reader Focus Mode')}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {t(
+                  'settings.screenReaderModeDesc',
+                  'Strengthens keyboard focus outlines and assistive landmark clarity'
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={screenReaderMode}
+              aria-label="Toggle Screen Reader Focus Mode"
+              onClick={() => {
+                onUpdateAccessibility?.({ screenReaderMode: !screenReaderMode });
+                showConfirmation(t('settings.saveSuccess', 'Settings updated successfully.'));
+              }}
+              className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                screenReaderMode ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+              }`}
+            >
+              <div
+                className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
+                  screenReaderMode ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Voice Feedback & Speech Rate */}
+          <div className="py-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-bold text-[var(--text-primary)]">
+                  {t('settings.voiceFeedback', 'Voice Feedback on Interactions')}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {t(
+                    'settings.voiceFeedbackDesc',
+                    'Audibly narrates confirmations and key responses when supported'
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={voiceFeedback}
+                  aria-label="Toggle Voice Feedback"
+                  onClick={() => {
+                    onUpdateAccessibility?.({ voiceFeedback: !voiceFeedback });
+                    showConfirmation(t('settings.saveSuccess', 'Settings updated successfully.'));
+                  }}
+                  className={`w-11 h-6 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
+                    voiceFeedback ? 'bg-[var(--button-primary-bg)]' : 'bg-gray-300 dark:bg-gray-700'
+                  }`}
+                >
+                  <div
+                    className={`keep-white bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${
+                      voiceFeedback ? (isRTL ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={openVoiceModal}
+                  className="px-3.5 py-1.5 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
+                >
+                  {t('nav.voiceSettings', 'Configure Voice')}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)]">
+              <label htmlFor="settings-speech-rate" className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                <Volume2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                <span>{t('settings.speechRate', 'Speech Rate')}: {speechRate.toFixed(1)}x</span>
+              </label>
+              <input
+                id="settings-speech-rate"
+                type="range"
+                min={0.7}
+                max={1.5}
+                step={0.1}
+                value={speechRate}
+                onChange={(e) => {
+                  const rate = parseFloat(e.target.value);
+                  onUpdateAccessibility?.({ speechRate: rate });
+                  updateVoiceSettings({ rate });
+                }}
+                className="w-40 accent-[var(--accent)] cursor-pointer"
+              />
+            </div>
           </div>
         </div>
       </section>

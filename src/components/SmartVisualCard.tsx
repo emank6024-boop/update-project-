@@ -87,12 +87,9 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
           throw new Error('No educational image found.');
         }
       } catch (err: any) {
-        // Fallback to verified educational diagram if network fails
-        const fallback = 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/Periodic_table_large.svg/1920px-Periodic_table_large.svg.png';
-        setImageUrl(fallback);
-        setSourceUrl('https://commons.wikimedia.org/wiki/File:Periodic_table_large.svg');
-        setSourceName('Wikimedia Commons / Educational Archive');
-        setError(null);
+        setImageUrl(null);
+        setSourceUrl(null);
+        setError(err?.message || t('visual.unavailable', 'Educational diagram could not be loaded.'));
       } finally {
         setIsLoading(false);
       }
@@ -131,7 +128,6 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
         .replace(/[^a-zA-Z0-9_]/g, '_')
         .slice(0, 30);
       a.download = `PakLingo_${category}_${safeTitle}.png`;
-      a.target = '_blank';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -272,13 +268,9 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
                 alt={title || prompt}
                 referrerPolicy="no-referrer"
                 onError={() => {
-                  // Fallback to verified educational diagram so no image is ever blank
-                  console.warn('Image failed to load, switching to educational repository diagram:', imageUrl);
-                  setImageUrl(
-                    'https://upload.wikimedia.org/wikipedia/commons/thumb/4/48/Animal_cell_structure_en.svg/1280px-Animal_cell_structure_en.svg.png'
-                  );
-                  setSourceUrl('https://commons.wikimedia.org/wiki/File:Animal_cell_structure_en.svg');
-                  setSourceName('Wikimedia Commons / Educational Archive');
+                  setImageUrl(null);
+                  setSourceUrl(null);
+                  setError(t('visual.imageLoadFailed', 'Diagram image failed to load. Click Retry to try again.'));
                 }}
                 className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-102"
               />

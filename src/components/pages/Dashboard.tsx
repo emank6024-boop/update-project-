@@ -1,10 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  User,
   Globe2,
   MessageSquare,
   FileText,
-  BookmarkCheck,
   ShieldCheck,
   Bot,
   Languages,
@@ -12,13 +10,15 @@ import {
   HeartPulse,
   Sprout,
   ArrowRight,
-  Sparkles,
   Clock,
-  ExternalLink,
+  BookOpen,
 } from 'lucide-react';
-import { PageId, LanguageCode } from '../../types';
+import { PageId } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { loadAllFeaturesHistory, FeatureHistoryItem } from '../../lib/firestoreService';
+import { workspaceService, WorkspaceState } from '../../lib/workspaceService';
 
 interface DashboardProps {
   onSelectPage: (page: PageId) => void;
@@ -28,7 +28,61 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
   const { user } = useAuth();
   const { t, currentLanguage, isRTL } = useLanguage();
 
+  const [workspaceState, setWorkspaceState] = useState<WorkspaceState>({
+    notes: [],
+    studyPlans: [],
+    quizResults: [],
+    conversations: [],
+  });
+  const [localHistory, setLocalHistory] = useState<FeatureHistoryItem[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    setLocalHistory(loadAllFeaturesHistory(user?.id));
+    workspaceService
+      .getWorkspaceState(user?.id)
+      .then((state) => {
+        if (active) setWorkspaceState(state);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
   const userName = user?.name || (user?.isDemo ? 'Demo User' : 'Citizen');
+
+  // Compute real deduplicated metrics
+  const mergedMap = new Map<string, { id: string; title: string; subtitle: string; module: string; timestamp: number }>();
+
+  for (const item of localHistory) {
+    mergedMap.set(item.id, {
+      id: item.id,
+      title: item.title || item.query || 'Saved Session',
+      subtitle: item.subtitle || item.module,
+      module: item.module || 'chat',
+      timestamp: Date.parse(item.createdAt || '') || 0,
+    });
+  }
+
+  for (const conv of workspaceState.conversations) {
+    if (!mergedMap.has(conv.id)) {
+      mergedMap.set(conv.id, {
+        id: conv.id,
+        title: conv.title || 'Saved Conversation',
+        subtitle: conv.subtitle || conv.module,
+        module: conv.module || 'chat',
+        timestamp: Date.parse(conv.updatedAt || conv.createdAt) || Date.now(),
+      });
+    }
+  }
+
+  const allActivities = Array.from(mergedMap.values()).sort((a, b) => b.timestamp - a.timestamp);
+  const chatConversationsCount = allActivities.filter(
+    (a) => a.module === 'chat' || a.module === 'multimodal-chat'
+  ).length;
+  const savedStudyArtifactsCount = workspaceState.notes.length + workspaceState.studyPlans.length;
+  const completedQuizzesCount = workspaceState.quizResults.length;
 
   const quickServices = [
     {
@@ -75,11 +129,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
     },
   ];
 
+  const resolvePageForModule = (mod: string): PageId => {
+    if (mod === 'teacher' || mod === 'student' || mod === 'farmer' || mod === 'medical' || mod === 'legal' || mod === 'government') {
+      return mod;
+    }
+    return 'chat';
+  };
+
   return (
-    <div
-      className="w-full space-y-8 py-4"
-      dir={isRTL ? 'rtl' : 'ltr'}
-    >
+    <div className="w-full space-y-8 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       {/* 1. WELCOME HEADER */}
       <div className="p-6 sm:p-8 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
@@ -93,7 +151,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
               </h1>
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
                 <ShieldCheck className="w-3 h-3" />
-                <span>{user?.isDemo ? t('dashboard.demoBadge', 'Demo Account') : t('dashboard.verified', 'Verified Citizen')}</span>
+                <span>
+                  {user?.isDemo
+                    ? t('dashboard.demoBadge', 'Demo Account')
+                    : t('dashboard.verified', 'Verified Citizen')}
+                </span>
               </span>
             </div>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
@@ -102,7 +164,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
           </div>
         </div>
 
-        {/* Active Language Badge */}
         <div className="flex items-center gap-3 p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] shrink-0 self-stretch sm:self-auto">
           <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
             <Globe2 className="w-4 h-4" />
@@ -118,31 +179,39 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
         </div>
       </div>
 
-      {/* 2. STATS ROW */}
+      {/* 2. REAL COMPUTED STATS ROW */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
           <span className="text-xs text-[var(--text-muted)] font-medium">
             {t('dashboard.totalChats', 'Conversations')}
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">24</div>
+          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            {chatConversationsCount}
+          </div>
         </div>
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
           <span className="text-xs text-[var(--text-muted)] font-medium">
-            {t('dashboard.translatedDocs', 'Documents Analyzed')}
+            Notes &amp; Study Plans
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">12</div>
+          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            {savedStudyArtifactsCount}
+          </div>
         </div>
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
           <span className="text-xs text-[var(--text-muted)] font-medium">
             {t('dashboard.savedQueries', 'Saved Inquiries')}
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">8</div>
+          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            {allActivities.length}
+          </div>
         </div>
         <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
           <span className="text-xs text-[var(--text-muted)] font-medium">
-            {t('stats.accuracyLabel', 'Verified Accuracy')}
+            Languages / Quizzes
           </span>
-          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">99.4%</div>
+          <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            {SUPPORTED_LANGUAGES.length} / {completedQuizzesCount}
+          </div>
         </div>
       </div>
 
@@ -180,14 +249,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
                     <h3 className="text-sm font-bold text-[var(--text-primary)] group-hover:text-emerald-600 transition-colors">
                       {title}
                     </h3>
-                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
-                      {desc}
-                    </p>
+                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{desc}</p>
                   </div>
                 </div>
 
                 <div className="pt-2 flex items-center justify-end text-xs font-semibold text-emerald-600 group-hover:text-emerald-700">
-                  <ArrowRight className={`w-4 h-4 transition-transform group-hover:translate-x-1 ${isRTL ? 'rotate-180 group-hover:-translate-x-1' : ''}`} />
+                  <ArrowRight
+                    className={`w-4 h-4 transition-transform group-hover:translate-x-1 ${
+                      isRTL ? 'rotate-180 group-hover:-translate-x-1' : ''
+                    }`}
+                  />
                 </div>
               </div>
             );
@@ -195,7 +266,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
         </div>
       </div>
 
-      {/* 4. RECENT ACTIVITY PREVIEW */}
+      {/* 4. REAL RECENT ACTIVITY PREVIEW */}
       <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
@@ -210,46 +281,46 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
           </button>
         </div>
 
-        <div className="divide-y divide-[var(--border)] text-xs">
-          <div className="py-3 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
-              <div>
-                <span className="font-semibold text-[var(--text-primary)] block">
-                  {t('hero.promptNadra', 'NADRA Smart NIC Renewal')}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">Verified procedure inquiry</span>
-              </div>
-            </div>
-            <span className="text-[11px] text-[var(--text-muted)]">Today</span>
+        {allActivities.length === 0 ? (
+          <div className="py-8 text-center space-y-3">
+            <BookOpen className="w-8 h-8 text-[var(--text-muted)] mx-auto opacity-40" />
+            <p className="text-xs text-[var(--text-secondary)]">
+              No saved activity yet. Start a conversation, lesson, or civic inquiry above to see your history here.
+            </p>
+            <button
+              type="button"
+              onClick={() => onSelectPage('chat')}
+              className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+            >
+              Open AI Assistant
+            </button>
           </div>
-
-          <div className="py-3 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Languages className="w-4 h-4 text-blue-600 shrink-0" />
-              <div>
-                <span className="font-semibold text-[var(--text-primary)] block">
-                  {t('module.translate.title', 'Regional Live Translator')}
+        ) : (
+          <div className="divide-y divide-[var(--border)] text-xs">
+            {allActivities.slice(0, 5).map((act) => (
+              <div
+                key={act.id}
+                onClick={() => onSelectPage(resolvePageForModule(act.module))}
+                className="py-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--surface-secondary)] px-2 rounded-xl transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <MessageSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="font-semibold text-[var(--text-primary)] block truncate">
+                      {act.title}
+                    </span>
+                    <span className="text-[11px] text-[var(--text-muted)] block truncate">
+                      {act.module.toUpperCase()} • {act.subtitle}
+                    </span>
+                  </div>
+                </div>
+                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                  {act.timestamp ? new Date(act.timestamp).toLocaleDateString() : 'Recent'}
                 </span>
-                <span className="text-[11px] text-[var(--text-muted)]">English ↔ {currentLanguage.name}</span>
               </div>
-            </div>
-            <span className="text-[11px] text-[var(--text-muted)]">Yesterday</span>
+            ))}
           </div>
-
-          <div className="py-3 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Building2 className="w-4 h-4 text-amber-600 shrink-0" />
-              <div>
-                <span className="font-semibold text-[var(--text-primary)] block">
-                  {t('hero.promptBisp', 'BISP 8171 Eligibility')}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">Civic guide consulted</span>
-              </div>
-            </div>
-            <span className="text-[11px] text-[var(--text-muted)]">3 days ago</span>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

@@ -108,6 +108,15 @@ function toSuperscript(digits: string): string {
  * Safely renders a LaTeX mathematical string directly to KaTeX HTML.
  * Includes graceful error handling so no crash or raw error breaks the UI.
  */
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export function renderKaTeXSafely(expr: string, isBlock = false): string {
   if (!expr) return '';
   try {
@@ -116,11 +125,11 @@ export function renderKaTeXSafely(expr: string, isBlock = false): string {
       displayMode: isBlock,
       throwOnError: false,
       strict: false,
-      trust: true,
+      trust: false,
     });
   } catch (err) {
     console.warn('KaTeX render fallback:', err);
-    return expr;
+    return escapeHtml(expr);
   }
 }
 

@@ -1,24 +1,19 @@
-/**
- * PakLingo AI - Administrative Express API Router
- * Enforces strict server-side authorization for all administration endpoints.
- */
-
 import { Router, Request, Response, NextFunction } from 'express';
 import { adminStore, AdminUser } from './adminStore.js';
+import { PRIMARY_ADMIN_EMAIL, UserRole } from './authService.js';
+import { AuthenticatedRequest, requireAuth, resolveUserFromToken } from './firebaseAuth.js';
 
 export const adminRouter = Router();
 
-// Extend Express Request type to include authenticated admin
 export interface AuthenticatedAdminRequest extends Request {
   admin?: AdminUser;
 }
 
-/**
- * Server-side Authorization Middleware
- * Verifies Bearer session token on every protected admin endpoint.
- * Non-admins receive an immediate 401/403 HTTP response.
- */
-export function requireAdminAuth(req: AuthenticatedAdminRequest, res: Response, next: NextFunction) {
+export async function requireAdminAuth(
+  req: AuthenticatedAdminRequest,
+  res: Response,
+  next: NextFunction
+) {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return res.status(401).json({
@@ -29,28 +24,79 @@ export function requireAdminAuth(req: AuthenticatedAdminRequest, res: Response, 
 
   const token = authHeader.substring(7).trim();
   const admin = adminStore.verifyAdminToken(token);
-
-  if (!admin) {
-    return res.status(403).json({
-      error: 'FORBIDDEN_ADMIN_ACCESS',
-      message: 'Forbidden: Administrator credentials are invalid or have expired.',
-    });
+  if (admin) {
+    req.admin = admin;
+    return next();
   }
 
-  req.admin = admin;
-  next();
+  // Also allow authenticated primary admin user token (e.g. from main session)
+  const user = await resolveUserFromToken(token);
+  if (user && (user.role === 'admin' || user.email.toLowerCase() === PRIMARY_ADMIN_EMAIL)) {
+    req.admin = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: 'super_admin',
+      createdAt: user.createdAt,
+      lastLoginAt: new Date().toISOString(),
+    };
+    return next();
+  }
+
+  return res.status(403).json({
+    error: 'FORBIDDEN_ADMIN_ACCESS',
+    message: 'Forbidden: Administrator privileges required.',
+  });
 }
 
 // ----------------------------------------------------
-// Public Admin Authentication Endpoints
+// Admin Authentication & Bootstrap Endpoints
 // ----------------------------------------------------
 
+adminRouter.get('/api/admin/bootstrap-status', (_req: Request, res: Response) => {
+  res.json({
+    passcodeConfigured: adminStore.hasPasscodeConfigured(),
+    primaryAdminEmail: PRIMARY_ADMIN_EMAIL,
+  });
+});
+
+adminRouter.post('/api/admin/setup', (req: Request, res: Response) => {
+  const { email, passcode } = req.body || {};
+  if (!email || !passcode) {
+    return res.status(400).json({
+      error: 'MISSING_CREDENTIALS',
+      message: 'Owner email and passcode are required.',
+    });
+  }
+
+  const result = adminStore.setupInitialPasscode(email, passcode);
+  if ('error' in result) {
+    return res.status(400).json({
+      error: 'SETUP_REJECTED',
+      message: result.error,
+    });
+  }
+
+  return res.status(201).json({
+    success: true,
+    token: result.token,
+    admin: result.admin,
+  });
+});
+
 adminRouter.post('/api/admin/login', (req: Request, res: Response) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({
       error: 'MISSING_CREDENTIALS',
-      message: 'Both administrator email and password are required.',
+      message: 'Both administrator email and passcode are required.',
+    });
+  }
+
+  if (!adminStore.hasPasscodeConfigured()) {
+    return res.status(412).json({
+      error: 'PASSCODE_NOT_CONFIGURED',
+      message: 'Administrator passcode is not configured yet. Complete first-run setup or sign in via verified owner account.',
     });
   }
 
@@ -58,14 +104,54 @@ adminRouter.post('/api/admin/login', (req: Request, res: Response) => {
   if (!authResult) {
     return res.status(401).json({
       error: 'INVALID_CREDENTIALS',
-      message: 'Invalid administrative email or security password.',
+      message: 'Invalid administrator email or passcode.',
     });
   }
 
-  res.json({
+  return res.json({
     success: true,
     token: authResult.token,
     admin: authResult.admin,
+  });
+});
+
+adminRouter.post('/api/admin/firebase-login', async (req: Request, res: Response) => {
+  const tokenFromBody = req.body?.idToken || req.body?.token;
+  const authHeader = req.headers.authorization;
+  const token =
+    typeof tokenFromBody === 'string' && tokenFromBody.trim()
+      ? tokenFromBody.trim()
+      : authHeader?.startsWith('Bearer ')
+        ? authHeader.substring(7).trim()
+        : '';
+
+  if (!token) {
+    return res.status(401).json({
+      error: 'UNAUTHORIZED',
+      message: 'A verified user session token is required.',
+    });
+  }
+
+  const user = await resolveUserFromToken(token);
+  if (!user) {
+    return res.status(401).json({
+      error: 'INVALID_TOKEN',
+      message: 'Token verification failed.',
+    });
+  }
+
+  const result = adminStore.authenticateVerifiedAdminIdentity(user);
+  if (!result) {
+    return res.status(403).json({
+      error: 'FORBIDDEN_ADMIN_ACCESS',
+      message: `Access denied: Account (${user.email}) is not authorized as an administrator.`,
+    });
+  }
+
+  return res.json({
+    success: true,
+    token: result.token,
+    admin: result.admin,
   });
 });
 
@@ -79,7 +165,7 @@ adminRouter.post('/api/admin/logout', (req: Request, res: Response) => {
 });
 
 // ----------------------------------------------------
-// Protected Admin Endpoints (Require Valid Admin Token)
+// Protected Admin Endpoints
 // ----------------------------------------------------
 
 adminRouter.get('/api/admin/me', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
@@ -90,8 +176,7 @@ adminRouter.get('/api/admin/me', requireAdminAuth, (req: AuthenticatedAdminReque
 });
 
 adminRouter.get('/api/admin/overview', requireAdminAuth, (_req: AuthenticatedAdminRequest, res: Response) => {
-  const overview = adminStore.getOverview();
-  res.json(overview);
+  res.json(adminStore.getOverview());
 });
 
 adminRouter.get('/api/admin/users', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
@@ -126,7 +211,7 @@ adminRouter.get('/api/admin/users/:id', requireAdminAuth, (req: AuthenticatedAdm
 
 adminRouter.patch('/api/admin/users/:id/status', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
   const { id } = req.params;
-  const { status } = req.body;
+  const { status } = req.body || {};
 
   if (status !== 'active' && status !== 'deactivated') {
     return res.status(400).json({
@@ -139,7 +224,7 @@ adminRouter.patch('/api/admin/users/:id/status', requireAdminAuth, (req: Authent
   if (!updated) {
     return res.status(404).json({
       error: 'USER_NOT_FOUND',
-      message: `User with ID ${id} was not found.`,
+      message: `User with ID ${id} was not found or cannot be deactivated.`,
     });
   }
 
@@ -147,6 +232,33 @@ adminRouter.patch('/api/admin/users/:id/status', requireAdminAuth, (req: Authent
     success: true,
     user: updated,
     message: `User ${updated.name} has been ${status === 'active' ? 'reactivated' : 'deactivated'}.`,
+  });
+});
+
+adminRouter.patch('/api/admin/users/:id/role', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
+  const { id } = req.params;
+  const { role } = req.body || {};
+  const validRoles: UserRole[] = ['student', 'faculty', 'admin'];
+
+  if (!validRoles.includes(role)) {
+    return res.status(400).json({
+      error: 'INVALID_ROLE',
+      message: 'Role must be "student", "faculty", or "admin".',
+    });
+  }
+
+  const updated = adminStore.setUserRole(id, role, req.admin!.email);
+  if (!updated) {
+    return res.status(404).json({
+      error: 'USER_NOT_FOUND',
+      message: `User with ID ${id} was not found.`,
+    });
+  }
+
+  res.json({
+    success: true,
+    user: updated,
+    message: `User ${updated.name} role updated to ${updated.role}.`,
   });
 });
 
@@ -207,20 +319,26 @@ adminRouter.get('/api/admin/documents', requireAdminAuth, (req: AuthenticatedAdm
 });
 
 adminRouter.get('/api/admin/analytics', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
-  const { timeframe } = req.query;
-  const analytics = adminStore.getAnalytics((timeframe as any) || 'week');
-  res.json(analytics);
+  const timeframe = ['day', 'week', 'month', 'all'].includes(String(req.query.timeframe))
+    ? (req.query.timeframe as 'day' | 'week' | 'month' | 'all')
+    : 'week';
+  res.json(adminStore.getAnalytics(timeframe));
 });
 
 adminRouter.get('/api/admin/search', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
   const query = typeof req.query.q === 'string' ? req.query.q : '';
-  const searchResults = adminStore.globalSearch(query);
-  res.json(searchResults);
+  res.json(adminStore.globalSearch(query));
 });
 
 adminRouter.get('/api/admin/export', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
-  const type = (req.query.type as any) || 'users';
-  const format = (req.query.format as any) === 'json' ? 'json' : 'csv';
+  const allowedTypes = ['users', 'activity', 'conversations', 'documents'] as const;
+  const rawType = String(req.query.type || 'users');
+  const type = (allowedTypes.includes(rawType as any) ? rawType : 'users') as
+    | 'users'
+    | 'activity'
+    | 'conversations'
+    | 'documents';
+  const format = req.query.format === 'json' ? 'json' : 'csv';
 
   const data = adminStore.exportData(type, format, req.admin!.email);
 
@@ -244,7 +362,7 @@ adminRouter.get('/api/admin/settings', requireAdminAuth, (_req: AuthenticatedAdm
 });
 
 adminRouter.patch('/api/admin/settings', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
-  const updated = adminStore.updateSettings(req.body, req.admin!.email);
+  const updated = adminStore.updateSettings(req.body || {}, req.admin!.email);
   res.json({
     success: true,
     settings: updated,
@@ -253,55 +371,106 @@ adminRouter.patch('/api/admin/settings', requireAdminAuth, (req: AuthenticatedAd
 });
 
 adminRouter.get('/api/admin/audit-logs', requireAdminAuth, (req: AuthenticatedAdminRequest, res: Response) => {
-  const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
+  const limit = req.query.limit ? Math.min(Math.max(parseInt(req.query.limit as string, 10) || 50, 1), 200) : 50;
   res.json(adminStore.getAuditLogs(limit));
 });
 
 // ----------------------------------------------------
-// Public Telemetry Ingestion Endpoints (Called by User App)
+// Authenticated Telemetry Endpoints
+// Identity strictly derived from verified req.user (prevents forging/spoofing)
 // ----------------------------------------------------
 
-adminRouter.post('/api/telemetry/user-sync', (req: Request, res: Response) => {
-  const user = req.body;
-  if (!user || !user.id) {
-    return res.status(400).json({ error: 'User ID is required' });
-  }
-  const synced = adminStore.syncUserFromClient(user);
+adminRouter.post('/api/telemetry/user-sync', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const body = req.body || {};
+  const synced = adminStore.syncUserFromClient({
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    provider: user.provider,
+    preferredLanguage: typeof body.preferredLanguage === 'string' ? body.preferredLanguage : undefined,
+    theme: typeof body.theme === 'string' ? body.theme : undefined,
+    fontSize: typeof body.fontSize === 'string' ? body.fontSize : undefined,
+  });
   res.json({ success: true, user: synced });
 });
 
-adminRouter.post('/api/telemetry/event', (req: Request, res: Response) => {
-  const event = req.body;
-  if (!event || !event.type || !event.feature) {
-    return res.status(400).json({ error: 'Valid event data required' });
+adminRouter.post('/api/telemetry/event', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const event = req.body || {};
+  if (!event.type || !event.feature) {
+    return res.status(400).json({ error: 'Valid event type and feature are required.' });
   }
-  const recorded = adminStore.recordActivity(event);
+  const recorded = adminStore.recordActivity({
+    userId: user.id,
+    userName: user.name,
+    userEmail: user.email,
+    type: event.type,
+    feature: String(event.feature),
+    language: typeof event.language === 'string' ? event.language : 'ur',
+    summary: String(event.summary || event.feature).slice(0, 300),
+    details: event.details,
+  });
   res.json({ success: true, event: recorded });
 });
 
-adminRouter.post('/api/telemetry/conversation', (req: Request, res: Response) => {
-  const conv = req.body;
-  if (!conv || !conv.userId || !conv.title) {
-    return res.status(400).json({ error: 'Valid conversation required' });
+adminRouter.post('/api/telemetry/conversation', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const conv = req.body || {};
+  if (!conv.title) {
+    return res.status(400).json({ error: 'Conversation title is required.' });
   }
-  const recorded = adminStore.recordConversation(conv);
+  const recorded = adminStore.recordConversation({
+    id: typeof conv.id === 'string' ? conv.id : undefined,
+    userId: user.id,
+    userName: user.name,
+    userEmail: user.email,
+    title: String(conv.title).slice(0, 300),
+    category: String(conv.category || 'AI Assistant').slice(0, 100),
+    language: String(conv.language || 'ur').slice(0, 30),
+    messages: Array.isArray(conv.messages) ? conv.messages.slice(-50) : [],
+  });
   res.json({ success: true, conversation: recorded });
 });
 
-adminRouter.post('/api/telemetry/translation', (req: Request, res: Response) => {
-  const tr = req.body;
-  if (!tr || !tr.userId || !tr.sourceLang || !tr.targetLang) {
-    return res.status(400).json({ error: 'Valid translation required' });
+adminRouter.post('/api/telemetry/translation', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const tr = req.body || {};
+  if (!tr.sourceLang || !tr.targetLang) {
+    return res.status(400).json({ error: 'sourceLang and targetLang are required.' });
   }
-  const recorded = adminStore.recordTranslation(tr);
+  const recorded = adminStore.recordTranslation({
+    userId: user.id,
+    userName: user.name,
+    userEmail: user.email,
+    sourceLang: String(tr.sourceLang).slice(0, 20),
+    targetLang: String(tr.targetLang).slice(0, 20),
+    sourceTextSnippet: String(tr.sourceTextSnippet || '').slice(0, 300),
+    translatedSnippet: String(tr.translatedSnippet || '').slice(0, 300),
+    charCount: Number(tr.charCount) || 0,
+    tool: String(tr.tool || 'Live Translator').slice(0, 60),
+  });
   res.json({ success: true, translation: recorded });
 });
 
-adminRouter.post('/api/telemetry/document', (req: Request, res: Response) => {
-  const doc = req.body;
-  if (!doc || !doc.userId || !doc.fileName) {
-    return res.status(400).json({ error: 'Valid document metadata required' });
+adminRouter.post('/api/telemetry/document', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  const doc = req.body || {};
+  if (!doc.fileName) {
+    return res.status(400).json({ error: 'Document fileName is required.' });
   }
-  const recorded = adminStore.recordDocument(doc);
+  const recorded = adminStore.recordDocument({
+    userId: user.id,
+    userName: user.name,
+    userEmail: user.email,
+    fileName: String(doc.fileName).slice(0, 200),
+    fileSize: String(doc.fileSize || 'Unknown').slice(0, 40),
+    mimeType: String(doc.mimeType || 'application/octet-stream').slice(0, 80),
+    processingStatus: doc.processingStatus === 'failed' ? 'failed' : 'completed',
+    feature: String(doc.feature || 'OCR Document Intelligence').slice(0, 80),
+    language: String(doc.language || 'ur').slice(0, 30),
+    summary: String(doc.summary || '').slice(0, 500),
+  });
   res.json({ success: true, document: recorded });
 });

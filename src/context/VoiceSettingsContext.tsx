@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 import { VoiceSettings, LanguageCode } from '../types';
-import { getLanguageBCP47 } from '../i18n';
+import { getLanguageBCP47, i18n } from '../i18n';
 import { detectLanguageFromText } from '../config/languageConfig';
 
 export interface VoiceSupportInfo {
@@ -323,7 +323,10 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
           voiceName: matchedVoice.name,
           langTag: matchedVoice.lang,
           engineType: 'browser',
-          message: `Ready (${matchedVoice.name})`,
+          message: i18n.t('voice.supportReadyBrowser', {
+            voice: matchedVoice.name,
+            defaultValue: `Ready (${matchedVoice.name})`,
+          }),
         };
       }
 
@@ -334,7 +337,10 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
           voiceName: 'PakLingo Neural Voice (Kore)',
           langTag: bcp47,
           engineType: 'cloud-neural',
-          message: `Ready (PakLingo Cloud Neural TTS — ${bcp47})`,
+          message: i18n.t('voice.supportReadyCloud', {
+            bcp47,
+            defaultValue: `Ready (PakLingo Cloud Neural TTS — ${bcp47})`,
+          }),
         };
       }
 
@@ -345,7 +351,10 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
           voiceName: matchedVoice.name,
           langTag: matchedVoice.lang,
           engineType: 'browser',
-          message: `Ready (${matchedVoice.name})`,
+          message: i18n.t('voice.supportReadyBrowser', {
+            voice: matchedVoice.name,
+            defaultValue: `Ready (${matchedVoice.name})`,
+          }),
         };
       }
 
@@ -355,7 +364,11 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
         voiceName: null,
         langTag: bcp47,
         engineType: 'unsupported',
-        message: `Natural speech synthesis for ${langCode.toUpperCase()} (${bcp47}) is not installed on this browser.`,
+        message: i18n.t('voice.supportUnsupported', {
+          lang: langCode.toUpperCase(),
+          bcp47,
+          defaultValue: `Natural speech synthesis for ${langCode.toUpperCase()} (${bcp47}) is not installed on this browser.`,
+        }),
       };
     },
     [availableVoices, findBestVoiceForLanguage, cloudTtsAvailable]
@@ -614,7 +627,12 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
         setIsPaused(false);
         activeModeRef.current = null;
         if (event.error !== 'canceled' && event.error !== 'interrupted') {
-          setLastVoiceMessage(`Audio playback interrupted (${event.error}).`);
+          setLastVoiceMessage(
+            i18n.t('voice.playbackInterrupted', {
+              error: event.error,
+              defaultValue: `Audio playback interrupted (${event.error}).`,
+            })
+          );
         }
       };
 
@@ -679,7 +697,11 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
         setIsPaused(false);
         setIsLoadingAudio(false);
         setLastVoiceMessage(
-          `Audio voice for ${detectedLang.toUpperCase()} (${bcp47}) is currently unavailable.`
+          i18n.t('voice.unavailableNotice', {
+            lang: detectedLang.toUpperCase(),
+            bcp47,
+            defaultValue: `Audio voice for ${detectedLang.toUpperCase()} (${bcp47}) is currently unavailable.`,
+          })
         );
       }
       return false;

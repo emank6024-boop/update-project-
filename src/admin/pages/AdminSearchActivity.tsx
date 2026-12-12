@@ -190,13 +190,6 @@ export const AdminSearchActivity: React.FC<AdminSearchActivityProps> = ({
               >
                 Urdu
               </button>
-              <button
-                type="button"
-                onClick={() => { setSearchQuery('tariq'); handleRunSearch('tariq'); }}
-                className="hover:text-[var(--accent)] underline cursor-pointer"
-              >
-                tariq
-              </button>
             </div>
           </form>
 

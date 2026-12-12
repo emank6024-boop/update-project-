@@ -29,6 +29,8 @@ export type PageId =
   | 'settings'
   | 'tools'
   | 'history'
+  | 'images'
+  | 'library'
   | 'blog';
 
 export type LanguageCode =
@@ -62,6 +64,7 @@ export interface SupportedLanguage {
   nativeName: string;
   script: 'rtl' | 'ltr';
   region: string;
+  coverageStatus: 'complete' | 'partial';
   flag?: string;
   fontFamily?: string;
 }

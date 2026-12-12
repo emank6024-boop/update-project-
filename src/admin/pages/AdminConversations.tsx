@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { AdminAPI } from '../api';
 import { ConversationRecord, Pagination } from '../types';
+import { SUPPORTED_LANGUAGES } from '../../data/languages';
 
 interface AdminConversationsProps {
   onSelectUserDetail?: (userId: string) => void;
@@ -140,12 +141,11 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
             <option value="all">All Languages</option>
-            <option value="ur">Urdu (اردو)</option>
-            <option value="en">English</option>
-            <option value="pa">Punjabi</option>
-            <option value="ps">Pashto</option>
-            <option value="sd">Sindhi</option>
-            <option value="bal">Balochi</option>
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.name} ({lang.nativeName})
+              </option>
+            ))}
           </select>
         </div>
       </div>

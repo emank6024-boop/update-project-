@@ -1,147 +1,66 @@
 <div align="center">
 
-# 🇵🇰 PakLingo AI
+# PakLingo AI
 
 **Empowering Every Pakistani Through AI, Language, and Accessibility**
 
-A multilingual AI super-app bringing healthcare guidance, legal help, agricultural advice, government services, education, and more to every corner of Pakistan — in the languages people actually speak.
+A multilingual AI super-app bringing healthcare guidance, legal information, agricultural advisory, government services, education, document OCR, and live regional translation across Pakistan's languages.
 
 </div>
 
 ---
 
-## ✨ What is PakLingo AI?
-
-PakLingo AI is an all-in-one assistant platform designed for Pakistan's linguistic and digital diversity. Instead of forcing users to navigate separate apps and English-only interfaces, it brings a suite of AI-powered tools together under one roof — accessible in Urdu, Punjabi, Sindhi, Pashto, Balochi, Saraiki, Hindko, Kashmiri, Brahui, and English, with full right-to-left (RTL) support for Urdu.
-
-Whether someone needs to understand a medical report, get guidance on a legal document, ask a farming question, translate a conversation in real time, or navigate a government process — PakLingo AI meets them in their own language.
-
-## 🚀 Features
+## Core Modules & Capabilities
 
 | Module | What it does |
 |---|---|
-| 🩺 **Medical Assistant** | Plain-language health guidance and symptom information |
-| ⚖️ **Legal Assistant** | Explains legal concepts and documents in accessible terms |
-| 🌾 **Farmer Assistant** | Crop, weather, and agricultural advisory support |
-| 🏛️ **Government Assistant** | Helps users navigate public services and procedures |
-| 🎓 **AI Teacher** | Interactive, subject-based learning support |
-| 📄 **OCR & Document Intelligence** | Extracts and explains text from scanned documents and images |
-| 🌐 **Live Translator** | Real-time translation across supported languages |
-| 🤟 **Sign Language Assistant** | Accessibility-focused sign language support |
-| 🎙️ **Voice Assistant** | Hands-free, voice-driven interaction |
-| 🕵️ **Fake News Detector** | Helps users assess the credibility of news and claims |
-| 💬 **General AI Assistant** | Open-ended conversational help |
-| 📊 **Dashboard & History** | Tracks past conversations and activity |
+| **AI Assistant** | Context-aware conversations with streaming, edit/resend, stop generation, image/file attachments, voice input, and LaTeX math rendering |
+| **Medical Assistant** | General health guidance, symptom triage advice, lab/prescription explanation, medicine info, preventive care, and Rescue 1122 / Edhi emergency escalation |
+| **Legal Assistant** | Pakistani legal guidance, contract & notice explanation, property/inheritance info, citizen rights, and regional terminology |
+| **Farmer Assistant** | Crop advisory, leaf/crop image disease analysis, pest guidance, fertilizer schedules, and agricultural guidance (explicitly marking live weather/mandi/scheme lookup portals) |
+| **Government Assistant** | NADRA, Passport, BISP 8171, FBR, and citizen document explanations with verified official portal links |
+| **AI Teacher & Student Dashboard** | Curriculum lessons, step-by-step solver, interactive quizzes, audio flashcards, study plan checklists, personal notes CRUD, and quiz performance tracking |
+| **Faculty Studio (RBAC)** | Role-protected educator workspace for lesson plans, rubrics, exam question banks, lecture outlines, and assignment sheets with Markdown export |
+| **OCR & Document Intelligence** | Extracts, summarizes, and translates JPG/PNG/WebP/PDF files (up to 10 MB) with copy and `.txt` report download |
+| **Live Translator & Voice Studio** | 11-language translation (with Auto-Detect and Roman phonetics), Speech-to-Text, and Text-to-Speech |
+| **Pakistan Sign Language (PSL)** | Gesture breakdowns and photo/webcam PSL sign recognition |
+| **Fact-Check / Fake News Detector** | Verifies claims, URLs, and viral screenshots against verified advisories |
+| **Admin Portal (`/admin`)** | Disk-persisted analytics, user management, role updates, system health, and security settings |
 
-## 🎨 Built for Accessibility
+## Accessibility & Multilingual Support
 
-Accessibility isn't bolted on — it's core to the design:
+Supported across **11 languages** with automatic RTL/LTR layout and font switching:
+- English (`en`), Urdu (`ur`), Roman Urdu (`roman_ur`), Punjabi (`pa`), Sindhi (`sd`), Pashto (`ps`), Balochi (`bal`), Saraiki (`skr`), Hindko (`hnd`), Kashmiri (`ks`), and Brahui (`brh`)
 
-- **High contrast mode** and **simple mode** for low-vision and low-literacy users
-- **Adjustable font sizing** across the entire interface
-- **Screen reader mode** and **reduced motion** support
-- **Voice feedback** with adjustable speech rate
-- **Multiple visual themes**, including a flagship emerald theme inspired by Pakistan's national colors
-- Full **RTL layout support** for Urdu
+Accessibility controls (persisted per user/session):
+- High Contrast Mode, Simple UI Mode, Font Size (`small` / `medium` / `large`), Screen Reader Mode, Reduced Motion, Voice Feedback, and Speech Rate (`0.7x` – `1.4x`).
 
-## 🌍 Languages Supported
+## Architecture & Persistence
 
-Urdu · English · Roman Urdu · Punjabi · Sindhi · Pashto · Balochi · Saraiki · Hindko · Kashmiri · Brahui
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, KaTeX, Lucide React
+- **Backend:** Express + TypeScript (`server.ts` on port `3000`)
+- **AI Engine:** Server-side Google Gemini SDK (`@google/genai`)
+- **Data Persistence:** Server-side JSON stores (`data/admin-store.json` and `data/workspace-store.json`) plus browser `localStorage` fallback for unauthenticated guest sessions (local workspace mode; Firebase setup was declined)
+- **Authentication & RBAC:** Verified Google ID token sign-in, email sign-up/sign-in with salted password hashes, least-privilege `student` registration role, role-protected `faculty` endpoints (`/api/teacher/faculty-generate`, `/api/workspace/faculty-resources`), and first-run `/admin` account bootstrap with HMAC-signed tokens.
 
-## 🛠️ Tech Stack
+## Getting Started
 
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4
-- **Animation:** Motion
-- **Icons:** Lucide React
-- **Backend:** Express (TypeScript), running via `tsx`
-- **AI:** Google Gemini API (`@google/genai`)
-- **Auth & Data:** Firebase Authentication & Firestore
-- **Markdown Rendering:** react-markdown with GFM support
+### Environment Variables (`.env.example`)
 
-## 📦 Getting Started
-
-### Prerequisites
-
-- [Node.js](https://nodejs.org/) (LTS recommended)
-- A Gemini API key ([Google AI for Developers](https://ai.google.dev/))
-- A Firebase project (for authentication and data storage)
-
-### Installation
-
-```bash
-# Clone the repository
-git clone <your-repo-url>
-cd paklingo-ai
-
-# Install dependencies
-npm install
-```
-
-### Environment Setup
-
-Create a `.env.local` file in the project root and add your Gemini API key:
+Configure server secrets cleanly via environment variables or `.env`:
 
 ```bash
 GEMINI_API_KEY=your_gemini_api_key_here
+SESSION_SECRET=your_random_session_secret
+JWT_SECRET=your_jwt_secret
+ADMIN_PASSCODE=optional_bootstrap_passcode
 ```
 
-Make sure your Firebase project configuration is set up correctly for authentication (email/password and Google sign-in) and Firestore access.
-
-### Running Locally
+### Run & Build
 
 ```bash
-npm run dev
+npm install
+npm run dev      # Development server (Express + Vite on port 3000)
+npm run build    # Production frontend bundle
+npm run start    # Production server
 ```
-
-This starts the development server (frontend + backend via `tsx`).
-
-### Building for Production
-
-```bash
-npm run build
-npm run start
-```
-
-## 📁 Project Structure
-
-```
-├── server/                 # Backend route handlers & services
-│   ├── authRoutes.ts
-│   ├── authService.ts
-│   ├── adminRoutes.ts
-│   └── adminStore.ts
-├── src/
-│   ├── components/
-│   │   ├── pages/           # Feature modules (Medical, Legal, Farmer, etc.)
-│   │   ├── auth/             # Login & authentication UI
-│   │   └── ...                # Shared UI components
-│   ├── context/              # Theme, language, auth, and voice settings providers
-│   ├── data/                  # Language definitions & translation strings
-│   ├── hooks/                 # Custom React hooks
-│   ├── lib/                    # Firebase & telemetry utilities
-│   └── utils/                  # Speech, caching, and helper utilities
-├── data/                    # Local runtime data
-└── server.ts                # Express server entry point
-```
-
-## 🗺️ Roadmap
-
-- [ ] Migrate to a unified Firebase-based authentication flow
-- [ ] Modularize backend routes by domain
-- [ ] Add proper client-side routing with shareable URLs
-- [ ] Expand offline-first capabilities for low-connectivity regions
-- [ ] Add more regional languages and dialects
-
-## 🤝 Contributing
-
-Contributions, bug reports, and feature suggestions are welcome. Please open an issue or submit a pull request.
-
-## 📄 License
-
-This project is licensed under the Apache-2.0 License.
-
----
-
-<div align="center">
-Made with ❤️ for Pakistan
-</div>

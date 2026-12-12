@@ -10,6 +10,7 @@ import {
   HeartPulse,
   Scale,
   GraduationCap,
+  Presentation,
   ShieldCheck,
   HandHelping,
   Mic,
@@ -18,6 +19,7 @@ import {
   ChevronLeft,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
 
 interface ModuleSubNavProps {
   currentPage: PageId;
@@ -29,6 +31,7 @@ interface SubNavItem {
   transKey: string;
   defaultLabel: string;
   icon: React.ComponentType<{ className?: string }>;
+  requiresFaculty?: boolean;
 }
 
 const MODULE_ITEMS: SubNavItem[] = [
@@ -40,7 +43,7 @@ const MODULE_ITEMS: SubNavItem[] = [
   { id: 'medical', transKey: 'module.medical.title', defaultLabel: 'Medical Health', icon: HeartPulse },
   { id: 'legal', transKey: 'module.legal.title', defaultLabel: 'Legal Rights', icon: Scale },
   { id: 'student', transKey: 'nav.studentDashboard', defaultLabel: 'Student Hub', icon: GraduationCap },
-  { id: 'faculty', transKey: 'nav.facultyDashboard', defaultLabel: 'Faculty Hub', icon: GraduationCap },
+  { id: 'faculty', transKey: 'nav.facultyDashboard', defaultLabel: 'Faculty Hub', icon: Presentation, requiresFaculty: true },
   { id: 'teacher', transKey: 'module.teacher.title', defaultLabel: 'AI Teacher', icon: GraduationCap },
   { id: 'fake-news', transKey: 'module.factCheck.title', defaultLabel: 'Fact Check', icon: ShieldCheck },
   { id: 'sign-language', transKey: 'module.signLanguage.title', defaultLabel: 'Sign Language (PSL)', icon: HandHelping },
@@ -50,10 +53,16 @@ const MODULE_ITEMS: SubNavItem[] = [
 
 export const ModuleSubNav: React.FC<ModuleSubNavProps> = ({ currentPage, onSelectPage }) => {
   const { isRTL, t } = useLanguage();
+  const { user } = useAuth();
+  const canAccessFaculty = user?.role === 'faculty' || user?.role === 'admin';
 
   if (currentPage === 'home') {
     return null;
   }
+
+  const visibleItems = MODULE_ITEMS.filter(
+    (item) => !item.requiresFaculty || canAccessFaculty
+  );
 
   return (
     <div
@@ -76,7 +85,7 @@ export const ModuleSubNav: React.FC<ModuleSubNavProps> = ({ currentPage, onSelec
         </span>
 
         <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1">
-          {MODULE_ITEMS.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const isActive =
               currentPage === item.id ||

@@ -27,6 +27,7 @@ import {
   BookOpen,
   Settings as SettingsIcon,
   Home as HomeIcon,
+  Shield,
 } from 'lucide-react';
 import { PageId, LanguageCode } from '../types';
 import { SUPPORTED_LANGUAGES } from '../data/languages';
@@ -139,6 +140,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     setIsLangDropdownOpen(false);
   };
 
+  const canAccessFaculty = user?.role === 'faculty' || user?.role === 'admin';
+  const isAdminUser = user?.role === 'admin';
+
   const featuresList: FeatureDropdownItem[] = [
     { id: 'chat', titleKey: 'module.chat.title', defaultTitle: 'AI Multimodal Assistant', icon: Bot },
     { id: 'translate', titleKey: 'nav.translator', defaultTitle: 'Regional Translator', icon: Languages },
@@ -150,7 +154,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'legal', titleKey: 'module.legal.title', defaultTitle: 'Legal Information', icon: Scale },
     { id: 'teacher', titleKey: 'module.teacher.title', defaultTitle: 'AI Teacher & Lessons', icon: GraduationCap },
     { id: 'student', titleKey: 'nav.studentDashboard', defaultTitle: 'Student Dashboard', icon: GraduationCap },
-    { id: 'faculty', titleKey: 'nav.facultyDashboard', defaultTitle: 'Faculty Dashboard', icon: Presentation },
+    ...(canAccessFaculty
+      ? [{ id: 'faculty' as PageId, titleKey: 'nav.facultyDashboard', defaultTitle: 'Faculty Dashboard', icon: Presentation }]
+      : []),
     { id: 'fake-news', titleKey: 'module.factCheck.title', defaultTitle: 'Fact Check & News Verifier', icon: ShieldCheck },
     { id: 'sign-language', titleKey: 'module.signLanguage.title', defaultTitle: 'Pakistan Sign Language (PSL)', icon: HandHelping },
   ];
@@ -627,7 +633,17 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* User Profile / Sign In Button */}
             {user ? (
-              <div className="relative">
+              <div className="relative flex items-center gap-1.5">
+                {isAdminUser && (
+                  <a
+                    href="/admin"
+                    className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent-text)] text-xs font-bold hover:opacity-90 transition-opacity"
+                    title="Open Admin Portal"
+                  >
+                    <Shield className="w-3.5 h-3.5 shrink-0" />
+                    <span>Admin</span>
+                  </a>
+                )}
                 <button
                   type="button"
                   onClick={() => handleNavClick('dashboard')}
@@ -809,17 +825,28 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
 
             {user && (
-              <div className="pt-2 border-t border-[var(--border)] flex items-center justify-between">
+              <div className="pt-2 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-[var(--text-secondary)] truncate">
                   {user.name} ({user.email})
                 </span>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
-                >
-                  Sign Out
-                </button>
+                <div className="flex items-center gap-3">
+                  {isAdminUser && (
+                    <a
+                      href="/admin"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] hover:underline"
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>Admin Portal</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={logout}
+                    className="text-xs font-semibold text-rose-500 hover:underline cursor-pointer"
+                  >
+                    Sign Out
+                  </button>
+                </div>
               </div>
             )}
           </motion.div>

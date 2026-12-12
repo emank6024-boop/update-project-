@@ -4,6 +4,7 @@ import {
   Search,
   RefreshCw,
   AlertCircle,
+  AlertTriangle,
   Mic,
   Square,
   Upload,
@@ -12,6 +13,9 @@ import {
   FileImage,
   CheckCircle2,
   Maximize2,
+  Droplets,
+  Bug,
+  CloudSun,
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
@@ -25,27 +29,35 @@ import {
   loadFeatureHistory,
   FeatureHistoryItem,
 } from '../../lib/firestoreService';
+import { getAuthHeaders } from '../../lib/workspaceService';
+import { Telemetry } from '../../lib/telemetry';
 
 interface FarmerAssistantProps {
   selectedLanguage: LanguageCode;
 }
 
+type FarmerTab = 'ask' | 'upload' | 'care' | 'pests' | 'weather';
+
 export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLanguage }) => {
   const { user } = useAuth();
   const { isRTL, t, currentLanguage } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'ask' | 'upload'>('ask');
+  const [activeTab, setActiveTab] = useState<FarmerTab>('ask');
+  const [careMode, setCareMode] = useState<'crop-care' | 'fertilizer'>('crop-care');
+  const [weatherSubMode, setWeatherSubMode] = useState<'weather' | 'market' | 'schemes'>('weather');
   const [query, setQuery] = useState('');
   const [crop, setCrop] = useState('wheat');
+  const [province, setProvince] = useState('Punjab');
+  const [acreage, setAcreage] = useState('1');
+  const [stage, setStage] = useState('Tillering / Vegetative');
+  const [cityOrMandi, setCityOrMandi] = useState('Multan');
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Feature History State
   const [farmerHistory, setFarmerHistory] = useState<FeatureHistoryItem[]>(() =>
     loadFeatureHistory('farmer', user?.id)
   );
 
-  // Restore if opened from History page or reload
   useEffect(() => {
     try {
       const stored = sessionStorage.getItem('paklingo_active_query_farmer');
@@ -66,8 +78,8 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
     } catch {}
   }, []);
 
-  // Image Upload States
   const [uploadedImage, setUploadedImage] = useState<string | null>(null);
+  const [uploadedMimeType, setUploadedMimeType] = useState<string>('image/jpeg');
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
   const [isEnlargeOpen, setIsEnlargeOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -98,11 +110,11 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
 
     setError(null);
     setUploadedFileName(file.name);
+    setUploadedMimeType(file.type || 'image/jpeg');
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const base64 = event.target?.result as string;
-      setUploadedImage(base64);
+      setUploadedImage(event.target?.result as string);
     };
     reader.readAsDataURL(file);
   };
@@ -114,52 +126,111 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
     if (cameraInputRef.current) cameraInputRef.current.value = '';
   };
 
+  const extractResponseText = (data: any) =>
+    data?.analysis ||
+    data?.guidance ||
+    data?.advice ||
+    data?.answer ||
+    data?.careGuide ||
+    data?.pestInfo ||
+    data?.plan ||
+    data?.schemesInfo ||
+    data?.marketGuidance ||
+    data?.text ||
+    '';
+
+  const recordFarmerResult = useCallback(
+    (titlePrefix: string, queryText: string, ans: string) => {
+      if (!ans) return;
+      const saved = saveFeatureHistoryItem(
+        'farmer',
+        {
+          title: `${titlePrefix}: ${queryText.slice(0, 50)}`,
+          query: queryText,
+          subtitle: ans.slice(0, 100),
+          resultText: ans,
+          crop,
+          language: selectedLanguage,
+        },
+        user?.id
+      );
+      setFarmerHistory((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)].slice(0, 20));
+      Telemetry.trackEvent('farmer_query', {
+        feature: 'farmer-assistant',
+        language: selectedLanguage,
+        summary: `${titlePrefix}: ${queryText.slice(0, 70)}`,
+      });
+    },
+    [crop, selectedLanguage, user?.id]
+  );
+
   const handleAsk = useCallback(
     async (textToSend?: string) => {
-      const q = (textToSend || query).trim();
-      if (!q || isLoading) return;
+      const q = (textToSend !== undefined ? textToSend : query).trim();
+      if (isLoading) return;
+
+      let endpoint = '/api/farmer/ask';
+      let body: Record<string, any> = { language: selectedLanguage };
+      let titleLabel = crop.toUpperCase();
+
+      if (activeTab === 'ask') {
+        if (!q) return;
+        endpoint = '/api/farmer/ask';
+        body = { query: q, question: q, crop, cropType: crop, province, language: selectedLanguage };
+      } else if (activeTab === 'care') {
+        if (careMode === 'fertilizer') {
+          endpoint = '/api/farmer/fertilizer';
+          body = { crop, acreage: Number(acreage) || 1, budget: q || 'Balanced standard', language: selectedLanguage };
+          titleLabel = `${crop.toUpperCase()} Fertilizer`;
+        } else {
+          endpoint = '/api/farmer/crop-care';
+          body = { crop, stage: q || stage, province, language: selectedLanguage };
+          titleLabel = `${crop.toUpperCase()} Care`;
+        }
+      } else if (activeTab === 'pests') {
+        if (!q) {
+          setError('Please enter a pest or insect name (e.g., Whitefly, Pink Bollworm, Armyworm).');
+          return;
+        }
+        endpoint = '/api/farmer/pest-info';
+        body = { pestName: q, crop, language: selectedLanguage };
+        titleLabel = `${crop.toUpperCase()} Pest`;
+      } else if (activeTab === 'weather') {
+        if (weatherSubMode === 'weather') {
+          endpoint = '/api/farmer/weather-guidance';
+          body = { city: cityOrMandi || 'Multan', crop, forecastNotes: q || 'Seasonal field operations check', language: selectedLanguage };
+          titleLabel = `${cityOrMandi} Weather`;
+        } else if (weatherSubMode === 'market') {
+          endpoint = '/api/farmer/market-info';
+          body = { crop, mandi: cityOrMandi, province, language: selectedLanguage };
+          titleLabel = `${crop.toUpperCase()} Mandi`;
+        } else {
+          endpoint = '/api/farmer/schemes';
+          body = { province, query: q || 'Kisan Card, solar tubewell, and seed subsidies overview', language: selectedLanguage };
+          titleLabel = `${province} Schemes`;
+        }
+      }
 
       setIsLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/farmer/ask', {
+        const res = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query: q,
-            question: q,
-            language: selectedLanguage,
-            cropType: crop,
-            crop,
-          }),
+          headers: getAuthHeaders(),
+          body: JSON.stringify(body),
         });
-
-        if (!res.ok) throw new Error(t('common.error', 'Failed to consult farmer advisory.'));
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || data.message || t('common.error', 'Failed to consult farmer advisory.'));
         setResult(data);
-        const ans = data.analysis || data.guidance || data.advice || data.answer || data.text || '';
-        if (ans) {
-          const saved = saveFeatureHistoryItem(
-            'farmer',
-            {
-              title: `${crop.toUpperCase()}: ${q.slice(0, 50)}`,
-              query: q,
-              subtitle: ans.slice(0, 100),
-              resultText: ans,
-              crop,
-              language: selectedLanguage,
-            },
-            user?.id
-          );
-          setFarmerHistory((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)].slice(0, 20));
-        }
+        const ans = extractResponseText(data);
+        recordFarmerResult(titleLabel, q || `${crop} ${activeTab}`, ans);
       } catch (err: any) {
         setError(err.message || t('common.error', 'Error consulting agricultural engine.'));
       } finally {
         setIsLoading(false);
       }
     },
-    [crop, isLoading, query, selectedLanguage, t, user?.id]
+    [acreage, activeTab, careMode, cityOrMandi, crop, isLoading, province, query, recordFarmerResult, selectedLanguage, stage, t, weatherSubMode]
   );
 
   const handleAnalyzePhoto = useCallback(async () => {
@@ -173,44 +244,27 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
     try {
       const res = await fetch('/api/farmer/disease-analysis', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           imageBase64: uploadedImage || undefined,
+          mimeType: uploadedMimeType,
           crop,
           symptoms: query.trim() || undefined,
           plantPart: 'Leaves / Stem / Fruit',
           language: selectedLanguage,
         }),
       });
-
-      if (!res.ok) throw new Error(t('farmer.analysisFailed', 'Could not complete crop disease analysis.'));
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || data.message || t('farmer.analysisFailed', 'Could not complete crop disease analysis.'));
       setResult(data);
-      const ans = data.analysis || data.guidance || data.advice || data.answer || data.text || '';
-      if (ans) {
-        const title = query.trim()
-          ? `${crop.toUpperCase()} Scan: ${query.slice(0, 40)}`
-          : `${crop.toUpperCase()} Photo Inspection`;
-        const saved = saveFeatureHistoryItem(
-          'farmer',
-          {
-            title,
-            query: query.trim() || `${crop} photo disease diagnosis`,
-            subtitle: ans.slice(0, 100),
-            resultText: ans,
-            crop,
-            language: selectedLanguage,
-          },
-          user?.id
-        );
-        setFarmerHistory((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)].slice(0, 20));
-      }
+      const ans = extractResponseText(data);
+      recordFarmerResult(`${crop.toUpperCase()} Scan`, query.trim() || `${crop} photo disease diagnosis`, ans);
     } catch (err: any) {
       setError(err.message || t('common.error', 'Failed to inspect crop health.'));
     } finally {
       setIsLoading(false);
     }
-  }, [crop, query, selectedLanguage, t, uploadedImage, user?.id]);
+  }, [crop, query, recordFarmerResult, selectedLanguage, t, uploadedImage, uploadedMimeType]);
 
   const {
     isListening,
@@ -221,107 +275,246 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
     language: selectedLanguage,
     onTranscript: (spokenText) => {
       setQuery(spokenText);
-      if (activeTab === 'ask') {
+      if (activeTab === 'ask' || activeTab === 'pests') {
         handleAsk(spokenText);
       }
     },
   });
 
+  const tabs: Array<{ id: FarmerTab; label: string; icon: React.ComponentType<any> }> = [
+    { id: 'ask', label: isRTL ? 'زرعی سوال' : 'Agri Q&A', icon: Search },
+    { id: 'upload', label: isRTL ? 'تصویر سے تشخیص' : 'Crop Photo Scanner', icon: Camera },
+    { id: 'care', label: isRTL ? 'نگہداشت اور کھاد' : 'Crop Care & Fertilizer', icon: Droplets },
+    { id: 'pests', label: isRTL ? 'کیڑے مکوڑے' : 'Pest Guide', icon: Bug },
+    { id: 'weather', label: isRTL ? 'موسم، منڈی اور سکیمیں' : 'Weather, Mandi & Schemes', icon: CloudSun },
+  ];
+
+  const responseText = extractResponseText(result);
+
   return (
     <div className="w-full space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
-      {/* Header Banner */}
-      <div className="flex items-center gap-3">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
-          <Sprout className="w-6 h-6" />
-        </div>
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-[var(--text-primary)]">
-              {t('farmer.title', 'Kissan Agriculture Advisory AI')}
-            </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
-              {currentLanguage.nativeName}
-            </span>
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20">
+            <Sprout className="w-6 h-6" />
           </div>
-          <p className="text-xs text-[var(--text-secondary)]">
-            {t(
-              'farmer.subtitle',
-              'Crop diseases, pest management, fertilizer schedules, mandi market trends, and seasonal advisories'
-            )}
-          </p>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-bold text-[var(--text-primary)]">
+                {t('farmer.title', 'Kissan Agriculture Advisory AI')}
+              </h1>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                {currentLanguage.nativeName}
+              </span>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {t(
+                'farmer.subtitle',
+                'Crop diseases, pest management, fertilizer schedules, crop care, and agri guidance'
+              )}
+            </p>
+          </div>
         </div>
+        {farmerHistory.length > 0 && (
+          <span className="text-[11px] text-[var(--text-muted)] font-medium">
+            {farmerHistory.length} saved advisories
+          </span>
+        )}
       </div>
 
-      {/* Feature Mode Tabs: Ask Question vs Photo Upload */}
-      <div className="flex items-center gap-2 border-b border-[var(--border)] pb-3">
-        <button
-          type="button"
-          onClick={() => setActiveTab('ask')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'ask'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] border border-[var(--border)]'
-          }`}
+      {/* Mode Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-3">
+        {tabs.map((tabItem) => {
+          const IconComp = tabItem.icon;
+          const active = activeTab === tabItem.id;
+          return (
+            <button
+              key={tabItem.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tabItem.id);
+                setError(null);
+              }}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                active
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] border border-[var(--border)]'
+              }`}
+            >
+              <IconComp className="w-3.5 h-3.5" />
+              <span>{tabItem.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Crop & Province Selector Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-[var(--text-muted)]">
+            {t('farmer.cropsTitle', 'Crop')}:
+          </span>
+          {crops.map((c) => (
+            <button
+              key={c.value}
+              type="button"
+              onClick={() => setCrop(c.value)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                crop === c.value
+                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                  : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--text-secondary)]'
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+
+        <select
+          value={province}
+          onChange={(e) => setProvince(e.target.value)}
+          aria-label="Select Province"
+          className="px-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)]"
         >
-          <Search className="w-3.5 h-3.5" />
-          <span>{isRTL ? '🌾 زرعی سوال پوچھیں' : '🌾 Ask Farming Question'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('upload')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            activeTab === 'upload'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'bg-[var(--surface)] text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)] border border-[var(--border)]'
-          }`}
-        >
-          <Camera className="w-3.5 h-3.5" />
-          <span>{isRTL ? '📸 فصل / پتے کی تصویر سے تشخیص' : '📸 Crop Photo Disease Scanner'}</span>
-        </button>
+          <option value="Punjab">Punjab</option>
+          <option value="Sindh">Sindh</option>
+          <option value="Khyber Pakhtunkhwa">Khyber Pakhtunkhwa</option>
+          <option value="Balochistan">Balochistan</option>
+        </select>
       </div>
 
-      {/* Crop Selector Filter */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold text-[var(--text-muted)]">
-          {t('farmer.cropsTitle', 'Crops')}:
-        </span>
-        {crops.map((c) => (
-          <button
-            key={c.value}
-            type="button"
-            onClick={() => {
-              setCrop(c.value);
-              if (activeTab === 'ask') {
-                const qText = c.value === 'wheat' ? t('hero.promptWheatQuery', c.label) : c.label;
-                setQuery(qText);
-                handleAsk(qText);
-              }
-            }}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-              crop === c.value
-                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                : 'bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border-[var(--border)] text-[var(--text-secondary)]'
-            }`}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
+      {/* Sub-Panels for Non-Upload Modes */}
+      {activeTab !== 'upload' && (
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">
+          {activeTab === 'care' && (
+            <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-[var(--border)]">
+              <button
+                type="button"
+                onClick={() => setCareMode('crop-care')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${
+                  careMode === 'crop-care'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] border-[var(--border)]'
+                }`}
+              >
+                Growth Stage Care Guide
+              </button>
+              <button
+                type="button"
+                onClick={() => setCareMode('fertilizer')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${
+                  careMode === 'fertilizer'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] border-[var(--border)]'
+                }`}
+              >
+                Fertilizer Bag Calculator
+              </button>
 
-      {/* Mode 1: Ask Question (Text & Voice) */}
-      {activeTab === 'ask' && (
-        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs">
+              {careMode === 'fertilizer' ? (
+                <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] font-semibold ms-auto">
+                  <span>Area (Acres):</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="500"
+                    value={acreage}
+                    onChange={(e) => setAcreage(e.target.value)}
+                    className="w-20 px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+              ) : (
+                <select
+                  value={stage}
+                  onChange={(e) => setStage(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] ms-auto"
+                >
+                  <option value="Sowing & Germination">Sowing & Germination</option>
+                  <option value="Tillering / Vegetative">Tillering / Vegetative</option>
+                  <option value="Flowering / Booting">Flowering / Booting</option>
+                  <option value="Grain Filling & Maturity">Grain Filling & Maturity</option>
+                </select>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'weather' && (
+            <div className="space-y-3 pb-2 border-b border-[var(--border)]">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setWeatherSubMode('weather')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${
+                    weatherSubMode === 'weather'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] border-[var(--border)]'
+                  }`}
+                >
+                  Weather-Aware Operations
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeatherSubMode('market')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${
+                    weatherSubMode === 'market'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] border-[var(--border)]'
+                  }`}
+                >
+                  Mandi Selling Strategy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeatherSubMode('schemes')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border ${
+                    weatherSubMode === 'schemes'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-[var(--surface-secondary)] text-[var(--text-secondary)] border-[var(--border)]'
+                  }`}
+                >
+                  Kisan Card & Gov Schemes
+                </button>
+
+                {weatherSubMode !== 'schemes' && (
+                  <input
+                    type="text"
+                    value={cityOrMandi}
+                    onChange={(e) => setCityOrMandi(e.target.value)}
+                    placeholder="District / Mandi (e.g., Multan, Sahiwal)"
+                    className="ms-auto px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)]"
+                  />
+                )}
+              </div>
+
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Live daily mandi auction rates, real-time district rainfall/wind forecasts, and official subsidy deadlines require checking official PMD, Qeemat Punjab/Market Committee boards, or provincial Agriculture portals directly.
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleAsk()}
-              placeholder={t(
-                'farmer.searchPlaceholder',
-                'Ask about wheat yellow rust, cotton pest remedies, urea/DAP timing, or seasonal planting...'
-              )}
+              placeholder={
+                activeTab === 'pests'
+                  ? 'Enter pest name (e.g., Whitefly / سفید مکھی, Pink Bollworm, Aphids)...'
+                  : activeTab === 'care'
+                  ? careMode === 'fertilizer'
+                    ? 'Optional notes (e.g., soil salinity, budget focus, previous crop rice)...'
+                    : 'Optional stage question (e.g., irrigation interval during frost)...'
+                  : activeTab === 'weather'
+                  ? 'Optional conditions or question (e.g., cloudy humidity before spray, Kisan Card eligibility)...'
+                  : t(
+                      'farmer.searchPlaceholder',
+                      'Ask about wheat yellow rust, cotton pest remedies, urea/DAP timing, or seasonal planting...'
+                    )
+              }
               className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden"
             />
             <button
@@ -355,7 +548,7 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
             <button
               type="button"
               onClick={() => handleAsk()}
-              disabled={!query.trim() || isLoading}
+              disabled={isLoading || ((activeTab === 'ask' || activeTab === 'pests') && !query.trim())}
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
             >
               {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
@@ -376,29 +569,14 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
               {isRTL
                 ? 'اپنے موبائل کیمرے یا گیلری سے متاثرہ پتے یا فصل کی تصویر منتخب کریں، تاکہ مصنوعی ذہانت بیماری کی تشخیص اور علاج تجویز کر سکے'
-                : 'Upload or capture a clear photo of diseased leaves or pests for instant diagnosis and treatment advice'}
+                : 'Upload or capture a clear photo of diseased leaves or pests for visual assessment and management advice'}
             </p>
           </div>
 
-          {/* Hidden File Inputs */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            onChange={handleImageSelect}
-            className="hidden"
-          />
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            onChange={handleImageSelect}
-            className="hidden"
-          />
+          <input ref={fileInputRef} type="file" accept="image/*" onChange={handleImageSelect} className="hidden" />
+          <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleImageSelect} className="hidden" />
 
           {!uploadedImage ? (
-            /* Upload Drop Area */
             <div
               onClick={() => fileInputRef.current?.click()}
               className="border-2 border-dashed border-[var(--border)] hover:border-emerald-500/50 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center gap-3 text-center cursor-pointer transition-colors bg-[var(--surface-secondary)]/50 group"
@@ -410,11 +588,8 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
                 <p className="text-xs font-bold text-[var(--text-primary)]">
                   {isRTL ? 'تصویر منتخب کرنے کے لیے یہاں کلک کریں' : 'Click to upload crop or plant photo'}
                 </p>
-                <p className="text-[10px] text-[var(--text-muted)] mt-1">
-                  PNG, JPG, JPEG, WebP (Max 15MB)
-                </p>
+                <p className="text-[10px] text-[var(--text-muted)] mt-1">PNG, JPG, JPEG, WebP (Max 15MB)</p>
               </div>
-
               <div className="flex items-center gap-2 mt-1">
                 <button
                   type="button"
@@ -441,23 +616,17 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
               </div>
             </div>
           ) : (
-            /* Uploaded Image Preview Thumbnail (Compact, non-intrusive) */
             <div className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex flex-wrap sm:flex-nowrap items-center gap-4">
               <div
                 className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-lg overflow-hidden bg-black/5 shrink-0 border border-[var(--border)] cursor-pointer group"
                 onClick={() => setIsEnlargeOpen(true)}
                 title={isRTL ? 'تصویر بڑی کریں' : 'Click to enlarge'}
               >
-                <img
-                  src={uploadedImage}
-                  alt="Uploaded Crop"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                />
+                <img src={uploadedImage} alt="Uploaded Crop" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                 <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white">
                   <Maximize2 className="w-4 h-4" />
                 </div>
               </div>
-
               <div className="flex-1 min-w-[200px] space-y-1">
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -466,59 +635,42 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
                   </span>
                 </div>
                 <p className="text-[11px] text-[var(--text-secondary)]">
-                  {isRTL
-                    ? `منتخب فصل: ${crops.find((c) => c.value === crop)?.label || crop}`
-                    : `Selected Crop: ${crops.find((c) => c.value === crop)?.label || crop}`}
-                </p>
-                <p className="text-[10px] text-emerald-600 font-semibold">
-                  {isRTL ? '✓ تصویر معائنے کے لیے تیار ہے' : '✓ Photo ready for pathology diagnosis'}
+                  Selected Crop: {crops.find((c) => c.value === crop)?.label || crop}
                 </p>
               </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleRemoveImage}
-                  className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border border-rose-500/20"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>{isRTL ? 'ہٹائیں' : 'Remove'}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleRemoveImage}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 text-[11px] font-semibold flex items-center gap-1 cursor-pointer border border-rose-500/20"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>{isRTL ? 'ہٹائیں' : 'Remove'}</span>
+              </button>
             </div>
           )}
 
-          {/* Optional Observation Notes / Symptoms Input */}
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold text-[var(--text-secondary)]">
-              {isRTL
-                ? 'اضافی مشاہدہ یا سوال (اختیاری):'
-                : 'Optional Observations / Symptoms (e.g. yellow spots, curling leaves):'}
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleAnalyzePhoto()}
-                placeholder={isRTL ? 'مثلاً: پتوں پر زرد دھبے اور سفید کیڑے نظر آ رہے ہیں...' : 'e.g. Yellow stripe rust spots on lower leaves...'}
-                className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden"
-              />
-              <button
-                type="button"
-                onClick={handleAnalyzePhoto}
-                disabled={(!uploadedImage && !query.trim()) || isLoading}
-                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
-              >
-                {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                <span>{isRTL ? 'تشخیص اور علاج حاصل کریں' : 'Analyze Crop Health'}</span>
-              </button>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleAnalyzePhoto()}
+              placeholder={isRTL ? 'مثلاً: پتوں پر زرد دھبے اور سفید کیڑے نظر آ رہے ہیں...' : 'e.g. Yellow stripe rust spots on lower leaves...'}
+              className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-hidden"
+            />
+            <button
+              type="button"
+              onClick={handleAnalyzePhoto}
+              disabled={(!uploadedImage && !query.trim()) || isLoading}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+            >
+              {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+              <span>{isRTL ? 'تشخیص اور علاج حاصل کریں' : 'Analyze Crop Health'}</span>
+            </button>
           </div>
         </div>
       )}
 
-      {/* Error Banner */}
       {(error || sttError) && (
         <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 text-xs flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
@@ -526,64 +678,51 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
         </div>
       )}
 
-      {/* Result Card & Visual Advisory */}
-      {result && (
-        <div className="space-y-6">
-          {/* Side-by-Side Responsive Layout: Educational Visual Card + Text Content */}
-          <div className="flex flex-col lg:flex-row gap-6 items-start">
-            {/* Main Guidance Text */}
-            <div className="flex-1 min-w-0 p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-4">
-              <AudioControlBar
-                text={result.analysis || result.guidance || result.advice || result.answer || result.text || ''}
-                language={selectedLanguage}
-                label={`${currentLanguage.nativeName} — ${t('voice.listenBtn', 'Listen Audio')}`}
-              />
-              <FormattedMarkdown
-                content={result.analysis || result.guidance || result.advice || result.answer || result.text || ''}
-                isRTL={isRTL}
-              />
-            </div>
+      {/* Result Card */}
+      {result && responseText && (
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
+          <div className="flex-1 min-w-0 p-6 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-4">
+            <AudioControlBar
+              text={responseText}
+              language={selectedLanguage}
+              label={`${currentLanguage.nativeName} — ${t('voice.listenBtn', 'Listen Audio')}`}
+            />
+            <FormattedMarkdown content={responseText} isRTL={isRTL} />
+          </div>
 
-            {/* Compact Side Visual Inspection Card with Clean White Background & Click-to-Enlarge */}
-            <div className="w-full lg:w-72 xl:w-80 shrink-0 lg:sticky lg:top-4 order-first lg:order-last space-y-3">
-              {uploadedImage && (
-                <div className="p-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs">
-                  <p className="text-[11px] font-bold text-[var(--text-primary)] mb-2 flex items-center justify-between">
-                    <span>{isRTL ? 'آپ کی اپلوڈ کردہ تصویر' : 'Uploaded Crop Photo'}</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsEnlargeOpen(true)}
-                      className="text-[10px] text-emerald-600 hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      <Maximize2 className="w-2.5 h-2.5" />
-                      <span>{isRTL ? 'بڑی کریں' : 'Enlarge'}</span>
-                    </button>
-                  </p>
-                  <div
-                    className="w-full h-36 rounded-xl overflow-hidden bg-black/5 border border-[var(--border)] cursor-pointer"
+          <div className="w-full lg:w-72 xl:w-80 shrink-0 lg:sticky lg:top-4 order-first lg:order-last space-y-3">
+            {uploadedImage && (
+              <div className="p-3 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs">
+                <p className="text-[11px] font-bold text-[var(--text-primary)] mb-2 flex items-center justify-between">
+                  <span>{isRTL ? 'آپ کی اپلوڈ کردہ تصویر' : 'Uploaded Crop Photo'}</span>
+                  <button
+                    type="button"
                     onClick={() => setIsEnlargeOpen(true)}
+                    className="text-[10px] text-emerald-600 hover:underline flex items-center gap-1 cursor-pointer"
                   >
-                    <img
-                      src={uploadedImage}
-                      alt="Uploaded Crop"
-                      className="w-full h-full object-cover hover:scale-105 transition-transform"
-                    />
-                  </div>
+                    <Maximize2 className="w-2.5 h-2.5" />
+                    <span>{isRTL ? 'بڑی کریں' : 'Enlarge'}</span>
+                  </button>
+                </p>
+                <div
+                  className="w-full h-36 rounded-xl overflow-hidden bg-black/5 border border-[var(--border)] cursor-pointer"
+                  onClick={() => setIsEnlargeOpen(true)}
+                >
+                  <img src={uploadedImage} alt="Uploaded Crop" className="w-full h-full object-cover" />
                 </div>
-              )}
+              </div>
+            )}
 
-              {/* Scientific Educational Diagram */}
-              <SmartVisualCard
-                key={`${crop}_${query}_${selectedLanguage}`}
-                title={`${crop ? crop.toUpperCase() + ' — ' : ''}${query || t('farmer.title', 'Agri Diagnostic Diagram')}`}
-                prompt={`Agricultural inspection and plant disease pathology for ${crop} crop in Pakistan: ${query || 'Crop leaf health and pest management'}`}
-                category="farmer"
-                language={selectedLanguage}
-                initialAspectRatio="4:3"
-                autoGenerate={true}
-                compact={true}
-              />
-            </div>
+            <SmartVisualCard
+              key={`${crop}_${activeTab}_${query}_${selectedLanguage}`}
+              title={`${crop.toUpperCase()} — ${query || activeTab}`}
+              prompt={`Agricultural guide for ${crop} crop in Pakistan: ${query || activeTab}`}
+              category="farmer"
+              language={selectedLanguage}
+              initialAspectRatio="4:3"
+              autoGenerate={true}
+              compact={true}
+            />
           </div>
         </div>
       )}
@@ -599,9 +738,7 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--border)] mb-3">
-              <span className="text-xs font-bold text-[var(--text-primary)]">
-                {uploadedFileName || 'Uploaded Crop Photo'}
-              </span>
+              <span className="text-xs font-bold text-[var(--text-primary)]">{uploadedFileName || 'Uploaded Crop Photo'}</span>
               <button
                 type="button"
                 onClick={() => setIsEnlargeOpen(false)}
@@ -611,11 +748,7 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
               </button>
             </div>
             <div className="max-h-[70vh] flex items-center justify-center overflow-auto rounded-xl bg-black/5">
-              <img
-                src={uploadedImage}
-                alt="Enlarged Crop"
-                className="max-h-[68vh] w-auto object-contain"
-              />
+              <img src={uploadedImage} alt="Enlarged Crop" className="max-h-[68vh] w-auto object-contain" />
             </div>
           </div>
         </div>

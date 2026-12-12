@@ -10,7 +10,11 @@ export const romanUrTranslations: TranslationDictionary = {
   'nav.home': 'Home',
   'nav.assistant': 'AI Assistant',
   'nav.translator': 'Translator (Mutarjim)',
+  'nav.voiceAssistant': 'Voice & Audio',
   'nav.documents': 'Documents & OCR',
+  'nav.features': 'Features',
+  'nav.studentDashboard': 'Student',
+  'nav.facultyDashboard': 'Teacher & Faculty',
   'nav.factCheck': 'Fact Check',
   'nav.modules': 'Tamam Modules',
   'nav.accessibility': 'Accessibility',
@@ -32,7 +36,7 @@ export const romanUrTranslations: TranslationDictionary = {
   // Hero Section
   'hero.badge': 'Modern Pakistani AI Super-App',
   'hero.title': 'AI, Zaban aur Asani ke zariye Har Pakistani ko Ba-ikhtiyar Banana',
-  'hero.subtitle': 'Pakistan ki 10 ilaqai zabanon mein verified sarkari rehnumai, fori tarjuma, kisan aur health aid, aur document intelligence — mukammal privacy ke sath.',
+  'hero.subtitle': 'Pakistan ki 11 ilaqai zabanon mein verified sarkari rehnumai, fori tarjuma, kisan aur health aid, aur document intelligence — mukammal privacy ke sath.',
   'hero.startAssistant': 'AI Assistant Shuru Karein',
   'hero.exploreModules': 'Tamam Modules Dekhein',
   'hero.login': 'Sign In Karein',
@@ -63,7 +67,7 @@ export const romanUrTranslations: TranslationDictionary = {
 
   'module.translate.title': 'Regional Live Translator',
   'module.translate.desc': 'Urdu, Punjabi, Pashto, Sindhi, Balochi aur English mein fori tarjuma aur Roman phonetics.',
-  'module.translate.badge': '10 Zabanain',
+  'module.translate.badge': '11 Zabanain',
   'module.translate.action': 'Tarjuma Karein',
 
   'module.documents.title': 'Document OCR Intelligence',
@@ -114,7 +118,7 @@ export const romanUrTranslations: TranslationDictionary = {
   // Stats
   'stats.citizens': '24 Crore+',
   'stats.citizensLabel': 'Pakistani Shehrion ki Khidmat',
-  'stats.languages': '10+',
+  'stats.languages': '11',
   'stats.languagesLabel': 'Regional Zabanon ki Support',
   'stats.accuracy': '99.4%',
   'stats.accuracyLabel': 'Official Civic Data Accuracy',
@@ -576,4 +580,14 @@ export const romanUrTranslations: TranslationDictionary = {
   'settings.presetColors': 'Preset Accent Colors',
   'settings.customColorPicker': 'Custom Accent Color Picker (HEX)',
   'settings.customColorDesc': 'Koi bhi color chunein ya 6-digit HEX code likhein. Text contrast khudkar tor par mehfooz rahe ga.',
+
+  // Extended Accessibility & Auth RBAC Keys
+  'settings.screenReaderMode': 'Screen Reader Clarity Mode',
+  'settings.screenReaderModeDesc': 'Keyboard focus aur screen readers ke liye wazeh border aur structure behtar banata hai',
+  'settings.reducedMotion': 'Reduced Motion',
+  'settings.reducedMotionDesc': 'Animations aur tez harkat ko kam karta hai taake aankhon ko aaram mile',
+  'auth.loginRequired': 'Authorized Access Zaroori Hai',
+  'auth.loginRequiredDesc': 'Is portal ko kholne ke liye meharbani kar ke apne authorized account se sign in karein.',
+  'auth.signInOrCreate': 'Sign In / Account Banayein',
+  'common.backToHome': 'Home par Wapas Jayein',
 };

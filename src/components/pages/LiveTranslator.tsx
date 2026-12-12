@@ -10,6 +10,7 @@ import {
   AlertCircle,
   Mic,
   Square,
+  Clock,
 } from 'lucide-react';
 import { LanguageCode } from '../../types';
 import { SUPPORTED_LANGUAGES } from '../../data/languages';
@@ -17,36 +18,48 @@ import { useVoiceSettings } from '../../context/VoiceSettingsContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { AudioControlBar } from '../AudioControlBar';
+import { getAuthHeaders } from '../../lib/workspaceService';
+import { Telemetry } from '../../lib/telemetry';
 
 interface LiveTranslatorProps {
   selectedLanguage: LanguageCode;
+}
+
+type SourceLangOption = LanguageCode | 'auto';
+
+interface TranslationHistoryEntry {
+  id: string;
+  sourceLang: string;
+  targetLang: LanguageCode;
+  sourceText: string;
+  translatedText: string;
+  phoneticText: string;
 }
 
 export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
   const { speak, stopSpeaking, isSpeaking } = useVoiceSettings();
   const { t, isRTL } = useLanguage();
 
-  // Translator source and target operate INDEPENDENTLY of the website interface language
-  const [sourceLang, setSourceLang] = useState<LanguageCode>('en');
+  const [sourceLang, setSourceLang] = useState<SourceLangOption>('auto');
   const [targetLang, setTargetLang] = useState<LanguageCode>('ur');
   const [inputText, setInputText] = useState('');
   const [translatedText, setTranslatedText] = useState('');
   const [phoneticText, setPhoneticText] = useState('');
+  const [detectedSourceLang, setDetectedSourceLang] = useState<string | null>(null);
+  const [recentTranslations, setRecentTranslations] = useState<TranslationHistoryEntry[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
-  const [audioNotice, setAudioNotice] = useState<string | null>(null);
 
   const performTranslate = useCallback(
-    async (textToTranslate: string, src: LanguageCode = sourceLang, tgt: LanguageCode = targetLang) => {
+    async (textToTranslate: string, src: SourceLangOption = sourceLang, tgt: LanguageCode = targetLang) => {
       if (!textToTranslate.trim() || isLoading) return;
       setIsLoading(true);
       setErrorNotice(null);
-      setAudioNotice(null);
       try {
         const res = await fetch('/api/translate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders(),
           body: JSON.stringify({
             text: textToTranslate.trim(),
             sourceLang: src,
@@ -54,15 +67,42 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
           }),
         });
 
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const errorData = await res.json().catch(() => ({}));
           throw new Error(
-            errorData.error || errorData.message || t('common.error', 'Translation service temporarily unavailable.')
+            data.error || data.message || t('common.error', 'Translation service temporarily unavailable.')
           );
         }
-        const data = await res.json();
-        setTranslatedText(data.translatedText || '');
-        setPhoneticText(data.phoneticText || '');
+
+        const outText = data.translatedText || '';
+        const outPhonetic = data.phoneticText || '';
+        setTranslatedText(outText);
+        setPhoneticText(outPhonetic);
+        setDetectedSourceLang(data.detectedSourceLang || null);
+
+        if (outText) {
+          setRecentTranslations((prev) =>
+            [
+              {
+                id: `${Date.now()}`,
+                sourceLang: data.detectedSourceLang || src,
+                targetLang: tgt,
+                sourceText: textToTranslate.trim(),
+                translatedText: outText,
+                phoneticText: outPhonetic,
+              },
+              ...prev,
+            ].slice(0, 6)
+          );
+          Telemetry.trackTranslation({
+            sourceLang: data.detectedSourceLang || src,
+            targetLang: tgt,
+            sourceTextSnippet: textToTranslate.trim().slice(0, 80),
+            translatedSnippet: outText.slice(0, 80),
+            charCount: textToTranslate.trim().length,
+            tool: 'live_translator',
+          });
+        }
       } catch (err: any) {
         setErrorNotice(err.message || t('common.error', 'Translation error occurred. Please try again.'));
       } finally {
@@ -72,13 +112,14 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
     [isLoading, sourceLang, targetLang, t]
   );
 
+  const sttLanguage: LanguageCode = sourceLang === 'auto' ? 'ur' : sourceLang;
   const {
     isListening,
     isTranscribing,
     error: sttError,
     toggleListening,
   } = useSpeechRecognition({
-    language: sourceLang,
+    language: sttLanguage,
     onTranscript: (spokenText) => {
       const nextText = `${inputText ? inputText + ' ' : ''}${spokenText}`.trim();
       setInputText(nextText);
@@ -86,12 +127,8 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
     },
   });
 
-  const handleTranslate = () => {
-    performTranslate(inputText, sourceLang, targetLang);
-  };
-
   const handleSwap = () => {
-    const prevSource = sourceLang;
+    const prevSource = sourceLang === 'auto' ? 'en' : sourceLang;
     const prevTarget = targetLang;
     const prevInput = inputText;
     const prevTrans = translatedText;
@@ -101,7 +138,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
     setInputText(prevTrans);
     setTranslatedText(prevInput);
     setPhoneticText('');
-    setAudioNotice(null);
+    setDetectedSourceLang(null);
   };
 
   const handleCopy = () => {
@@ -117,19 +154,14 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
       stopSpeaking();
       return;
     }
-    setAudioNotice(null);
-    await speak(inputText, sourceLang);
+    await speak(inputText, sourceLang === 'auto' ? 'ur' : sourceLang);
   };
 
-  const srcIsRTL = ['ur', 'pa', 'sd', 'ps', 'bal', 'skr', 'hnd', 'ks', 'brh'].includes(sourceLang);
+  const srcIsRTL = sourceLang === 'auto' ? isRTL : ['ur', 'pa', 'sd', 'ps', 'bal', 'skr', 'hnd', 'ks', 'brh'].includes(sourceLang);
   const tgtIsRTL = ['ur', 'pa', 'sd', 'ps', 'bal', 'skr', 'hnd', 'ks', 'brh'].includes(targetLang);
 
   return (
-    <div
-      className="w-full max-w-full min-w-0 space-y-6 py-4"
-      dir={isRTL ? 'rtl' : 'ltr'}
-    >
-      {/* Title */}
+    <div className="w-full max-w-full min-w-0 space-y-6 py-4" dir={isRTL ? 'rtl' : 'ltr'}>
       <div className="flex items-center gap-3 min-w-0">
         <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 shrink-0">
           <Languages className="w-6 h-6" />
@@ -141,19 +173,18 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
           <p className="text-xs text-[var(--text-secondary)]">
             {t(
               'translator.subtitle',
-              'Instant bilingual and regional translation with Roman phonetics across Pakistan’s major languages'
+              'Instant translation across all 11 supported Pakistani and global languages with Roman phonetics'
             )}
           </p>
         </div>
       </div>
 
-      {/* Notice about independent language selectors */}
       <div className="p-3.5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-muted)] flex items-start gap-2.5 min-w-0">
         <Sparkles className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
         <span className="min-w-0 break-words">
           {t(
             'translator.independentNotice',
-            'Interface language and translation targets operate independently. You can translate between any supported languages without changing your menu language.'
+            'Interface language and translation targets operate independently. Choose Auto-Detect or any of the 11 languages below.'
           )}
         </span>
       </div>
@@ -166,9 +197,10 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
           </span>
           <select
             value={sourceLang}
-            onChange={(e) => setSourceLang(e.target.value as LanguageCode)}
+            onChange={(e) => setSourceLang(e.target.value as SourceLangOption)}
             className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer min-w-0 max-w-full"
           >
+            <option value="auto">Auto-Detect Language</option>
             {SUPPORTED_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
                 {l.flag} {l.nativeName} ({l.name})
@@ -211,23 +243,18 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
         </div>
       )}
 
-      {audioNotice && (
-        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-start gap-2 min-w-0">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <div className="space-y-1 min-w-0">
-            <span className="font-semibold block">{t('common.notice', 'Notice')}</span>
-            <span className="break-words">{audioNotice}</span>
-          </div>
-        </div>
-      )}
-
       {/* Translation Workspace */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
-        {/* Source Box */}
         <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] flex flex-col justify-between space-y-3 min-w-0">
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)] font-medium">
-              <span>{SUPPORTED_LANGUAGES.find((l) => l.code === sourceLang)?.nativeName}</span>
+              <span>
+                {sourceLang === 'auto'
+                  ? detectedSourceLang
+                    ? `Detected: ${detectedSourceLang}`
+                    : 'Auto-Detect'
+                  : SUPPORTED_LANGUAGES.find((l) => l.code === sourceLang)?.nativeName}
+              </span>
               <span>{inputText.length} chars</span>
             </div>
             <textarea
@@ -251,7 +278,6 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                     ? 'bg-rose-600 text-white border-rose-600 animate-pulse'
                     : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] border-[var(--border)]'
                 }`}
-                title={t('assistant.listenControl', 'Voice Input')}
               >
                 {isListening ? (
                   <>
@@ -287,8 +313,8 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                   setInputText('');
                   setTranslatedText('');
                   setPhoneticText('');
+                  setDetectedSourceLang(null);
                   setErrorNotice(null);
-                  setAudioNotice(null);
                 }}
                 className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] px-2 py-1 cursor-pointer"
               >
@@ -298,7 +324,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
 
             <button
               type="button"
-              onClick={handleTranslate}
+              onClick={() => performTranslate(inputText, sourceLang, targetLang)}
               disabled={!inputText.trim() || isLoading}
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
             >
@@ -310,7 +336,6 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
           </div>
         </div>
 
-        {/* Target Box */}
         <div className="p-4 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] flex flex-col justify-between space-y-3 min-w-0">
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs text-[var(--text-muted)] font-medium">
@@ -327,7 +352,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                   {phoneticText && (
                     <div className="p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-secondary)]" dir="ltr">
                       <span className="text-[10px] text-[var(--text-muted)] font-bold block uppercase tracking-wider mb-0.5">
-                        {t('translator.romanPhonetics', 'Roman Urdu / Phonetic:')}
+                        {t('translator.romanPhonetics', 'Roman / Phonetic Guide:')}
                       </span>
                       <span>{phoneticText}</span>
                     </div>
@@ -353,19 +378,45 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                 {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
               </button>
 
-              {translatedText && (
-                <AudioControlBar text={translatedText} language={targetLang} compact={true} />
-              )}
+              {translatedText && <AudioControlBar text={translatedText} language={targetLang} compact={true} />}
             </div>
 
             {copied && (
-              <span className="text-xs font-semibold text-emerald-600">
-                {t('translator.copied', 'Copied!')}
-              </span>
+              <span className="text-xs font-semibold text-emerald-600">{t('translator.copied', 'Copied!')}</span>
             )}
           </div>
         </div>
       </div>
+
+      {/* Session Translation History */}
+      {recentTranslations.length > 0 && (
+        <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-muted)]">
+            <Clock className="w-3.5 h-3.5" />
+            <span>Recent Session Translations</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {recentTranslations.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                onClick={() => {
+                  setInputText(entry.sourceText);
+                  setTranslatedText(entry.translatedText);
+                  setPhoneticText(entry.phoneticText);
+                  setTargetLang(entry.targetLang);
+                }}
+                className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] hover:border-emerald-500/40 text-start cursor-pointer space-y-1"
+              >
+                <span className="text-xs font-semibold text-[var(--text-primary)] block truncate">
+                  {entry.sourceText}
+                </span>
+                <span className="text-xs text-emerald-600 block truncate">{entry.translatedText}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

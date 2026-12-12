@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Clock,
   Trash2,
-  MessageSquare,
   Search,
   RefreshCw,
   GraduationCap,
@@ -13,19 +12,19 @@ import {
   Building2,
   Bot,
 } from 'lucide-react';
-import { PageId } from '../../types';
+import { LanguageCode, PageId } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   loadAllFeaturesHistory,
   deleteFeatureHistoryItem,
   FeatureHistoryItem,
-  loadLocalChatConversations,
   deleteLocalChatConversation,
   getLocalChatConversationById,
   buildConversationFromFirestoreDoc,
   saveLocalChatConversation,
 } from '../../lib/firestoreService';
+import { workspaceService } from '../../lib/workspaceService';
 
 interface HistoryPageProps {
   onSelectPage: (page: PageId) => void;
@@ -43,36 +42,67 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState<string>('all');
 
-  const loadHistory = () => {
+  const loadHistory = useCallback(async () => {
     setIsLoading(true);
     try {
-      const allHistory = loadAllFeaturesHistory(user?.id);
-      setItems(allHistory);
+      const localHistory = loadAllFeaturesHistory(user?.id);
+      const workspace = await workspaceService.getWorkspaceState(user?.id).catch(() => null);
+
+      const mergedMap = new Map<string, FeatureHistoryItem>();
+      for (const localItem of localHistory) {
+        mergedMap.set(localItem.id, localItem);
+      }
+
+      if (workspace?.conversations) {
+        for (const conv of workspace.conversations) {
+          const normalizedModule = conv.module === 'multimodal-chat' ? 'chat' : (conv.module || 'chat');
+          if (!mergedMap.has(conv.id)) {
+            mergedMap.set(conv.id, {
+              id: conv.id,
+              module: normalizedModule as any,
+              title: conv.title || 'Saved Conversation',
+              subtitle: conv.subtitle || '',
+              query: conv.query || conv.title || '',
+              resultText: conv.resultText || '',
+              language: conv.language || 'ur',
+              createdAt: conv.updatedAt || conv.createdAt || new Date().toISOString(),
+              messages: Array.isArray(conv.messages) ? conv.messages : undefined,
+            } as FeatureHistoryItem & { messages?: any[] });
+          }
+        }
+      }
+
+      const sorted = Array.from(mergedMap.values()).sort(
+        (a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0)
+      );
+      setItems(sorted);
     } catch (err) {
       console.warn('Failed to load history:', err);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [user?.id]);
 
   useEffect(() => {
     loadHistory();
-  }, [user?.id]);
+  }, [loadHistory]);
 
-  const handleDelete = (item: FeatureHistoryItem) => {
+  const handleDelete = async (item: FeatureHistoryItem) => {
     if (!item.id) return;
     if (item.module === 'chat') {
       deleteLocalChatConversation(item.id, user?.id);
     }
     deleteFeatureHistoryItem(item.module, item.id, user?.id);
+    await workspaceService.deleteConversation(item.id, user?.id).catch(() => {});
     setItems((prev) => prev.filter((c) => c.id !== item.id));
   };
 
-  const handleOpenItem = (item: FeatureHistoryItem) => {
+  const handleOpenItem = (item: FeatureHistoryItem & { messages?: any[] }) => {
     try {
-      // Save item as current active inquiry for the target feature
       sessionStorage.setItem(`paklingo_active_query_${item.module}`, JSON.stringify(item));
-    } catch {}
+    } catch {
+      // ignore
+    }
 
     switch (item.module) {
       case 'teacher':
@@ -98,16 +128,30 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         if (item.id) {
           const existingLocal = getLocalChatConversationById(item.id, user?.id);
           if (!existingLocal) {
-            const reconstructed = buildConversationFromFirestoreDoc({
-              id: item.id,
-              userId: user?.id || 'guest',
-              title: item.title,
-              subtitle: item.subtitle,
-              category: item.module,
-              language: item.language,
-              createdAt: item.createdAt,
-            });
-            saveLocalChatConversation(reconstructed, user?.id);
+            if (Array.isArray(item.messages) && item.messages.length > 0) {
+              saveLocalChatConversation(
+                {
+                  id: item.id,
+                  title: item.title,
+                  language: (item.language || 'ur') as LanguageCode,
+                  messages: item.messages,
+                  createdAt: item.createdAt || new Date().toISOString(),
+                  updatedAt: item.updatedAt || item.createdAt || new Date().toISOString(),
+                },
+                user?.id
+              );
+            } else {
+              const reconstructed = buildConversationFromFirestoreDoc({
+                id: item.id,
+                userId: user?.id || 'guest',
+                title: item.title,
+                subtitle: item.subtitle,
+                category: item.module,
+                language: item.language,
+                createdAt: item.createdAt,
+              });
+              saveLocalChatConversation(reconstructed, user?.id);
+            }
           }
           if (onOpenConversation) {
             onOpenConversation(item.id);
@@ -167,6 +211,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     { id: 'farmer', label: isRTL ? 'کسان مشیر' : 'Farmer AI' },
     { id: 'medical', label: isRTL ? 'طبی معاون' : 'Medical AI' },
     { id: 'legal', label: isRTL ? 'قانونی رہنمائی' : 'Legal Advisor' },
+    { id: 'government', label: isRTL ? 'سرکاری خدمات' : 'Civic Services' },
   ];
 
   const filtered = items.filter((item) => {
@@ -195,7 +240,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             <p className="text-xs text-[var(--text-secondary)]">
               {t(
                 'history.subtitle',
-                'Separately saved conversations and searches across all features. Open and continue anytime.'
+                'Synced conversations and inquiries across all modules. Open and continue anytime.'
               )}
             </p>
           </div>
@@ -255,7 +300,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             {t('history.emptyTitle', 'No Saved History for this Category')}
           </h3>
           <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
-            {t('history.emptyDesc', 'Inquiries made in Teacher AI, Student AI, Farmer AI, and AI Assistant persist automatically.')}
+            {t('history.emptyDesc', 'Inquiries made across PakLingo AI persist automatically.')}
           </p>
         </div>
       ) : (
@@ -280,15 +325,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                         {badge.label}
                       </span>
                       {item.subject && (
-                        <span className="text-[10px] text-emerald-600 font-semibold">
-                          • {item.subject}
-                        </span>
+                        <span className="text-[10px] text-emerald-600 font-semibold">• {item.subject}</span>
                       )}
                     </div>
                     {item.subtitle && (
-                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                        {item.subtitle}
-                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{item.subtitle}</p>
                     )}
                     {item.formulas && item.formulas.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-1">
@@ -315,11 +356,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
                   {item.imageUrl && (
                     <div className="w-12 h-12 rounded-xl overflow-hidden bg-white/5 border border-[var(--border)] shrink-0 hidden sm:block">
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        className="w-full h-full object-contain p-0.5"
-                      />
+                      <img src={item.imageUrl} alt={item.title} className="w-full h-full object-contain p-0.5" />
                     </div>
                   )}
                 </div>

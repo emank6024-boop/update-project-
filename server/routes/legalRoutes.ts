@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
+import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
 export const legalRouter = Router();
 
@@ -105,16 +106,19 @@ ${getLegalLanguageInstruction(language)}`;
   try {
     let contents: any;
     if (imageBase64 && typeof imageBase64 === 'string') {
-      const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
+      const validation = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_DOCUMENT_MIMES);
+      if (!validation.ok) {
+        return res.status(400).json({ error: validation.error });
+      }
       contents = [
         {
           inlineData: {
-            mimeType: mimeType || 'image/jpeg',
-            data: cleanBase64,
+            mimeType: validation.mimeType,
+            data: validation.cleanBase64,
           },
         },
         {
-          text: `Document Type / Context: ${documentType || 'General Legal Document'}\n${documentText ? `User Notes/Text: "${documentText}"` : 'Please read and explain this legal document image in plain language.'}`,
+          text: `Document Type / Context: ${documentType || 'General Legal Document'}\n${documentText ? `User Notes/Text: "${documentText}"` : 'Please read and explain this legal document in plain language.'}`,
         },
       ];
     } else {
@@ -172,12 +176,15 @@ ${getLegalLanguageInstruction(language)}`;
   try {
     let contents: any;
     if (imageBase64 && typeof imageBase64 === 'string') {
-      const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
+      const validation = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_DOCUMENT_MIMES);
+      if (!validation.ok) {
+        return res.status(400).json({ error: validation.error });
+      }
       contents = [
         {
           inlineData: {
-            mimeType: mimeType || 'image/jpeg',
-            data: cleanBase64,
+            mimeType: validation.mimeType,
+            data: validation.cleanBase64,
           },
         },
         {
@@ -298,12 +305,15 @@ ${getLegalLanguageInstruction(language)}`;
   try {
     let contents: any;
     if (imageBase64 && typeof imageBase64 === 'string') {
-      const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
+      const validation = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_DOCUMENT_MIMES);
+      if (!validation.ok) {
+        return res.status(400).json({ error: validation.error });
+      }
       contents = [
         {
           inlineData: {
-            mimeType: mimeType || 'image/jpeg',
-            data: cleanBase64,
+            mimeType: validation.mimeType,
+            data: validation.cleanBase64,
           },
         },
         {

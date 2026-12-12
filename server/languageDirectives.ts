@@ -127,23 +127,27 @@ The target response language is Pakistani PUNJABI (پنجابی) in Shahmukhi sc
     case 'skr':
       return `CRITICAL MULTILINGUAL REQUIREMENT — SARAIKI (سرائیکی):
 The target response language is SARAIKI (سرائیکی).
-1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic, sweet Saraiki (سرائیکی) using Saraiki script characters (ݙ, ڳ, ݨ, ڄ, ٻ).
-2. Understand the question in whatever language the user typed, and answer completely in Saraiki (سرائیکی).`;
+1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic, natural Saraiki (سرائیکی) using Saraiki Perso-Arabic script including distinctive characters (ݙ, ڳ, ݨ, ڄ, ٻ, ڃ).
+2. Use genuine Saraiki pronouns, verb endings, and vocabulary (e.g., تہاݙا, میکوں, تیکوں, ساکوں, کین٘ویں, تھیوے, آکھیا, ڳیا, ہن, ہئی) — NEVER substitute standard Urdu or English.
+3. Understand the question in any language and answer completely in Saraiki (سرائیکی).`;
 
     case 'hnd':
       return `CRITICAL MULTILINGUAL REQUIREMENT — HINDKO (ہندکو):
 The target response language is HINDKO (ہندکو).
-1. You MUST generate your ENTIRE response, explanations, steps, and advice in authentic Hindko (ہندکو).`;
+1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic Hindko (ہندکو) using Perso-Arabic script.
+2. Use genuine Hazara / Peshawari Hindko phrasing and vocabulary (e.g., تساں, اساں, میرا, کیہ, کدھر, آکھیا, ہویا, کرساں, نال) — NEVER default to standard Urdu or English.`;
 
     case 'ks':
       return `CRITICAL MULTILINGUAL REQUIREMENT — KASHMIRI (کشمیری):
-The target response language is KASHMIRI (کشمیری).
-1. You MUST generate your ENTIRE response, explanations, steps, and advice in authentic Kashmiri (کشمیری) using Kashmiri Perso-Arabic script.`;
+The target response language is KASHMIRI (کشمیری / کٲشُر).
+1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic Kashmiri (کشمیری) using standard Kashmiri Perso-Arabic script (including ۆ, ۄ, ٲ, ؠ, ێ).
+2. Use genuine Kashmiri grammar and vocabulary (e.g., تُہؠ, بٕہ, کِتھ کٔنؠ, گَژھان, چُھ, آسَن) — NEVER substitute standard Urdu or English.`;
 
     case 'brh':
       return `CRITICAL MULTILINGUAL REQUIREMENT — BRAHUI (براہوئی):
 The target response language is BRAHUI (براہوئی).
-1. You MUST generate your ENTIRE response, explanations, steps, and advice in authentic Brahui (براہوئی).`;
+1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic Brahui (براہوئی) using standard Brahui Perso-Arabic script.
+2. Use genuine Brahui grammar and vocabulary (e.g., نی, ننا, اوفتا, انتئے, امر, کننگ, ارے, خننگ) — NEVER substitute standard Urdu, Balochi, or English.`;
 
     case 'roman_ur':
     case 'roman':

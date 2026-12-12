@@ -1,29 +1,24 @@
-/**
- * ============================================================================
- * @deprecated
- * DEPRECATION NOTICE (Phase 1 Migration):
- * PakLingo AI has migrated to Firebase Auth as the single source of truth.
- * Server session verification now uses Firebase ID tokens directly (via server/firebaseAuth.ts).
- * This file and its JSON data stores (data/users.json, data/sessions.json) are deprecated
- * and retained temporarily for migration verification and backward compatibility.
- * Do not add new features to this service.
- * ============================================================================
- */
-
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+
+export type UserRole = 'student' | 'faculty' | 'admin';
+
+export const PRIMARY_ADMIN_EMAIL = 'emank6024@gmail.com';
 
 export interface StoredUser {
   id: string;
   email: string;
   name: string;
+  role: UserRole;
   passwordHash?: string;
   passwordSalt?: string;
   provider: 'email' | 'google';
   googleId?: string;
   avatar?: string;
   emailVerified: boolean;
+  isDemo?: boolean;
+  preferredLanguage?: string;
   verificationToken?: string | null;
   verificationTokenExpires?: number | null;
   resetToken?: string | null;
@@ -36,15 +31,19 @@ export interface SanitizedUser {
   id: string;
   email: string;
   name: string;
+  role: UserRole;
   provider: 'email' | 'google';
   avatar?: string;
   emailVerified: boolean;
+  isDemo?: boolean;
+  preferredLanguage?: string;
   createdAt: string;
 }
 
 export interface StoredSession {
   token: string;
   userId: string;
+  isDemo?: boolean;
   createdAt: number;
   expiresAt: number;
 }
@@ -53,7 +52,6 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 
-// Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -62,16 +60,33 @@ if (!fs.existsSync(DATA_DIR)) {
   }
 }
 
-// In-memory cache synced with disk
 let usersCache: Map<string, StoredUser> = new Map();
 let sessionsCache: Map<string, StoredSession> = new Map();
+
+function normalizeRole(email: string, role?: string): UserRole {
+  if (email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL) {
+    return 'admin';
+  }
+  if (role === 'admin' || role === 'faculty' || role === 'student') {
+    return role;
+  }
+  return 'student';
+}
 
 function loadUsers(): void {
   try {
     if (fs.existsSync(USERS_FILE)) {
       const data = fs.readFileSync(USERS_FILE, 'utf-8');
       const users: StoredUser[] = JSON.parse(data);
-      usersCache = new Map(users.map((u) => [u.id, u]));
+      usersCache = new Map(
+        users.map((u) => [
+          u.id,
+          {
+            ...u,
+            role: normalizeRole(u.email, u.role),
+          },
+        ])
+      );
     } else {
       usersCache = new Map();
       saveUsers();
@@ -97,7 +112,6 @@ function loadSessions(): void {
       const data = fs.readFileSync(SESSIONS_FILE, 'utf-8');
       const sessions: StoredSession[] = JSON.parse(data);
       const now = Date.now();
-      // Filter out expired sessions
       sessionsCache = new Map(
         sessions.filter((s) => s.expiresAt > now).map((s) => [s.token, s])
       );
@@ -120,23 +134,16 @@ function saveSessions(): void {
   }
 }
 
-// Initial load
 loadUsers();
 loadSessions();
 
 export class AuthService {
-  /**
-   * Hashes a password using PBKDF2 with SHA-512 and unique salt (100,000 rounds)
-   */
   static hashPassword(password: string): { salt: string; hash: string } {
     const salt = crypto.randomBytes(32).toString('hex');
     const hash = crypto.pbkdf2Sync(password, salt, 100000, 64, 'sha512').toString('hex');
     return { salt, hash };
   }
 
-  /**
-   * Verifies a password against the stored salt and hash using timing-safe comparison
-   */
   static verifyPassword(password: string, salt: string, storedHash: string): boolean {
     try {
       const hash = crypto.pbkdf2Sync(password, salt, 100000, 64, 'sha512').toString('hex');
@@ -149,30 +156,90 @@ export class AuthService {
     }
   }
 
-  /**
-   * Strips sensitive fields (hashes, salts, tokens) before sending to client
-   */
   static sanitizeUser(user: StoredUser): SanitizedUser {
     return {
       id: user.id,
       email: user.email,
       name: user.name,
+      role: normalizeRole(user.email, user.role),
       provider: user.provider,
       avatar: user.avatar,
       emailVerified: user.emailVerified,
+      isDemo: user.isDemo,
+      preferredLanguage: user.preferredLanguage,
       createdAt: user.createdAt,
     };
   }
 
-  /**
-   * Creates a cryptographically random session token for an authenticated user
-   */
-  static createSession(userId: string): { token: string; expiresAt: number } {
+  static updateUserPreferences(
+    userId: string,
+    prefs: { preferredLanguage?: string },
+    fallbackIdentity?: { email?: string; name?: string; provider?: 'email' | 'google'; emailVerified?: boolean; role?: UserRole }
+  ): SanitizedUser | null {
+    let user = usersCache.get(userId);
+    if (!user && fallbackIdentity?.email) {
+      const cleanEmail = fallbackIdentity.email.trim().toLowerCase();
+      user = Array.from(usersCache.values()).find((u) => u.email === cleanEmail);
+      if (!user) {
+        const now = new Date().toISOString();
+        user = {
+          id: userId,
+          email: cleanEmail,
+          name: fallbackIdentity.name || cleanEmail.split('@')[0] || 'PakLingo User',
+          role: normalizeRole(cleanEmail, fallbackIdentity.role),
+          provider: fallbackIdentity.provider || 'email',
+          emailVerified: Boolean(fallbackIdentity.emailVerified),
+          createdAt: now,
+          updatedAt: now,
+        };
+      }
+    }
+    if (!user) return null;
+
+    if (prefs.preferredLanguage !== undefined) {
+      user.preferredLanguage = prefs.preferredLanguage;
+    }
+    user.updatedAt = new Date().toISOString();
+    usersCache.set(user.id, user);
+    saveUsers();
+    return this.sanitizeUser(user);
+  }
+
+  static getRoleForEmail(email: string): UserRole {
+    const clean = (email || '').trim().toLowerCase();
+    if (clean === PRIMARY_ADMIN_EMAIL) return 'admin';
+    const user = this.getUserByEmail(clean);
+    return user ? normalizeRole(clean, user.role) : 'student';
+  }
+
+  static setUserRole(userIdOrEmail: string, newRole: UserRole): SanitizedUser | null {
+    const clean = (userIdOrEmail || '').trim().toLowerCase();
+    const user =
+      usersCache.get(userIdOrEmail) ||
+      Array.from(usersCache.values()).find((u) => u.email.toLowerCase() === clean);
+    if (!user) return null;
+    if (user.email.toLowerCase() === PRIMARY_ADMIN_EMAIL && newRole !== 'admin') {
+      return this.sanitizeUser(user);
+    }
+    user.role = newRole;
+    user.updatedAt = new Date().toISOString();
+    usersCache.set(user.id, user);
+    saveUsers();
+    return this.sanitizeUser(user);
+  }
+
+  static getAllUsers(): SanitizedUser[] {
+    return Array.from(usersCache.values()).map((u) => this.sanitizeUser(u));
+  }
+
+  static createSession(userId: string, isDemo = false): { token: string; expiresAt: number } {
     const token = 'pkt_' + crypto.randomBytes(48).toString('hex');
-    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000; // 30 days
+    const ttl = isDemo ? 4 * 60 * 60 * 1000 : 30 * 24 * 60 * 60 * 1000;
+    const expiresAt = Date.now() + ttl;
     const session: StoredSession = {
       token,
       userId,
+      isDemo,
       createdAt: Date.now(),
       expiresAt,
     };
@@ -182,8 +249,32 @@ export class AuthService {
   }
 
   /**
-   * Validates a session token and returns the sanitized user
+   * Creates an ephemeral student-only demo session stored server-side.
+   * Never grants faculty or admin privileges.
    */
+  static createDemoSession(): { token: string; user: SanitizedUser } {
+    const demoId = 'demo_student_' + crypto.randomBytes(8).toString('hex');
+    const now = new Date().toISOString();
+    const demoUser: StoredUser = {
+      id: demoId,
+      email: `${demoId}@demo.paklingo.local`,
+      name: 'Demo Learner',
+      role: 'student',
+      provider: 'email',
+      emailVerified: true,
+      isDemo: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    usersCache.set(demoId, demoUser);
+    saveUsers();
+    const { token } = this.createSession(demoId, true);
+    return {
+      token,
+      user: this.sanitizeUser(demoUser),
+    };
+  }
+
   static getUserBySessionToken(token: string): SanitizedUser | null {
     if (!token) return null;
     const session = sessionsCache.get(token);
@@ -201,17 +292,15 @@ export class AuthService {
     return this.sanitizeUser(user);
   }
 
-  /**
-   * Internal helper to lookup stored user by email
-   */
   static getUserByEmail(email: string): StoredUser | undefined {
     const clean = (email || '').trim().toLowerCase();
     return Array.from(usersCache.values()).find((u) => u.email === clean);
   }
 
-  /**
-   * Invalidate session (logout)
-   */
+  static getUserById(id: string): StoredUser | undefined {
+    return usersCache.get(id);
+  }
+
   static invalidateSession(token: string): void {
     if (sessionsCache.has(token)) {
       sessionsCache.delete(token);
@@ -219,9 +308,6 @@ export class AuthService {
     }
   }
 
-  /**
-   * Invalidate all sessions for a user (e.g. on password reset)
-   */
   static invalidateAllUserSessions(userId: string): void {
     let changed = false;
     for (const [token, session] of sessionsCache.entries()) {
@@ -233,9 +319,6 @@ export class AuthService {
     if (changed) saveSessions();
   }
 
-  /**
-   * Register a new user with Email and Password
-   */
   static register(params: {
     email: string;
     password: string;
@@ -247,19 +330,18 @@ export class AuthService {
     message?: string;
     user?: SanitizedUser;
     token?: string;
-    verificationToken?: string;
-    verificationLink?: string;
   } {
-    const email = params.email.trim().toLowerCase();
+    const email = (params.email || '').trim().toLowerCase();
     const password = params.password;
     const confirmPassword = params.confirmPassword;
-    const rawName = params.name?.trim() || email.split('@')[0].replace(/[._]/g, ' ') || 'PakLingo User';
+    const rawName =
+      params.name?.trim() || email.split('@')[0].replace(/[._]/g, ' ') || 'PakLingo User';
     const formattedName = rawName
       .split(' ')
+      .filter(Boolean)
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(' ');
 
-    // Validation
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!email || !emailRegex.test(email)) {
       return { success: false, error: 'Please provide a valid email address.' };
@@ -273,11 +355,9 @@ export class AuthService {
       return { success: false, error: 'Passwords do not match. Please re-enter your password.' };
     }
 
-    // Check existing account
     const existing = Array.from(usersCache.values()).find((u) => u.email === email);
     if (existing) {
       if (!existing.passwordHash) {
-        // Safe Account Linking: The user previously authenticated with Google and is now creating a separate PakLingo password.
         const { salt, hash } = this.hashPassword(password);
         existing.passwordHash = hash;
         existing.passwordSalt = salt;
@@ -293,7 +373,7 @@ export class AuthService {
           success: true,
           user: this.sanitizeUser(existing),
           token,
-          message: 'PakLingo password created and linked to your account successfully.',
+          message: 'Password created and linked to your account successfully.',
         };
       }
       return {
@@ -302,10 +382,7 @@ export class AuthService {
       };
     }
 
-    // Hash password with cryptographically secure random salt
     const { salt, hash } = this.hashPassword(password);
-
-    // Generate email verification token (24-hour expiry)
     const verificationToken = crypto.randomBytes(32).toString('hex');
     const verificationTokenExpires = Date.now() + 24 * 60 * 60 * 1000;
 
@@ -313,6 +390,7 @@ export class AuthService {
       id: 'usr_' + crypto.randomBytes(12).toString('hex'),
       email,
       name: formattedName,
+      role: normalizeRole(email, 'student'),
       passwordHash: hash,
       passwordSalt: salt,
       provider: 'email',
@@ -326,22 +404,19 @@ export class AuthService {
     usersCache.set(newUser.id, newUser);
     saveUsers();
 
-    // Issue active session
     const { token } = this.createSession(newUser.id);
-    const verificationLink = `/verify-email?token=${verificationToken}`;
+    if (process.env.NODE_ENV !== 'production') {
+      console.info(`[Auth] Verification issued for ${email}: /verify-email?token=${verificationToken}`);
+    }
 
     return {
       success: true,
       user: this.sanitizeUser(newUser),
       token,
-      verificationToken,
-      verificationLink,
+      message: 'Account created! Please check your email inbox for verification instructions.',
     };
   }
 
-  /**
-   * Authenticate user with Email and Password
-   */
   static login(emailInput: string, passwordInput: string): {
     success: boolean;
     error?: string;
@@ -357,25 +432,21 @@ export class AuthService {
 
     const user = Array.from(usersCache.values()).find((u) => u.email === email);
     if (!user) {
-      // Secure non-enumerating error message
       return { success: false, error: 'Incorrect email or password.' };
     }
 
-    // If account was created without a password yet
     if (!user.passwordHash || !user.passwordSalt) {
       return {
         success: false,
-        error: 'No password has been set for this account yet. Please continue with Google, or set a password using "Create Account" or "Forgot password?".',
+        error: 'No password has been set for this account yet. Please continue with Google, or set a password using "Forgot password?".',
       };
     }
 
-    // Verify cryptographic hash
     const isValid = this.verifyPassword(password, user.passwordSalt, user.passwordHash);
     if (!isValid) {
       return { success: false, error: 'Incorrect email or password.' };
     }
 
-    // Issue session token
     const { token } = this.createSession(user.id);
     return {
       success: true,
@@ -384,22 +455,19 @@ export class AuthService {
     };
   }
 
-  /**
-   * Verify email address using token
-   */
   static verifyEmail(token: string): { success: boolean; message?: string; error?: string } {
     if (!token || typeof token !== 'string') {
       return { success: false, error: 'Verification token is required.' };
     }
 
     const user = Array.from(usersCache.values()).find(
-      (u) => u.verificationToken === token.trim()
+      (u) => u.verificationToken && u.verificationToken === token.trim()
     );
 
     if (!user) {
       return {
         success: false,
-        error: 'The verification link is invalid. Please request a new verification email.',
+        error: 'The verification link is invalid or has already been used.',
       };
     }
 
@@ -423,21 +491,15 @@ export class AuthService {
     };
   }
 
-  /**
-   * Resend verification email token
-   */
   static resendVerification(emailInput: string): {
     success: boolean;
     error?: string;
     message?: string;
-    verificationToken?: string;
-    verificationLink?: string;
   } {
     const email = (emailInput || '').trim().toLowerCase();
     const user = Array.from(usersCache.values()).find((u) => u.email === email);
 
     if (!user) {
-      // Safe enumeration protection
       return {
         success: true,
         message: 'If an account exists with this email, a verification link has been sent.',
@@ -455,29 +517,25 @@ export class AuthService {
     usersCache.set(user.id, user);
     saveUsers();
 
+    if (process.env.NODE_ENV !== 'production') {
+      console.info(`[Auth] Resent verification for ${email}: /verify-email?token=${verificationToken}`);
+    }
+
     return {
       success: true,
-      message: 'A fresh verification link has been sent to your email.',
-      verificationToken,
-      verificationLink: `/verify-email?token=${verificationToken}`,
+      message: 'If your email is registered and unverified, a verification link has been issued.',
     };
   }
 
-  /**
-   * Request password reset token
-   */
   static requestPasswordReset(emailInput: string): {
     success: boolean;
     error?: string;
     message?: string;
-    resetToken?: string;
-    resetLink?: string;
   } {
     const email = (emailInput || '').trim().toLowerCase();
     const user = Array.from(usersCache.values()).find((u) => u.email === email);
 
     if (!user) {
-      // Safe message for security
       return {
         success: true,
         message: 'If an account exists with this email, password reset instructions have been sent.',
@@ -486,22 +544,21 @@ export class AuthService {
 
     const resetToken = crypto.randomBytes(32).toString('hex');
     user.resetToken = resetToken;
-    user.resetTokenExpires = Date.now() + 60 * 60 * 1000; // 1 hour expiry
+    user.resetTokenExpires = Date.now() + 60 * 60 * 1000;
     user.updatedAt = new Date().toISOString();
     usersCache.set(user.id, user);
     saveUsers();
 
+    if (process.env.NODE_ENV !== 'production') {
+      console.info(`[Auth] Password reset issued for ${email}: /reset-password?token=${resetToken}`);
+    }
+
     return {
       success: true,
-      message: 'Password reset instructions have been sent to your email.',
-      resetToken,
-      resetLink: `/reset-password?token=${resetToken}`,
+      message: 'If an account exists with this email, password reset instructions have been sent.',
     };
   }
 
-  /**
-   * Reset password with valid reset token
-   */
   static resetPassword(params: {
     token: string;
     newPassword: string;
@@ -521,11 +578,13 @@ export class AuthService {
       return { success: false, error: 'Passwords do not match. Please verify.' };
     }
 
-    const user = Array.from(usersCache.values()).find((u) => u.resetToken === token.trim());
+    const user = Array.from(usersCache.values()).find(
+      (u) => u.resetToken && u.resetToken === token.trim()
+    );
     if (!user) {
       return {
         success: false,
-        error: 'This password reset link is invalid. Please request a new reset link.',
+        error: 'This password reset link is invalid or expired. Please request a new reset link.',
       };
     }
 
@@ -536,7 +595,6 @@ export class AuthService {
       };
     }
 
-    // Hash new password with fresh salt
     const { salt, hash } = this.hashPassword(newPassword);
     user.passwordHash = hash;
     user.passwordSalt = salt;
@@ -546,7 +604,6 @@ export class AuthService {
     usersCache.set(user.id, user);
     saveUsers();
 
-    // Invalidate existing sessions for security
     this.invalidateAllUserSessions(user.id);
 
     return {
@@ -555,15 +612,13 @@ export class AuthService {
     };
   }
 
-  /**
-   * Handle Google OAuth authentication
-   * Safely links or creates user account without overwriting email password
-   */
   static handleGoogleAuth(profile: {
+    id?: string;
     email: string;
     name: string;
     googleId?: string;
     avatar?: string;
+    emailVerified?: boolean;
   }): {
     success: boolean;
     error?: string;
@@ -578,26 +633,24 @@ export class AuthService {
     let user = Array.from(usersCache.values()).find((u) => u.email === email);
 
     if (user) {
-      // Safe Account Linking:
-      // If user already registered with email, link Google ID and update avatar/name safely.
-      // NEVER remove or overwrite existing passwordHash!
       if (profile.googleId) user.googleId = profile.googleId;
       if (profile.avatar) user.avatar = profile.avatar;
       if (profile.name) user.name = profile.name;
-      user.emailVerified = true; // Google verifies emails
+      user.role = normalizeRole(email, user.role);
+      user.emailVerified = profile.emailVerified !== false;
       user.updatedAt = new Date().toISOString();
       usersCache.set(user.id, user);
       saveUsers();
     } else {
-      // Create new Google user
       user = {
-        id: profile.googleId || 'usr_g_' + crypto.randomBytes(12).toString('hex'),
+        id: profile.id || profile.googleId || 'usr_g_' + crypto.randomBytes(12).toString('hex'),
         email,
         name: profile.name || email.split('@')[0],
+        role: normalizeRole(email, 'student'),
         provider: 'google',
         googleId: profile.googleId,
         avatar: profile.avatar,
-        emailVerified: true,
+        emailVerified: profile.emailVerified !== false,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };

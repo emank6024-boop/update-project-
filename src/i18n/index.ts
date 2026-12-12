@@ -1,10 +1,13 @@
 /**
  * PakLingo AI - Central Internationalization (i18n) Engine
  *
- * Implements robust lookup, parameter interpolation, missing-key detection,
- * graceful fallbacks, and language script utilities.
+ * Powered by i18next + react-i18next with flat-key namespace lookup,
+ * {param} & {{param}} interpolation, pluralization, missing-key warnings,
+ * and RTL/BCP-47 script helpers across all 11 supported languages.
  */
 
+import i18next from 'i18next';
+import { initReactI18next } from 'react-i18next';
 import { LanguageCode } from '../types';
 import { TranslationDictionary } from './types';
 import { enTranslations } from './locales/en';
@@ -14,6 +17,10 @@ import { balTranslations } from './locales/bal';
 import { paTranslations } from './locales/pa';
 import { psTranslations } from './locales/ps';
 import { romanUrTranslations } from './locales/roman_ur';
+import { skrTranslations } from './locales/skr';
+import { hndTranslations } from './locales/hnd';
+import { ksTranslations } from './locales/ks';
+import { brhTranslations } from './locales/brh';
 
 export const LOCALES: Record<string, TranslationDictionary> = {
   en: enTranslations,
@@ -22,12 +29,26 @@ export const LOCALES: Record<string, TranslationDictionary> = {
   bal: balTranslations,
   pa: paTranslations,
   ps: psTranslations,
+  skr: skrTranslations,
+  hnd: hndTranslations,
+  ks: ksTranslations,
+  brh: brhTranslations,
   roman_ur: romanUrTranslations,
   roman: romanUrTranslations,
 };
 
 // Languages using Right-To-Left Arabic / Perso-Arabic scripts in Pakistan
-export const RTL_LANGUAGES: LanguageCode[] = ['ur', 'sd', 'bal', 'pa', 'ps', 'skr', 'hnd', 'ks', 'brh'];
+export const RTL_LANGUAGES: LanguageCode[] = [
+  'ur',
+  'sd',
+  'bal',
+  'pa',
+  'ps',
+  'skr',
+  'hnd',
+  'ks',
+  'brh',
+];
 
 export function isLanguageRTL(lang: LanguageCode): boolean {
   return RTL_LANGUAGES.includes(lang);
@@ -53,55 +74,125 @@ export function getLanguageBCP47(lang: string): string {
   return LANGUAGE_BCP47_MAP[lang] || 'ur-PK';
 }
 
+const i18nResources = Object.fromEntries(
+  Object.entries(LOCALES).map(([code, dict]) => [code, { translation: dict }])
+);
+
+const initialLang =
+  typeof window !== 'undefined'
+    ? (() => {
+        try {
+          const saved = localStorage.getItem('paklingo_selected_language');
+          if (saved === 'roman') return 'roman_ur';
+          if (saved && LOCALES[saved]) return saved;
+        } catch {
+          // ignore
+        }
+        return 'ur';
+      })()
+    : 'ur';
+
+if (!i18next.isInitialized) {
+  i18next.use(initReactI18next).init({
+    resources: i18nResources,
+    lng: initialLang,
+    fallbackLng: ['ur', 'en'],
+    keySeparator: false,
+    nsSeparator: false,
+    returnNull: false,
+    returnEmptyString: false,
+    interpolation: {
+      escapeValue: false,
+      prefix: '{',
+      suffix: '}',
+    },
+    react: {
+      useSuspense: false,
+    },
+  });
+}
+
+export const i18n = i18next;
+
 // Warn once per missing key in development to avoid console flooding
 const warnedMissingKeys = new Set<string>();
 
+function interpolateParams(
+  rawText: string,
+  params?: Record<string, string | number>
+): string {
+  if (!params || typeof rawText !== 'string') return rawText;
+  let result = rawText;
+  for (const [pKey, pVal] of Object.entries(params)) {
+    const valStr = String(pVal);
+    result = result
+      .replace(new RegExp(`\\{\\{${pKey}\\}\\}`, 'g'), valStr)
+      .replace(new RegExp(`\\{${pKey}\\}`, 'g'), valStr);
+  }
+  return result;
+}
+
 /**
  * Translate a key into the given language with optional fallback text and parameter interpolation.
- *
- * @example
- * translate('hero.title', 'ur')
- * translate('dashboard.welcomeUser', 'ur', 'Welcome, {name}', { name: 'Ahmad' })
+ * Supports both `{key}` and `{{key}}` placeholders, optional plural forms (`key_one`/`key_other` when `count` is provided),
+ * and calling either `(key, lang, 'Fallback', { count })` or `(key, lang, { count })`.
  */
 export function translate(
   key: string,
   lang: LanguageCode,
-  fallback?: string,
+  fallbackOrParams?: string | Record<string, string | number>,
   params?: Record<string, string | number>
 ): string {
-  const dictionary = LOCALES[lang] || LOCALES['ur'];
-  let text = dictionary?.[key];
+  const fallback = typeof fallbackOrParams === 'string' ? fallbackOrParams : undefined;
+  const resolvedParams =
+    typeof fallbackOrParams === 'object' && fallbackOrParams !== null
+      ? fallbackOrParams
+      : params;
 
-  // Primary fallback chain: requested lang -> ur -> en -> explicit fallback -> key
+  const normalizedLang = lang === 'roman' ? 'roman_ur' : lang;
+  const dictionary = LOCALES[normalizedLang] || LOCALES['ur'];
+
+  let lookupKey = key;
+  if (
+    resolvedParams &&
+    typeof resolvedParams.count === 'number'
+  ) {
+    const pluralKey = resolvedParams.count === 1 ? `${key}_one` : `${key}_other`;
+    if (
+      dictionary?.[pluralKey] ||
+      LOCALES['ur']?.[pluralKey] ||
+      LOCALES['en']?.[pluralKey]
+    ) {
+      lookupKey = pluralKey;
+    }
+  }
+
+  let text = dictionary?.[lookupKey];
+
+  // Fallback chain: requested lang -> ur -> en -> explicit fallback -> key
   if (!text) {
-    if (lang !== 'ur' && LOCALES['ur']?.[key]) {
-      text = LOCALES['ur'][key];
-    } else if (LOCALES['en']?.[key]) {
-      text = LOCALES['en'][key];
+    if (normalizedLang !== 'ur' && LOCALES['ur']?.[lookupKey]) {
+      text = LOCALES['ur'][lookupKey];
+    } else if (LOCALES['en']?.[lookupKey]) {
+      text = LOCALES['en'][lookupKey];
     } else if (fallback !== undefined) {
       text = fallback;
     } else {
       text = key;
 
-      // Development-time missing key check
-      if (process.env.NODE_ENV !== 'production') {
-        const warnToken = `${lang}:${key}`;
+      if (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') {
+        const warnToken = `${normalizedLang}:${key}`;
         if (!warnedMissingKeys.has(warnToken)) {
           warnedMissingKeys.add(warnToken);
-          console.warn(`[PakLingo i18n] Missing translation key "${key}" for language "${lang}".`);
+          console.warn(
+            `[PakLingo i18n] Missing translation key "${key}" for language "${normalizedLang}".`
+          );
         }
       }
     }
   }
 
-  // Parameter interpolation: {keyName} replaced by params[keyName]
-  if (params && typeof text === 'string') {
-    for (const [pKey, pVal] of Object.entries(params)) {
-      text = text.replace(new RegExp(`\\{${pKey}\\}`, 'g'), String(pVal));
-    }
-  }
-
-  return text;
+  return interpolateParams(text, resolvedParams);
 }
 
 /**

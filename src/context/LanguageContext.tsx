@@ -1,7 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { I18nextProvider } from 'react-i18next';
 import { LanguageCode, SupportedLanguage } from '../types';
-import { SUPPORTED_LANGUAGES, getLanguageByCode } from '../data/languages';
-import { translate, isLanguageRTL, getLanguageBCP47 } from '../i18n';
+import { getLanguageByCode, normalizeLanguageCode } from '../data/languages';
+import { translate, isLanguageRTL, getLanguageBCP47, i18n } from '../i18n';
+import { useOptionalAuth } from './AuthContext';
 
 interface LanguageContextType {
   selectedLanguage: LanguageCode;
@@ -18,12 +20,15 @@ const LanguageContext = createContext<LanguageContextType | undefined>(undefined
 export const LANGUAGE_STORAGE_KEY = 'paklingo_selected_language';
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const auth = useOptionalAuth();
+  const lastSyncedUserIdRef = useRef<string | null>(null);
+
   const [selectedLanguage, setSelectedLanguageState] = useState<LanguageCode>(() => {
     if (typeof window === 'undefined') return 'ur';
     try {
       const stored = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-      if (stored && SUPPORTED_LANGUAGES.some((l) => l.code === stored)) {
-        return stored as LanguageCode;
+      if (stored) {
+        return normalizeLanguageCode(stored);
       }
     } catch {
       // ignore
@@ -31,14 +36,65 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return 'ur';
   });
 
-  const setSelectedLanguage = useCallback((lang: LanguageCode) => {
-    setSelectedLanguageState(lang);
-    try {
-      localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
-    } catch {
-      // ignore
+  // Sync account-level language preference on login / account switch
+  useEffect(() => {
+    const authUser = auth?.user;
+    if (!authUser) {
+      lastSyncedUserIdRef.current = null;
+      return;
     }
+
+    if (lastSyncedUserIdRef.current === authUser.id) return;
+    lastSyncedUserIdRef.current = authUser.id;
+
+    if (authUser.preferredLanguage) {
+      const normalized = normalizeLanguageCode(authUser.preferredLanguage);
+      setSelectedLanguageState(normalized);
+      try {
+        localStorage.setItem(LANGUAGE_STORAGE_KEY, normalized);
+      } catch {
+        // ignore
+      }
+      if (i18n.language !== normalized) {
+        i18n.changeLanguage(normalized).catch(() => {});
+      }
+    }
+  }, [auth?.user]);
+
+  // Cross-tab synchronization via storage event
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === LANGUAGE_STORAGE_KEY && e.newValue) {
+        const normalized = normalizeLanguageCode(e.newValue);
+        setSelectedLanguageState(normalized);
+        if (i18n.language !== normalized) {
+          i18n.changeLanguage(normalized).catch(() => {});
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
   }, []);
+
+  const setSelectedLanguage = useCallback(
+    (lang: LanguageCode) => {
+      const normalized = normalizeLanguageCode(lang);
+      setSelectedLanguageState(normalized);
+      try {
+        localStorage.setItem(LANGUAGE_STORAGE_KEY, normalized);
+      } catch {
+        // ignore
+      }
+      if (i18n.language !== normalized) {
+        i18n.changeLanguage(normalized).catch(() => {});
+      }
+      if (auth?.isAuthenticated && auth.updateLanguagePreference) {
+        auth.updateLanguagePreference(normalized).catch(() => {});
+      }
+    },
+    [auth]
+  );
 
   const isRTL = useMemo(() => isLanguageRTL(selectedLanguage), [selectedLanguage]);
   const dir: 'rtl' | 'ltr' = isRTL ? 'rtl' : 'ltr';
@@ -50,6 +106,9 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       document.documentElement.lang = selectedLanguage;
       document.documentElement.dir = dir;
       document.documentElement.setAttribute('data-language', selectedLanguage);
+    }
+    if (i18n.language !== selectedLanguage) {
+      i18n.changeLanguage(selectedLanguage).catch(() => {});
     }
   }, [selectedLanguage, dir]);
 
@@ -73,7 +132,11 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [selectedLanguage, setSelectedLanguage, isRTL, dir, bcp47, currentLanguage, t]
   );
 
-  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+  return (
+    <I18nextProvider i18n={i18n}>
+      <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>
+    </I18nextProvider>
+  );
 };
 
 export function useLanguage() {

@@ -1,75 +1,122 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig } from '../geminiService.js';
+import { getGemini, callWithCandidateModels, getFastModelConfig, callGeminiWithTimeout, CANDIDATE_GEMINI_MODELS, isQuotaExhaustedError } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
+import { ALLOWED_IMAGE_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
 export const factCheckRouter = Router();
 
-// Fact Checking & Hoax Verification
 factCheckRouter.post('/api/fact-check', async (req: Request, res: Response) => {
-  const { text, claim, url, imageBase64, mimeType, language = 'en' } = req.body;
+  const { text, claim, url, imageBase64, mimeType, language = 'en' } = req.body || {};
   const inputClaim = (claim || text || '').trim();
   if (!inputClaim && !url && !imageBase64) {
     return res.status(400).json({ error: 'Please provide a claim, message text, link, or image to verify.' });
   }
-  const ai = getGemini();
-  if (!ai) {
-    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Gemini API not configured.' });
+
+  let validatedImage: { cleanBase64: string; mimeType: string } | null = null;
+  if (imageBase64) {
+    const check = validateBase64Payload(imageBase64, mimeType || 'image/jpeg', ALLOWED_IMAGE_MIMES);
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
+    validatedImage = { cleanBase64: check.cleanBase64, mimeType: check.mimeType };
   }
 
-  const systemInstruction = `You are the PakLingo AI Senior Fact-Checking & Misinformation Analyst for Pakistan.
-Your role is to rigorously evaluate viral messages, claims, WhatsApp forwards, political declarations, public holiday rumours, banking notices, and civic scheme circulars.
-Apply OSINT methodology, forensic linguistic analysis, and authoritative Pakistani sources (Federal & Provincial official gazettes, State Bank of Pakistan, PTA, PEMRA, BISP, NADRA, Supreme Court, FBISE/BISE boards).
+  const ai = getGemini();
+  if (!ai) {
+    return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Fact-checking requires GEMINI_API_KEY.' });
+  }
 
-OUTPUT FORMAT:
-Respond with valid JSON only:
-{
-  "verdict": "VERIFIED_TRUE" | "MISLEADING_MANIPULATED" | "FALSE_HOAX" | "UNSUBSTANTIATED_RUMOR" | "MALICIOUS_PHISHING",
-  "verdictTitle": "Short punchy badge (e.g. '🚨 Confirmed Hoax / Scam' or '✅ Verified Authentic')",
-  "confidence": 88,
-  "summary": "Clear, direct 2-3 sentence verdict explaining whether this claim is true, false, or misleading.",
-  "evidence": [
-    "Key factual point 1 with authoritative reference",
-    "Key factual point 2 explaining discrepancies or verification check",
-    "Key factual point 3 on actual status"
-  ],
-  "redFlags": [
-    "Specific signs of manipulation, urgent unverified claims, or spoofing"
-  ],
-  "verificationAdvice": "Actionable instructions for citizens (e.g. check official website, don't click shortlink, do not share OTP).",
-  "officialSource": "Relevant official authority name and portal (e.g. State Bank of Pakistan at www.sbp.org.pk)"
-}
+  const systemInstruction = `You are a Senior Fact-Checking & Misinformation Analyst for Pakistan.
+Evaluate viral messages, claims, WhatsApp forwards, public holiday rumours, banking notices, and scheme circulars rigorously.
+NEVER fabricate facts, official press releases, or verification confidence scores. If live verification cannot confirm a claim, label it UNSUBSTANTIATED_RUMOR and explain what could not be confirmed.
 
-Language Requirement:
-${getGlobalLanguageDirective(language)}
-Ensure all JSON string values (verdictTitle, summary, evidence, redFlags, verificationAdvice) are written in the requested language.`;
+${getGlobalLanguageDirective(language)}`;
 
   try {
-    let contents: any;
-    if (imageBase64 && typeof imageBase64 === 'string') {
-      const cleanBase64 = imageBase64.replace(/^data:image\/[a-z0-9+.-]+;base64,/, '');
-      contents = [
-        {
-          inlineData: {
-            mimeType: mimeType || 'image/jpeg',
-            data: cleanBase64,
-          },
-        },
-        {
-          text: `Inspect this circular/screenshot for authenticity. Claim / Context: "${inputClaim}". URL: "${url || 'None'}"`,
-        },
-      ];
-    } else {
-      contents = `Evaluate this viral message/claim:\nClaim/Text: "${inputClaim}"\nAssociated URL: "${url || 'None'}"`;
+    // Pass 1: Attempt Google Search grounding (text/URL claims) to gather live web sources
+    const sources: Array<{ title: string; uri: string; domain?: string }> = [];
+    let groundedNotes = '';
+
+    if (!validatedImage) {
+      for (const modelName of CANDIDATE_GEMINI_MODELS) {
+        try {
+          const searchResp = await callGeminiWithTimeout(
+            ai.models.generateContent({
+              model: modelName,
+              contents: `Verify this claim or URL using authoritative Pakistani sources (gov.pk, nadra.gov.pk, sbp.org.pk, bisp.gov.pk, pta.gov.pk, reputable news):
+Claim: "${inputClaim}"
+URL: "${url || 'None'}"
+Summarize verified facts and cite official statuses.`,
+              config: {
+                tools: [{ googleSearch: {} }],
+              },
+            }),
+            14000
+          );
+
+          const candidate = searchResp?.candidates?.[0];
+          groundedNotes = candidate?.content?.parts?.map((p: any) => p.text).filter(Boolean).join('\n') || '';
+          const chunks = (candidate?.groundingMetadata as any)?.groundingChunks || [];
+          const seen = new Set<string>();
+          for (const ch of chunks) {
+            const uri = ch?.web?.uri;
+            if (uri && !seen.has(uri)) {
+              seen.add(uri);
+              let domain = '';
+              try {
+                domain = new URL(uri).hostname.replace(/^www\./, '');
+              } catch {}
+              sources.push({
+                title: ch?.web?.title || domain || 'Web Source',
+                uri,
+                domain,
+              });
+            }
+          }
+          if (groundedNotes) break;
+        } catch (err: any) {
+          if (isQuotaExhaustedError(err)) break;
+        }
+      }
     }
+
+    // Pass 2: Structured JSON verdict synthesis
+    const jsonInstruction = `${systemInstruction}
+
+OUTPUT FORMAT (Respond with valid JSON only):
+{
+  "verdict": "VERIFIED_TRUE" | "MISLEADING_MANIPULATED" | "FALSE_HOAX" | "UNSUBSTANTIATED_RUMOR" | "MALICIOUS_PHISHING",
+  "verdictTitle": "Short punchy badge in the target language",
+  "confidence": 0-100,
+  "summary": "Clear 2-3 sentence verdict.",
+  "evidence": ["Key factual finding 1", "Key factual finding 2"],
+  "redFlags": ["Specific red flags or indicators observed"],
+  "verificationAdvice": "Actionable steps for the user to verify directly.",
+  "officialSource": "Relevant official authority/portal"
+}`;
+
+    const analysisContents: any = validatedImage
+      ? [
+          {
+            inlineData: {
+              mimeType: validatedImage.mimeType,
+              data: validatedImage.cleanBase64,
+            },
+          },
+          {
+            text: `Inspect this circular/screenshot for authenticity. Claim/Context: "${inputClaim}". URL: "${url || 'None'}"`,
+          },
+        ]
+      : `Evaluate this viral message/claim:\nClaim/Text: "${inputClaim}"\nURL: "${url || 'None'}"${groundedNotes ? `\n\nLive Web Grounding Notes:\n${groundedNotes}` : ''}`;
 
     const response = await callWithCandidateModels(
       'Fact Check',
       (modelName) =>
         ai.models.generateContent({
           model: modelName,
-          contents,
+          contents: analysisContents,
           config: getFastModelConfig(modelName, {
-            systemInstruction,
+            systemInstruction: jsonInstruction,
             responseMimeType: 'application/json',
           }),
         }),
@@ -77,11 +124,15 @@ Ensure all JSON string values (verdictTitle, summary, evidence, redFlags, verifi
     );
 
     const parsed = JSON.parse(response.text || '{}');
-    const rawConf = typeof parsed.confidence === 'number' ? parsed.confidence : 80;
+    const rawConf = typeof parsed.confidence === 'number' ? parsed.confidence : 70;
     const isTrue = parsed.verdict === 'VERIFIED_TRUE';
-    const credibilityScore = typeof parsed.credibilityScore === 'number'
-      ? parsed.credibilityScore
-      : (isTrue ? rawConf : Math.max(10, 100 - rawConf));
+    const credibilityScore =
+      typeof parsed.credibilityScore === 'number'
+        ? parsed.credibilityScore
+        : isTrue
+          ? rawConf
+          : Math.max(10, 100 - rawConf);
+
     const fullExplanation = [
       parsed.summary,
       Array.isArray(parsed.evidence) && parsed.evidence.length > 0
@@ -94,26 +145,26 @@ Ensure all JSON string values (verdictTitle, summary, evidence, redFlags, verifi
 
     return res.json({
       ...parsed,
+      sources,
       explanation: fullExplanation || parsed.summary || '',
       analysis: fullExplanation || parsed.summary || '',
       credibilityScore,
       confidenceScore: rawConf,
       confidence: rawConf,
-      recommendedAction: parsed.recommendedAction || parsed.verificationAdvice || 'Cross-check with verified official gazettes before sharing.',
-      verificationAdvice: parsed.verificationAdvice || parsed.recommendedAction || 'Cross-check with verified official gazettes before sharing.',
+      recommendedAction:
+        parsed.recommendedAction ||
+        parsed.verificationAdvice ||
+        'Verify with official authorities before sharing.',
+      verificationAdvice:
+        parsed.verificationAdvice ||
+        parsed.recommendedAction ||
+        'Verify with official authorities before sharing.',
     });
   } catch (err: any) {
-    console.error('Fact Check Error:', err);
-    return res.status(500).json({
-      error: 'Unable to complete fact check right now.',
-      verdict: 'UNSUBSTANTIATED_RUMOR',
-      verdictTitle: '⚠️ Verification Notice',
-      confidence: 75,
-      summary: 'Analysis could not be verified automatically. Treat unverified viral claims and shortlinks with extreme caution.',
-      evidence: ['Official notification could not be confirmed via public gazettes.'],
-      redFlags: ['Unverified digital transmission lacking official press release.'],
-      verificationAdvice: 'Do not forward unverified messages or enter credentials on third-party links.',
-      officialSource: 'Check official departmental web portals directly.'
+    console.error('Fact Check Error:', err?.message || err);
+    return res.status(503).json({
+      error: 'FACT_CHECK_FAILED',
+      message: 'Unable to complete fact check right now. Please try again shortly.',
     });
   }
 });
