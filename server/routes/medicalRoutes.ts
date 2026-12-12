@@ -1,5 +1,12 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig, sendGeminiError } from '../geminiService.js';
+import {
+  getGemini,
+  callWithCandidateModels,
+  getOrderedCandidateModels,
+  getFastModelConfig,
+  extractGeminiTextOrThrow,
+  sendGeminiError,
+} from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
@@ -43,25 +50,21 @@ ${getMedicalLanguageInstruction(language)}`;
   const prompt = `Health Question: "${targetQuestion}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Medical Ask Question',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      16000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const answer = response.text || '';
-    if (answer) {
-      return res.json({ answer, text: answer, guidance: answer });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for your health question. Please retry.',
-    });
+    const answer = extractGeminiTextOrThrow(response, 'Medical health question', usedModel);
+    return res.json({ answer, text: answer, guidance: answer });
   } catch (err: any) {
     console.error('Medical Ask Error:', err?.message || err);
     return sendGeminiError(res, err, 'Medical health question');
@@ -100,25 +103,21 @@ ${getMedicalLanguageInstruction(language)}`;
   const prompt = `Reported Symptoms: "${symptoms}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Medical Explain Symptoms',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const result = response.text || '';
-    if (result) {
-      return res.json({ result, triageResult: result, guidance: result, text: result, explanation: result });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for symptom analysis. Please retry.',
-    });
+    const result = extractGeminiTextOrThrow(response, 'Symptom analysis', usedModel);
+    return res.json({ result, triageResult: result, guidance: result, text: result, explanation: result });
   } catch (err: any) {
     console.error('Medical Symptoms Error:', err?.message || err);
     return sendGeminiError(res, err, 'Symptom analysis');
@@ -152,25 +151,21 @@ ${getMedicalLanguageInstruction(language)}`;
   const prompt = `Patient/User reported symptoms: "${symptoms}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Medical Triage',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      20000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const triageResult = response.text || '';
-    if (triageResult) {
-      return res.json({ triageResult, result: triageResult });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for health triage. Please retry.',
-    });
+    const triageResult = extractGeminiTextOrThrow(response, 'Medical triage', usedModel);
+    return res.json({ triageResult, result: triageResult });
   } catch (err: any) {
     console.error('Medical Triage Error:', err?.message || err);
     return sendGeminiError(res, err, 'Medical triage');
@@ -209,25 +204,21 @@ ${getMedicalLanguageInstruction(language)}`;
   const prompt = `Medicine Name or Brand: "${medicineName}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Medical Medicine Info',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const info = response.text || '';
-    if (info) {
-      return res.json({ info, text: info });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for medicine lookup. Please retry.',
-    });
+    const info = extractGeminiTextOrThrow(response, 'Medicine information lookup', usedModel);
+    return res.json({ info, text: info });
   } catch (err: any) {
     console.error('Medicine Info Error:', err?.message || err);
     return sendGeminiError(res, err, 'Medicine information lookup');
@@ -287,25 +278,21 @@ ${getMedicalLanguageInstruction(language)}`;
       contents = `Please explain the following prescription text or doctor's notes:\n"""\n${prescriptionText}\n"""\nAdditional notes: "${notes || ''}"`;
     }
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Medical Prescription Explain',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      25000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      26000
     );
-    const explanation = response.text || '';
-    if (explanation) {
-      return res.json({ explanation });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for prescription analysis. Please retry.',
-    });
+    const explanation = extractGeminiTextOrThrow(response, 'Prescription explanation', usedModel);
+    return res.json({ explanation });
   } catch (err: any) {
     console.error('Prescription Explain Error:', err?.message || err);
     return sendGeminiError(res, err, 'Prescription explanation');
@@ -337,25 +324,21 @@ ${getMedicalLanguageInstruction(language)}`;
   const prompt = `Preventive Health Topic: "${topic || 'General Preventive Health in Pakistan'}"\nUser Question / Focus: "${question || 'Key healthy habits and preventive steps'}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Medical Preventive Health',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const guidance = response.text || '';
-    if (guidance) {
-      return res.json({ guidance });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for preventive health guidance. Please retry.',
-    });
+    const guidance = extractGeminiTextOrThrow(response, 'Preventive health guidance', usedModel);
+    return res.json({ guidance });
   } catch (err: any) {
     console.error('Preventive Health Error:', err?.message || err);
     return sendGeminiError(res, err, 'Preventive health guidance');
@@ -416,26 +399,22 @@ ${getMedicalLanguageInstruction(language)}`;
       contents = `Report Type: ${reportType || 'General Lab / Clinical Report'}\nPatient Notes: "${notes || ''}"\nMedical Report Text:\n"""\n${reportText}\n"""`;
     }
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Medical Report Explain',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      25000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      26000
     );
 
-    const explanation = response.text || '';
-    if (explanation) {
-      return res.json({ explanation, text: explanation });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for medical report analysis. Please retry.',
-    });
+    const explanation = extractGeminiTextOrThrow(response, 'Medical report analysis', usedModel);
+    return res.json({ explanation, text: explanation });
   } catch (err: any) {
     console.error('Medical Report Explain Error:', err?.message || err);
     return sendGeminiError(res, err, 'Medical report analysis');

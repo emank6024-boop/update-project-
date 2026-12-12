@@ -6,6 +6,9 @@ import {
   isQuotaExhaustedError,
   isAuthOrKeyError,
   classifyGeminiError,
+  buildEmptyResponseError,
+  extractGeminiResponseMetadata,
+  logGeminiDiagnostic,
   deduplicateRequest,
 } from '../geminiService.js';
 import { getGeminiApiKey, getGeminiKeySource } from '../env.js';
@@ -161,23 +164,33 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
 
       for (const modelName of models) {
         try {
+          logGeminiDiagnostic('tts_request_started', {
+            model: modelName,
+            language: effectiveLang,
+            voice: chosenVoice,
+            textLength: safeText.length,
+          });
           const response = await callGeminiWithTimeout(
-            ai.models.generateContent({
-              model: modelName,
-              contents: [{ parts: [{ text: safeText }] }],
-              config: {
-                responseModalities: [Modality.AUDIO],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: chosenVoice },
+            (signal) =>
+              ai.models.generateContent({
+                model: modelName,
+                contents: [{ parts: [{ text: safeText }] }],
+                config: {
+                  responseModalities: [Modality.AUDIO],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: chosenVoice },
+                    },
                   },
+                  abortSignal: signal,
                 },
-              },
-            }),
-            12000
+              }),
+            16000
           );
 
-          const inlineData = response?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+          const parts = response?.candidates?.[0]?.content?.parts || [];
+          const audioPart = parts.find((p: any) => p?.inlineData?.data);
+          const inlineData = audioPart?.inlineData;
           if (inlineData?.data) {
             preferredTtsModel = modelName;
             const rawBuffer = Buffer.from(inlineData.data, 'base64');
@@ -185,6 +198,13 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
             const wavBuffer = pcmToWav(rawBuffer, 24000, 1, 16);
             const audioBase64 = wavBuffer.toString('base64');
             const mimeType = 'audio/wav';
+
+            logGeminiDiagnostic('tts_response_received', {
+              model: modelName,
+              candidateCount: response?.candidates?.length || 1,
+              audioBytes: wavBuffer.length,
+              status: 'ok',
+            });
 
             if (ttsAudioCache.size > 400) {
               const oldestKey = ttsAudioCache.keys().next().value;
@@ -198,15 +218,27 @@ ttsRouter.post('/api/tts', async (req: Request, res: Response) => {
               provider: 'gemini-tts',
             };
           }
+
+          const meta = extractGeminiResponseMetadata(response);
+          logGeminiDiagnostic('tts_response_empty', {
+            model: modelName,
+            candidateCount: meta.candidateCount,
+            finishReason: meta.finishReason || 'none',
+            promptBlockReason: meta.promptBlockReason || 'none',
+          });
+          lastError = buildEmptyResponseError(meta, 'Cloud TTS', modelName);
+          if (lastError.code === 'SAFETY_FILTERED') {
+            throw lastError;
+          }
         } catch (err: any) {
           lastError = err;
-          if (isAuthOrKeyError(err)) {
+          if (isAuthOrKeyError(err) || err?.code === 'SAFETY_FILTERED') {
             throw err;
           }
         }
       }
 
-      throw lastError || new Error('All TTS models failed');
+      throw lastError || buildEmptyResponseError({ candidateCount: 0 }, 'Cloud TTS', models[0] || 'gemini-3.8-flash-lite-tts');
     });
 
     return res.json({

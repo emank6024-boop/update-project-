@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { LanguageCode } from '../types';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch, parseApiJsonOrThrow } from '../lib/apiClient';
 
 export interface SmartVisualCardProps {
   title?: string;
@@ -61,7 +62,7 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
       setError(null);
 
       try {
-        const res = await fetch('/api/image/generate', {
+        const res = await apiFetch('/api/image/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -73,11 +74,11 @@ export const SmartVisualCard: React.FC<SmartVisualCardProps> = ({
           }),
         });
 
-        if (!res.ok) {
-          throw new Error(t('visual.diagramFailed', 'Diagram image failed to load from external source.'));
-        }
-
-        const data = await res.json();
+        const data = await parseApiJsonOrThrow(
+          res,
+          '/api/image/generate',
+          t('visual.diagramFailed', 'Diagram image failed to load from external source.')
+        );
         if (data.imageUrl) {
           setImageUrl(data.imageUrl);
           setSourceUrl(data.sourceUrl || null);

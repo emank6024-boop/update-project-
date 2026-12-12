@@ -17,6 +17,7 @@ import { LanguageCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { workspaceService, WorkspaceImageItem } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Bdi } from '../../utils/bidi';
 
 interface ImagesPageProps {
@@ -80,7 +81,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
     setIsGenerating(true);
 
     try {
-      const res = await fetch('/api/image/generate', {
+      const res = await apiFetch('/api/image/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -92,8 +93,12 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.imageUrl) {
+      const data = await parseApiJsonOrThrow(
+        res,
+        '/api/image/generate',
+        t('images.notFoundError', 'No matching verified image or diagram was found for this query.')
+      );
+      if (!data.imageUrl) {
         throw new Error(
           data.message ||
             data.error ||

@@ -174,7 +174,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
               {t('dashboard.activeLanguage', 'Active Language')}
             </span>
             <span className="text-xs font-bold text-[var(--text-primary)]">
-              {currentLanguage.nativeName} (<Bdi dir="ltr">{currentLanguage.name}</Bdi>)
+              {currentLanguage.nativeName}
             </span>
           </div>
         </div>

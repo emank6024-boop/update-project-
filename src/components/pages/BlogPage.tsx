@@ -24,6 +24,7 @@ import { AudioControlBar } from '../AudioControlBar';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Bdi } from '../../utils/bidi';
 
 interface BlogArticle {
@@ -408,7 +409,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
     setAiError(null);
     try {
       const fullText = `${getArticleTitle(article)}\n\n${getArticleSummary(article)}\n\n${getArticleContent(article).join('\n')}`;
-      const res = await fetch('/api/chat', {
+      const res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -417,8 +418,8 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
           message: `Summarize this article clearly into 4-5 actionable key takeaways in ${currentLanguage.name}:\n\n${fullText}`,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.reply) {
+      const data = await parseApiJsonOrThrow(res, '/api/chat', 'Failed to generate AI summary.');
+      if (!data.reply) {
         throw new Error(data.message || data.error || 'Failed to generate AI summary.');
       }
       setAiSummary(data.reply);
@@ -438,7 +439,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
       const srcSummary = article.summary['en'] || article.summary['ur'] || '';
       const srcParagraphs = article.content['en'] || article.content['ur'] || [];
       const combined = [srcTitle, srcSummary, ...srcParagraphs].join('\n<<<SEP>>>\n');
-      const res = await fetch('/api/translate', {
+      const res = await apiFetch('/api/translate', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -448,8 +449,8 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
           tone: 'formal',
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.translatedText) {
+      const data = await parseApiJsonOrThrow(res, '/api/translate', 'Failed to translate article.');
+      if (!data.translatedText) {
         throw new Error(data.message || data.error || 'Failed to translate article.');
       }
       const parts = String(data.translatedText)
@@ -483,7 +484,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
     setAiError(null);
     try {
       const articleContext = `${getArticleTitle(article)}\n${getArticleSummary(article)}\n${getArticleContent(article).join('\n')}`;
-      const res = await fetch('/api/chat', {
+      const res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -502,8 +503,8 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
           message: q,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.reply) {
+      const data = await parseApiJsonOrThrow(res, '/api/chat', 'Failed to answer article question.');
+      if (!data.reply) {
         throw new Error(data.message || data.error || 'Failed to answer article question.');
       }
       setArticleAnswer(data.reply);

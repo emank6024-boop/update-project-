@@ -26,10 +26,12 @@ import { FormattedMarkdown } from '../FormattedMarkdown';
 import { PageId, LanguageCode } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAuth } from '../../context/AuthContext';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
+import { getLocalizedSubjectLabel } from '../../data/curriculumTopics';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { FacultyResource, getAuthHeaders, workspaceService } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
 
@@ -169,7 +171,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
     setGeneratedOutput(null);
 
     try {
-      const res = await fetch('/api/teacher/faculty-generate', {
+      const res = await apiFetch('/api/teacher/faculty-generate', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -184,10 +186,11 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.message || data.error || t('common.error', 'Faculty resource generation failed.'));
-      }
+      const data = await parseApiJsonOrThrow(
+        res,
+        '/api/teacher/faculty-generate',
+        t('common.error', 'Faculty resource generation failed.')
+      );
 
       setGeneratedTitle(data.title || `${subject}: ${topic.trim()}`);
       setGeneratedOutput(data.content || '');
@@ -280,7 +283,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[10px] font-bold">
                 <Sparkles className="w-3 h-3" />
                 <span>
-                  {facultyName} • {currentLanguage.nativeName}
+                  {facultyName} • {getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)}
                 </span>
               </span>
             </div>
@@ -588,7 +591,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             <div>
               <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]" dir="auto">
                 {generatedTitle || t('faculty.outputHeading', 'Curriculum Output & Teaching Resource')} (
-                {currentLanguage.nativeName})
+                {getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)})
               </h3>
               {saveFeedback && (
                 <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 mt-0.5">
@@ -633,7 +636,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
             <div className="py-20 text-center space-y-3">
               <Loader2 className="w-8 h-8 animate-spin text-indigo-700 dark:text-indigo-400 mx-auto" />
               <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                {t('faculty.authoring', 'Authoring curriculum material...')} ({activeToolLabel} • {subject})
+                {t('faculty.authoring', 'Authoring curriculum material...')} ({activeToolLabel} • {getLocalizedSubjectLabel(subject, selectedLanguage)})
               </p>
             </div>
           ) : generatedOutput ? (

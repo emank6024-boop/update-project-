@@ -288,11 +288,11 @@ export const enTranslations: TranslationDictionary = {
   'farmer.searchPlaceholder': 'Ask about wheat yellow rust, cotton pest remedies, urea/DAP timing, or seasonal planting...',
   'farmer.inquireBtn': 'Get Agricultural Advice',
   'farmer.cropsTitle': 'Major Pakistani Crops Supported',
-  'farmer.wheat': 'Wheat (Gandum)',
-  'farmer.cotton': 'Cotton (Kapas)',
-  'farmer.rice': 'Rice (Chawal)',
-  'farmer.sugarcane': 'Sugarcane (Kamad)',
-  'farmer.maize': 'Maize (Makai)',
+  'farmer.wheat': 'Wheat',
+  'farmer.cotton': 'Cotton',
+  'farmer.rice': 'Rice',
+  'farmer.sugarcane': 'Sugarcane',
+  'farmer.maize': 'Maize',
 
   // Government Assistant Page
   'government.title': 'Civic & NADRA Procedure Navigator',
@@ -329,7 +329,7 @@ export const enTranslations: TranslationDictionary = {
   'psl.title': 'Pakistan Sign Language (PSL) Assistant',
   'psl.subtitle': 'Interactive PSL dictionary, fingerspelling alphabet, and visual accessibility communication tools',
   'psl.searchPlaceholder': 'Search word or phrase in PSL...',
-  'psl.alphabet': 'PSL Urdu & English Alphabet',
+  'psl.alphabet': 'PSL Alphabet',
   'psl.commonPhrases': 'Everyday Greetings & Emergency Phrases',
 
   // OCR Document Intelligence Page
@@ -488,7 +488,7 @@ export const enTranslations: TranslationDictionary = {
   'faculty.topic': 'Curriculum Topic / SLO Objective',
   'faculty.generateBtn': 'Generate Material',
   'faculty.outputHeading': 'Curriculum Output & Teaching Resource',
-  'faculty.emptyPrompt': 'Select a subject and enter your classroom chapter to produce lesson plans, rubrics, and SLO questions in Urdu and English.',
+  'faculty.emptyPrompt': 'Select a subject and enter your classroom chapter to produce lesson plans, rubrics, and SLO questions in your selected language.',
 
   // Voice TTS & STT Keys
   'voice.tabAssistant': 'Voice Conversation',
@@ -529,7 +529,7 @@ export const enTranslations: TranslationDictionary = {
   'hero.supportsFormats': 'Supports Voice, Images (PNG/JPG/WEBP) & Documents (PDF/TXT/CSV)',
 
   // AI Assistant Workspace Keys
-  'assistant.newChat': '+ New Chat',
+  'assistant.newChat': 'New Chat',
   'assistant.newChatTooltip': 'Start a completely fresh conversation (resets context & attachments)',
   'assistant.closeSidebar': 'Hide chat history sidebar',
   'assistant.freshChatActive': 'New Chat (Fresh Context)',
@@ -645,8 +645,8 @@ export const enTranslations: TranslationDictionary = {
   'common.partialSupportNote': 'Extended panels use Urdu where regional phrasing is still being expanded.',
 
   // Welcome Screen & Quick Access
-  'welcome.title': 'Your AI. Your Language. Your World.',
-  'welcome.subtitle': 'Explore knowledge, communicate freely and solve everyday challenges with PakLingo AI.',
+  'welcome.title': 'How can I help you today?',
+  'welcome.subtitle': 'Explore knowledge, communicate freely, and solve everyday challenges.',
   'welcome.quickAccessTitle': 'Quick Access to AI Modules',
   'welcome.starterNadra': 'NADRA CNIC Renewal',
   'welcome.starterNadraQ': 'What are the exact fees, documents, and steps for NADRA Smart CNIC renewal?',
@@ -712,7 +712,7 @@ export const enTranslations: TranslationDictionary = {
   'assistant.notHelpful': 'Not helpful',
   'assistant.disclaimerNote': 'AI responses provide informational guidance across Pakistan; verify critical medical, legal, or official matters with qualified professionals.',
   'assistant.errorReply': 'Unable to generate a response right now. Please try again.',
-  'assistant.placeholder': 'Ask anything in {lang} — civic guides, documents, study help, or daily tasks...',
+  'assistant.placeholder': 'Ask anything...',
 
   // Images & Library
   'images.subtitle': 'Find educational diagrams, scientific illustrations, and save visuals to your workspace.',
@@ -828,10 +828,10 @@ export const enTranslations: TranslationDictionary = {
   'farmer.regionBalochistan': 'Balochistan',
   'farmer.regionGB': 'Gilgit-Baltistan & AJK',
   'farmer.soilLabel': 'Soil Type',
-  'farmer.soilLoam': 'Fertile Loam (Bhal / Maira)',
-  'farmer.soilClay': 'Heavy Clay (Chikni)',
-  'farmer.soilSandy': 'Sandy / Thal',
-  'farmer.soilSaline': 'Saline / Kallar',
+  'farmer.soilLoam': 'Fertile Loam',
+  'farmer.soilClay': 'Heavy Clay',
+  'farmer.soilSandy': 'Sandy Soil',
+  'farmer.soilSaline': 'Saline Soil',
   'farmer.cropsTitleAll': 'All Major Crops',
 
   'government.analyzing': 'Retrieving official procedure...',
@@ -1241,7 +1241,7 @@ export const enTranslations: TranslationDictionary = {
   'faculty.configureTool': 'Configure {tool}',
   'faculty.topicPlaceholder': 'e.g., Electromagnetic Induction, Cell Division, Quadratic Formula',
   'faculty.notesLabel': 'Instructor Notes / Classroom Requirements (Optional)',
-  'faculty.notesPlaceholder': 'e.g., Include lab activity, FBISE SLO tags, or Urdu key terms...',
+  'faculty.notesPlaceholder': 'e.g., Include lab activity, FBISE SLO tags, or key vocabulary terms...',
   'faculty.emptyLibrary': 'Generated materials you save will appear here for reuse and export.',
   'faculty.loadedFeedback': 'Loaded from Faculty Library',
 
@@ -1328,7 +1328,7 @@ export const enTranslations: TranslationDictionary = {
   // Farmer Extended
   'farmer.potato': 'Potato',
   'farmer.invalidImage': 'Please select a valid image file (JPG, PNG, WebP).',
-  'farmer.imageTooLarge': 'Image is too large. Please select a photo under 15MB.',
+  'farmer.imageTooLarge': 'Image is too large. Please select a photo under 10MB.',
   'farmer.pestRequiredError': 'Please enter a pest or insect name (e.g., Whitefly, Pink Bollworm, Armyworm).',
   'farmer.needPhotoOrText': 'Please upload a photo of your crop or describe the symptoms.',
   'farmer.analysisFailed': 'Could not complete crop disease analysis.',
@@ -1362,7 +1362,7 @@ export const enTranslations: TranslationDictionary = {
   'farmer.uploadHeading': 'Upload Crop, Leaf, or Pest Photo',
   'farmer.uploadDesc': 'Upload or capture a clear photo of diseased leaves or pests for visual assessment and management advice',
   'farmer.clickUpload': 'Click to upload crop or plant photo',
-  'farmer.maxSizeHint': 'Max 15MB',
+  'farmer.maxSizeHint': 'Max 10MB',
   'farmer.takePhoto': 'Take Photo (Camera)',
   'farmer.chooseFile': 'Choose File',
   'farmer.clickEnlarge': 'Click to enlarge',
@@ -1382,17 +1382,17 @@ export const enTranslations: TranslationDictionary = {
   'legal.tabTerms': 'Legal Glossary',
   'legal.topicRent': 'Residential Rent Agreement Clauses',
   'legal.topicEmployment': 'Employment Offer / Bond Review',
-  'legal.topicSaleDeed': 'Sale Agreement (Iqrar Nama)',
-  'legal.topicFard': 'Fard Malkiat & Intiqal Verification',
-  'legal.topicWirasat': 'Inheritance Mutation (Wirasat)',
-  'legal.topicSummons': 'Civil Summons / Talbi Notice',
+  'legal.topicSaleDeed': 'Sale Agreement',
+  'legal.topicFard': 'Land Record & Mutation Verification',
+  'legal.topicWirasat': 'Inheritance Mutation',
+  'legal.topicSummons': 'Civil Summons Notice',
   'legal.topicShowCause': 'Show Cause / Legal Notice',
   'legal.topicArrest': 'Police Arrest Safeguards (24h Rule)',
   'legal.topicWomenRights': 'Women Inheritance Rights (498-A PPC)',
   'legal.topicPeca': 'PECA Cyber Crime Complaint',
-  'legal.topicStayOrder': 'Stay Order (Hukam-e-Imtinaai)',
-  'legal.topicRegistry': 'Bay-Nama / Registry',
-  'legal.topicBail': 'Pre-Arrest Bail (Zamanat)',
+  'legal.topicStayOrder': 'Stay Order',
+  'legal.topicRegistry': 'Property Registry',
+  'legal.topicBail': 'Pre-Arrest Bail',
   'legal.invalidFile': 'Please upload a clear PNG, JPG, WebP image or PDF document.',
   'legal.fileTooLarge': 'File size must be under 10 MB.',
   'legal.needDocOrText': 'Please paste document/notice text or upload an image/PDF.',
@@ -1665,6 +1665,28 @@ export const enTranslations: TranslationDictionary = {
   'admin.loadingUsers': 'Loading users...',
   'admin.noUsersMatch': 'No users found matching current filters.',
   'admin.showingRange': 'Showing {start} to {end} of {total} items',
+
+  // Media Upload, Progress & Voice Additions
+  'media.dropImagesOrDocs': 'Drag and drop files here, or click to upload',
+  'media.dropImageHere': 'Drop image here',
+  'media.dropFileHere': 'Drop file here',
+  'media.uploadingProgress': 'Uploading... {progress}%',
+  'media.preparingFile': 'Preparing file...',
+  'media.maxFileSize10mb': 'Max size: 10 MB',
+  'media.supportedImages': 'JPG, JPEG, PNG, WEBP, GIF (max 10 MB)',
+  'media.supportedDocsAndImages': 'JPG, PNG, WEBP, PDF, TXT, MD, CSV (max 10 MB)',
+  'media.selectedCount': '{count} attached',
+  'media.fileTooLarge10mb': 'File "{name}" exceeds the 10 MB limit.',
+  'media.invalidImageFormat': 'Unsupported image format. Please upload JPG, JPEG, PNG, or WEBP.',
+  'media.invalidFileFormat': 'Unsupported file format. Supported: JPG, PNG, WEBP, PDF, TXT, MD, CSV.',
+  'media.previewImage': 'Image preview',
+  'media.extractedPages': '{pages} pages • {chars} characters extracted',
+  'teacher.uploadWorksheet': 'Upload Worksheet Image / PDF',
+  'teacher.attachHint': 'Optional: Attach a worksheet photo or PDF (max 10 MB)',
+  'teacher.worksheetAttached': 'Worksheet attached',
+  'voice.recordingTimer': 'Recording {time}',
+  'voice.micUnsupportedNotice': 'Live speech recognition requires microphone permission or a supported browser.',
+  'voice.speechCancelled': 'Voice recording stopped.',
 };
 
 

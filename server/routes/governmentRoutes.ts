@@ -3,9 +3,14 @@ import {
   getGemini,
   callGeminiWithTimeout,
   callWithCandidateModels,
+  getOrderedCandidateModels,
   getFastModelConfig,
   isQuotaExhaustedError,
   isAuthOrKeyError,
+  extractGeminiResponseMetadata,
+  extractGeminiTextOrThrow,
+  buildEmptyResponseError,
+  logGeminiDiagnostic,
   sendGeminiError,
   CANDIDATE_GEMINI_MODELS,
   ServerLRUCache,
@@ -198,26 +203,33 @@ Special instruction: Retrieve current official Pakistani government fees, proces
 
     let response: any = null;
     let lastError: any = null;
+    let usedModel = getOrderedCandidateModels()[0] || CANDIDATE_GEMINI_MODELS[0];
 
     // Step 1: Attempt search grounding with googleSearch tool first (if quota permits)
     let searchQuotaExhausted = false;
-    for (const modelName of CANDIDATE_GEMINI_MODELS) {
+    for (const modelName of getOrderedCandidateModels()) {
       if (searchQuotaExhausted) break;
+      usedModel = modelName;
       try {
+        logGeminiDiagnostic('gov_search_started', { model: modelName });
         response = await callGeminiWithTimeout(
-          ai.models.generateContent({
-            model: modelName,
-            contents: promptText,
-            config: getFastModelConfig(modelName, {
-              systemInstruction,
-              tools: [{ googleSearch: {} }],
+          (signal) =>
+            ai.models.generateContent({
+              model: modelName,
+              contents: promptText,
+              config: getFastModelConfig(modelName, {
+                systemInstruction,
+                tools: [{ googleSearch: {} }],
+                abortSignal: signal,
+              }),
             }),
-          }),
-          15000
+          20000
         );
-        if (response?.candidates?.[0]) {
+        const searchMeta = extractGeminiResponseMetadata(response);
+        if (searchMeta.text) {
           break;
         }
+        response = null;
       } catch (err: any) {
         lastError = err;
         if (isAuthOrKeyError(err)) {
@@ -231,31 +243,34 @@ Special instruction: Retrieve current official Pakistani government fees, proces
     }
 
     // Step 2: If search grounding encounters quota limit or transient error, query Gemini directly without tool constraint
-    if (!response?.candidates?.[0]) {
+    if (!response) {
       try {
         response = await callWithCandidateModels(
           'Government Information Direct Query',
-          (modelName) =>
-            ai.models.generateContent({
+          (modelName, signal) => {
+            usedModel = modelName;
+            return ai.models.generateContent({
               model: modelName,
               contents: `${promptText}\n\nCRITICAL REQUIREMENT: Strictly prioritize the official Pakistani government source (${officialPortal.url}${isNadra ? ' and https://id.nadra.gov.pk/' : ''}). Provide verified official fees in PKR, processing delivery timelines in working days, required documents, and official portal links. Output clearly separated into the 4 sections:\n### 1. Verified Official Information\n### 2. General Guidance\n### 3. Information That Needs Official Verification\n### 4. AI-Generated Plain Explanation`,
               config: getFastModelConfig(modelName, {
                 systemInstruction,
+                abortSignal: signal,
               }),
-            }),
-          18000
+            });
+          },
+          24000
         );
       } catch (err: any) {
         lastError = err;
       }
     }
 
-    if (!response && lastError) {
-      throw lastError;
+    if (!response) {
+      throw lastError || buildEmptyResponseError({ candidateCount: 0 }, 'Government information lookup', usedModel);
     }
 
     const candidate = response.candidates?.[0];
-    const rawText = candidate?.content?.parts?.map((p: any) => p.text).filter(Boolean).join('\n') || '';
+    const rawText = extractGeminiTextOrThrow(response, 'Government information lookup', usedModel);
 
     // Extract grounding chunks and web search queries
     const groundingChunks = (candidate?.groundingMetadata as any)?.groundingChunks || [];
@@ -434,35 +449,31 @@ Summarize the provided official document/form (${fileName}) for a Pakistani citi
   }
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || CANDIDATE_GEMINI_MODELS[0];
     const response = await callWithCandidateModels(
       'Document Explanation',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: contents[0]?.parts ? [{ role: 'user', parts: contents[0].parts }] : [{ role: 'user', parts: [{ text: fullPrompt }] }],
           config: getFastModelConfig(modelName, {
             systemInstruction: 'You are the PakLingo Citizen Document & Form Explainer for Pakistani public forms and official documents.',
+            abortSignal: signal,
           }),
-        }),
-      25000
+        });
+      },
+      26000
     );
 
-    const explanation = response.text || response?.candidates?.[0]?.content?.parts?.map((p: any) => p.text).filter(Boolean).join('\n') || '';
-    if (explanation) {
-      return res.json({
-        explanation,
-        action,
-        fileName,
-        isVerified: false,
-        dateChecked: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
-        notice: 'This AI document analysis is for general citizen guidance only. PakLingo AI does not submit or process applications.',
-      });
-    }
-
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response while analyzing this government document. Please retry.',
+    const explanation = extractGeminiTextOrThrow(response, 'Government document analysis', usedModel);
+    return res.json({
+      explanation,
+      action,
+      fileName,
+      isVerified: false,
+      dateChecked: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+      notice: 'This AI document analysis is for general citizen guidance only. PakLingo AI does not submit or process applications.',
     });
   } catch (err: any) {
     console.error('Government Document Explain Error:', err?.message || err);

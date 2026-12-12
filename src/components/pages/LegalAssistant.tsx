@@ -21,8 +21,9 @@ import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
-import { Bdi } from '../../utils/bidi';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 
 interface LegalAssistantProps {
   selectedLanguage: LanguageCode;
@@ -36,13 +37,14 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
   const [docSubMode, setDocSubMode] = useState<'document' | 'contract'>('document');
   const [province, setProvince] = useState('Punjab');
   const [query, setQuery] = useState('');
-  const [uploadedFileData, setUploadedFileData] = useState<string | null>(null);
-  const [uploadedMimeType, setUploadedMimeType] = useState<string>('image/jpeg');
-  const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [uploadedItems, setUploadedItems] = useState<UploadedMediaItem[]>([]);
+  const activeUpload = uploadedItems[0] || null;
+  const uploadedFileData = activeUpload?.dataBase64 || null;
+  const uploadedMimeType = activeUpload?.mimeType || 'image/jpeg';
+  const uploadedFileName = activeUpload?.name || '';
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const tabs: Array<{ id: LegalTab; label: string; icon: React.ComponentType<any> }> = [
     { id: 'ask', label: t('legal.tabAsk', 'Legal Q&A'), icon: Scale },
@@ -124,30 +126,7 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
     ],
   };
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError(null);
 
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
-      setError(t('legal.invalidFile', 'Please upload a clear PNG, JPG, WebP image or PDF document.'));
-      e.target.value = '';
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setError(t('legal.fileTooLarge', 'File size must be under 10 MB.'));
-      e.target.value = '';
-      return;
-    }
-
-    setUploadedFileName(file.name);
-    setUploadedMimeType(file.type || 'image/jpeg');
-    const reader = new FileReader();
-    reader.onload = () => setUploadedFileData(String(reader.result || ''));
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
 
   const supportsFileUpload = activeTab === 'document' || activeTab === 'notice';
 
@@ -210,16 +189,17 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
           body = { term: q, language: selectedLanguage };
         }
 
-        const res = await fetch(endpoint, {
+        const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(body),
         });
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.message || data.error || t('common.error', 'Legal query failed.'));
-        }
+        const data = await parseApiJsonOrThrow(
+          res,
+          endpoint,
+          t('common.error', 'Legal query failed.')
+        );
         setResult(data);
         Telemetry.trackEvent('legal_query', {
           feature: 'legal-assistant',
@@ -383,44 +363,21 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
             </div>
 
             {supportsFileUpload && (
-              <div>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  onChange={handleFileSelect}
-                  className="hidden"
+              <div className="w-full pt-2">
+                <MediaAttachmentZone
+                  mode="image-or-pdf"
+                  items={uploadedItems}
+                  onAddItems={(items) => setUploadedItems(items.slice(0, 1))}
+                  onRemoveItem={() => setUploadedItems([])}
+                  multiple={false}
+                  compact={true}
+                  title={t('legal.uploadFile', 'Upload Image / PDF')}
+                  hint={t('media.hintDoc10MB', 'Supports JPG, PNG, WebP, PDF up to 10 MB')}
+                  error={null}
+                  onError={setError}
                 />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  <span>{t('legal.uploadFile', 'Upload Image / PDF')}</span>
-                </button>
               </div>
             )}
-          </div>
-        )}
-
-        {supportsFileUpload && uploadedFileData && (
-          <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <FileText className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-              <Bdi dir="ltr" className="font-semibold text-[var(--text-primary)] truncate">{uploadedFileName}</Bdi>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setUploadedFileData(null);
-                setUploadedFileName('');
-              }}
-              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
-              aria-label={t('legal.removeDocAria', 'Remove uploaded document')}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
           </div>
         )}
 

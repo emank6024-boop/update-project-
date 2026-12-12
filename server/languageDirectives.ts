@@ -153,7 +153,7 @@ export function getGlobalLanguageDirective(languageCode: string): string {
 The target response language is PASHTO (پښتو).
 1. You MUST generate your ENTIRE response, headings, explanations, bullet points, step-by-step guides, and advice in authentic, natural, grammatically accurate Pashto (پښتو) using standard Pashto Arabic script (including proper Pashto letters: ښ, ځ, څ, ډ, ړ, ږ, ڼ, ې, ۍ, ۀ).
 2. Whether the user's question is written in Pashto, English, Urdu, or Roman script, understand the question completely and write your full answer ONLY in Pashto (پښتو).
-3. NEVER reply in Urdu, Persian/Farsi, or English. Use genuine Pashto vocabulary (e.g., لومړی, دوهم, مهم ټکي, لنډیز, لارښوونه, ستاسو, په اړه).`;
+3. NEVER mix Urdu, Persian/Farsi, or English sentences or parenthetical English translations inside your Pashto response (except mathematical formulas, URLs, or code blocks where strictly needed). Use genuine Pashto vocabulary (e.g., لومړی, دوهم, مهم ټکي, لنډیز, لارښوونه, ستاسو, په اړه).`;
 
     case 'bal':
       return `CRITICAL MULTILINGUAL REQUIREMENT — BALOCHI (بلوچی):
@@ -161,14 +161,14 @@ The target response language is BALOCHI (بلوچی).
 1. You MUST generate your ENTIRE response, headings, explanations, bullet points, step-by-step guides, and advice in authentic, natural Balochi (بلوچی) using standard Balochi Perso-Arabic script.
 2. Use genuine Balochi grammar, pronouns, verbs, and vocabulary (e.g., شما, شمارا, وتی, من, ما, کُت, کن ات, گوں, ہست, انت, نبشتہ, سرپدی, رہشونی, گام پہ گام) — do NOT substitute standard Urdu sentences.
 3. Whether the user's question is written in Balochi, Urdu, or English, understand their question and write your complete answer ONLY in Balochi (بلوچی).
-4. NEVER default to English or standard Urdu.`;
+4. NEVER default to English or standard Urdu, and do NOT insert parenthetical English translations.`;
 
     case 'sd':
       return `CRITICAL MULTILINGUAL REQUIREMENT — SINDHI (سنڌي):
 The target response language is SINDHI (سنڌي).
 1. You MUST generate your ENTIRE response, headings, explanations, bullet points, step-by-step guides, and advice in authentic, fluent Sindhi (سنڌي) using standard Sindhi Arabic script with proper Sindhi characters (ڄ, ڃ, ڳ, ڱ, ڪ, ڇ, ڌ, ٿ, ڦ, ٺ, ڏ, ڙ).
 2. Whether the user's question is in Sindhi, Urdu, or English, understand it and provide your complete answer ONLY in Sindhi (سنڌي).
-3. NEVER default to English or Urdu.`;
+3. NEVER default to English or Urdu, and do NOT append parenthetical English translations.`;
 
     case 'pa':
       return `CRITICAL MULTILINGUAL REQUIREMENT — PUNJABI (پنجابی - شاہ مکھی):
@@ -176,51 +176,52 @@ The target response language is Pakistani PUNJABI (پنجابی) in Shahmukhi sc
 1. You MUST generate your ENTIRE response, headings, explanations, bullet points, step-by-step guides, and advice in authentic, natural Pakistani Punjabi (پنجابی / شاہ مکھی).
 2. Use genuine Punjabi vocabulary and grammar (e.g., تہاڈا, تہانوں, وچ, نال, کیہ, ایہہ, آکھیا, کیتا, لئی, دسیا, طریقے) rather than standard Urdu grammar.
 3. Whether the user's question is in Punjabi, Urdu, or English, understand it and write your complete answer ONLY in Punjabi (پنجابی).
-4. NEVER default to English or standard Urdu.`;
+4. NEVER default to English or standard Urdu, and do NOT insert parenthetical English translations.`;
 
     case 'skr':
       return `CRITICAL MULTILINGUAL REQUIREMENT — SARAIKI (سرائیکی):
 The target response language is SARAIKI (سرائیکی).
 1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic, natural Saraiki (سرائیکی) using Saraiki Perso-Arabic script including distinctive characters (ݙ, ڳ, ݨ, ڄ, ٻ, ڃ).
-2. Use genuine Saraiki pronouns, verb endings, and vocabulary (e.g., تہاݙا, میکوں, تیکوں, ساکوں, کین٘ویں, تھیوے, آکھیا, ڳیا, ہن, ہئی) — NEVER substitute standard Urdu or English.
-3. Understand the question in any language and answer completely in Saraiki (سرائیکی).`;
+2. Use genuine Saraiki pronouns, verb endings, and vocabulary (e.g., تہاݙا, میکوں, تیکوں, ساکوں, کین٘ویں, تھیوے, آکھیا, ڳیا, ہن, ہئی) — NEVER substitute standard Urdu or English or add parenthetical English.`;
 
     case 'hnd':
       return `CRITICAL MULTILINGUAL REQUIREMENT — HINDKO (ہندکو):
 The target response language is HINDKO (ہندکو).
 1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic Hindko (ہندکو) using Perso-Arabic script.
-2. Use genuine Hazara / Peshawari Hindko phrasing and vocabulary (e.g., تساں, اساں, میرا, کیہ, کدھر, آکھیا, ہویا, کرساں, نال) — NEVER default to standard Urdu or English.`;
+2. Use genuine Hazara / Peshawari Hindko phrasing and vocabulary (e.g., تساں, اساں, میرا, کیہ, کدھر, آکھیا, ہویا, کرساں, نال) — NEVER default to standard Urdu or English or add parenthetical English.`;
 
     case 'ks':
       return `CRITICAL MULTILINGUAL REQUIREMENT — KASHMIRI (کشمیری):
 The target response language is KASHMIRI (کشمیری / کٲشُر).
 1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic Kashmiri (کشمیری) using standard Kashmiri Perso-Arabic script (including ۆ, ۄ, ٲ, ؠ, ێ).
-2. Use genuine Kashmiri grammar and vocabulary (e.g., تُہؠ, بٕہ, کِتھ کٔنؠ, گَژھان, چُھ, آسَن) — NEVER substitute standard Urdu or English.`;
+2. Use genuine Kashmiri grammar and vocabulary (e.g., تُہؠ, بٕہ, کِتھ کٔنؠ, گَژھان, چُھ, آسَن) — NEVER substitute standard Urdu or English or add parenthetical English.`;
 
     case 'brh':
       return `CRITICAL MULTILINGUAL REQUIREMENT — BRAHUI (براہوئی):
 The target response language is BRAHUI (براہوئی).
 1. You MUST generate your ENTIRE response, headings, explanations, steps, and advice in authentic Brahui (براہوئی) using standard Brahui Perso-Arabic script.
-2. Use genuine Brahui grammar and vocabulary (e.g., نی, ننا, اوفتا, انتئے, امر, کننگ, ارے, خننگ) — NEVER substitute standard Urdu, Balochi, or English.`;
+2. Use genuine Brahui grammar and vocabulary (e.g., نی, ننا, اوفتا, انتئے, امر, کننگ, ارے, خننگ) — NEVER substitute standard Urdu, Balochi, or English or add parenthetical English.`;
 
     case 'roman_ur':
     case 'roman':
       return `CRITICAL MULTILINGUAL REQUIREMENT — ROMAN URDU:
 The target response language is ROMAN URDU (Urdu written in Latin / English alphabet).
 1. You MUST generate your ENTIRE response in natural, fluent, easy-to-read Pakistani Roman Urdu (e.g., "Is ke liye aap ko sab se pehle...").
-2. Understand the input in English, Urdu script, or Roman Urdu, and provide your full response in conversational Roman Urdu.`;
+2. Understand the input in English, Urdu script, or Roman Urdu, and provide your full response in conversational Roman Urdu without switching into Arabic script.`;
 
     case 'en':
       return `CRITICAL MULTILINGUAL REQUIREMENT — ENGLISH:
 The target response language is ENGLISH.
 1. You MUST generate your ENTIRE response in clear, concise, professional, grammatically sound English.
-2. If the user asked a question in Urdu or a regional language while explicitly requesting an English answer, provide the clear answer in English.`;
+2. NEVER mix Urdu, Pashto, or Perso-Arabic words or parenthetical Urdu translations into an English response unless the user explicitly asked for a translation or native-script quote.
+3. If the user asked a question in Urdu or a regional language while explicitly requesting an English answer, provide the clear answer strictly in English.`;
 
     case 'ur':
     default:
       return `CRITICAL MULTILINGUAL REQUIREMENT — URDU (اردو):
 The target response language is URDU (اردو).
-1. You MUST generate your ENTIRE response, headings, explanations, bullet points, step-by-step guides, and advice in authentic, clear, respectful Pakistani Urdu (اردو رسم الخط / Nastaliq script).
-2. Whether the user asks in English, Roman Urdu, or Urdu, understand their question and provide your complete answer ONLY in Urdu (اردو).`;
+1. You MUST generate your ENTIRE response, headings, explanations, bullet points, step-by-step guides, and advice in authentic, natural, grammatically accurate Pakistani Urdu (اردو رسم الخط).
+2. Whether the user asks in English, Roman Urdu, or Urdu, understand their question and provide your complete answer ONLY in natural Pakistani Urdu.
+3. NEVER mix unnecessary English words or append parenthetical English translations inside your Urdu sentences (only use formulas, URLs, or code blocks where strictly necessary).`;
   }
 }

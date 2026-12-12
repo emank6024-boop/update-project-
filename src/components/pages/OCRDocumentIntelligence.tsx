@@ -20,22 +20,24 @@ import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
-import { Bdi } from '../../utils/bidi';
+import { getLocalizedLanguageDisplay } from '../../data/languages';
+import { formatFileSize } from '../../utils/mediaUpload';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 
 interface OCRDocumentIntelligenceProps {
   selectedLanguage: LanguageCode;
 }
 
-const MAX_DOC_BYTES = 10 * 1024 * 1024;
-const ALLOWED_DOC_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
-
 export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = ({ selectedLanguage }) => {
   const { isRTL, t, currentLanguage } = useLanguage();
-  const [imageBase64, setImageBase64] = useState<string | null>(null);
-  const [fileMimeType, setFileMimeType] = useState<string>('image/jpeg');
-  const [fileName, setFileName] = useState<string>('');
-  const [fileSizeLabel, setFileSizeLabel] = useState<string>('');
+  const [uploadedItems, setUploadedItems] = useState<UploadedMediaItem[]>([]);
+  const activeUpload = uploadedItems[0] || null;
+  const imageBase64 = activeUpload?.dataBase64 || null;
+  const fileMimeType = activeUpload?.mimeType || 'image/jpeg';
+  const fileName = activeUpload?.name || '';
+  const fileSizeLabel = activeUpload ? formatFileSize(activeUpload.size) : '';
   const [documentText, setDocumentText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
@@ -55,45 +57,13 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
     },
   });
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!ALLOWED_DOC_TYPES.includes(file.type)) {
-      setError(t('ocr.invalidFile', 'Unsupported file format. Please upload a JPG, PNG, WebP, or PDF file.'));
-      e.target.value = '';
-      return;
-    }
-    if (file.size > MAX_DOC_BYTES) {
-      setError(t('ocr.fileTooLarge', 'File exceeds the 10 MB size limit. Please upload a smaller image or PDF.'));
-      e.target.value = '';
-      return;
-    }
-
-    setError(null);
-    setFileName(file.name);
-    setFileMimeType(file.type);
-    setFileSizeLabel(`${Math.max(1, Math.round(file.size / 1024))} KB`);
-    const reader = new FileReader();
-    reader.onload = () => {
-      setImageBase64(reader.result as string);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const clearFile = () => {
-    setImageBase64(null);
-    setFileName('');
-    setFileSizeLabel('');
-  };
-
   const handleAnalyze = async () => {
     if ((!imageBase64 && !documentText.trim()) || isLoading) return;
 
     setIsLoading(true);
     setError(null);
     try {
-      const response = await fetch('/api/documents/process', {
+      const response = await apiFetch('/api/documents/process', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -105,10 +75,11 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.message || data.error || t('common.error', 'Failed to analyze document.'));
-      }
+      const data = await parseApiJsonOrThrow(
+        response,
+        '/api/documents/process',
+        t('common.error', 'Failed to analyze document.')
+      );
 
       setResult(data);
       setResultTab('summary');
@@ -140,18 +111,19 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
     const keyFieldsLines = Array.isArray(result.keyFields)
       ? result.keyFields.map((kf: any) => `- ${kf.label}: ${kf.value}`).join('\n')
       : '';
+    const localizedLangLabel = getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage);
     const report = [
-      `Document Type: ${result.documentType || 'Document'}`,
-      `Target Language: ${currentLanguage.nativeName} (${currentLanguage.name})`,
+      `${t('ocr.documentType', 'Document Type')}: ${result.documentType || t('ocr.documentFallback', 'Document')}`,
+      `${t('translator.targetLang', 'Target Language')}: ${localizedLangLabel}`,
       '',
-      '=== SUMMARY ===',
+      `=== ${t('ocr.tabSummary', 'SUMMARY')} ===`,
       result.summary || result.translatedSummary || '',
       '',
-      ...(keyFieldsLines ? ['=== KEY FIELDS ===', keyFieldsLines, ''] : []),
-      '=== EXTRACTED TEXT ===',
+      ...(keyFieldsLines ? [`=== ${t('ocr.keyFields', 'KEY FIELDS')} ===`, keyFieldsLines, ''] : []),
+      `=== ${t('ocr.tabExtracted', 'EXTRACTED TEXT')} ===`,
       result.extractedText || '',
       '',
-      `=== TRANSLATION (${currentLanguage.name}) ===`,
+      `=== ${t('ocr.tabTranslated', 'TRANSLATION')} (${localizedLangLabel}) ===`,
       result.translatedText || '',
     ].join('\n');
 
@@ -191,45 +163,17 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
       </div>
 
       {/* Upload Dropzone */}
-      <div className="p-8 rounded-3xl bg-[var(--surface)] border-2 border-dashed border-[var(--border)] hover:border-[var(--accent)] transition-all text-center flex flex-col items-center justify-center space-y-4">
-        <div className="w-16 h-16 rounded-2xl bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center">
-          <Upload className="w-8 h-8" />
-        </div>
-        <div className="space-y-1">
-          <label className="text-sm font-bold text-[var(--accent-text)] hover:underline cursor-pointer block">
-            <span>{t('ocr.uploadBox', 'Select an image or PDF document to upload')}</span>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
-              onChange={handleFileUpload}
-              className="hidden"
-            />
-          </label>
-          <p className="text-xs text-[var(--text-secondary)]">
-            {t('ocr.supports', 'Supports JPG, PNG, WebP, PDF up to 10 MB')}
-          </p>
-        </div>
-
-        {fileName && (
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--accent-subtle)] text-[var(--accent-text)] text-xs font-semibold">
-            <FileCheck className="w-4 h-4 shrink-0" />
-            <span>
-              <Bdi dir="ltr">
-                {fileName} {fileSizeLabel ? `(${fileSizeLabel})` : ''}
-              </Bdi>
-            </span>
-            <button
-              type="button"
-              onClick={clearFile}
-              className="hover:text-rose-600 cursor-pointer"
-              title={t('ocr.removeFile', 'Remove file')}
-              aria-label={t('ocr.removeFile', 'Remove file')}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-      </div>
+      <MediaAttachmentZone
+        mode="image-or-pdf"
+        items={uploadedItems}
+        onAddItems={(items) => setUploadedItems(items.slice(0, 1))}
+        onRemoveItem={() => setUploadedItems([])}
+        multiple={false}
+        title={t('ocr.uploadBox', 'Select an image or PDF document to upload')}
+        hint={t('ocr.supports', 'Supports JPG, PNG, WebP, PDF up to 10 MB')}
+        error={null}
+        onError={setError}
+      />
 
       {/* Text Input Alternate */}
       <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">

@@ -31,7 +31,8 @@ import {
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
+import { getCurriculumTopics } from '../../data/curriculumTopics';
 import { useLanguage } from '../../context/LanguageContext';
 import { useVoiceSettings, detectSpeechLanguage } from '../../context/VoiceSettingsContext';
 import { AudioControlBar } from '../AudioControlBar';
@@ -41,8 +42,11 @@ import { EducationalYouTubeSection } from '../EducationalYouTubeSection';
 import { useAuth } from '../../context/AuthContext';
 import { saveFeatureHistoryItem, FeatureHistoryItem } from '../../lib/firestoreService';
 import { getAuthHeaders, workspaceService } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow, readSafeErrorFromResponse } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi, detectTextDir } from '../../utils/bidi';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
+import { LiveAudioVisualizer } from '../LiveAudioVisualizer';
 
 interface AITeacherProps {
   selectedLanguage: LanguageCode;
@@ -72,75 +76,36 @@ const SUBJECTS_CONFIG = [
     transKey: 'teacher.math',
     defaultLabel: 'Mathematics',
     icon: Calculator,
-    topics: [
-      'Quadratic Equations & Formula (دو درجی مساوات)',
-      'Pythagoras Theorem & Right Triangles (مسئلہ فیثاغورث)',
-      'Matrices, Determinants & Cramer Rule (کالب اور مقطع)',
-      'Trigonometric Ratios & Identities (مثلثیاتی نسبتیں)',
-      'Calculus: Derivatives & Slopes (ڈیریویٹیوز اور سلوپ)',
-    ],
   },
   {
     id: 'Physics',
     transKey: 'teacher.physics',
     defaultLabel: 'Physics',
     icon: Atom,
-    topics: [
-      "Newton's Three Laws of Motion (نیوٹن کے قوانین حرکت)",
-      "Ohm's Law, Electric Current & Resistance (اوہم کا قانون)",
-      'Work, Kinetic & Potential Energy (کام اور توانائی)',
-      'Electromagnetic Induction & Transformers (برقی مقناطیسی امالہ)',
-    ],
   },
   {
     id: 'Chemistry',
     transKey: 'teacher.chemistry',
     defaultLabel: 'Chemistry',
     icon: TestTubes,
-    topics: [
-      'Ionic, Covalent & Coordinate Bonds (کیمیائی بانڈنگ)',
-      'Periodic Table Trends & Atomic Radius (دوری جدول)',
-      'Acids, Bases, pH Scale & Neutralization (تیزاب اور اساس)',
-      'Chemical Equilibrium & Le Chatelier Principle (کیمیائی توازن)',
-    ],
   },
   {
     id: 'Biology',
     transKey: 'teacher.biology',
     defaultLabel: 'Biology',
     icon: BookOpen,
-    topics: [
-      'Animal Cell Structure & Organelles (جانوروں کا خلیہ اور آرگنیلز)',
-      'Plant Cell Anatomy & Chloroplasts (پودوں کا خلیہ)',
-      'Photosynthesis & Cellular Respiration (ضیائی تالیف اور تنفس)',
-      'Cell Organelles: Nucleus, Mitochondria & Ribosomes (خلیہ کی ساخت)',
-      'Mitosis vs Meiosis Cell Division (خلوی تقسیم)',
-      'Human Digestive & Circulatory Systems (نظام انہضام اور دوران خون)',
-    ],
   },
   {
     id: 'Computer Science',
     transKey: 'teacher.computer',
     defaultLabel: 'Computer Science',
     icon: Code2,
-    topics: [
-      'Object-Oriented Programming (OOP) Pillars',
-      'Loops, Arrays & Functions in C++ / Python',
-      'Binary Number System & Logic Gates (AND, OR, NOT)',
-      'Database Normalization & SQL Queries',
-    ],
   },
   {
     id: 'Pakistan Studies',
     transKey: 'student.pakStudies',
     defaultLabel: 'Pakistan Studies',
     icon: Landmark,
-    topics: [
-      'Lahore Resolution 1940 & Creation of Pakistan (قرارداد پاکستان)',
-      'Salient Features of 1973 Constitution (آئین پاکستان 1973)',
-      'Physical Features, Rivers & Climate of Pakistan (پاکستان کا جغرافیہ)',
-      'Agricultural & Industrial Development in Pakistan (زراعت اور صنعت)',
-    ],
   },
 ];
 
@@ -217,6 +182,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
   const [flippedCards, setFlippedCards] = useState<Record<number, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const [attachments, setAttachments] = useState<UploadedMediaItem[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -240,16 +207,17 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
     setIsStreaming(false);
   }, []);
 
+  const currentTopics = getCurriculumTopics(subject, lessonLang);
+
   const handleSubjectSelect = (subId: string) => {
     setSubject(subId);
     setLessonText('');
     setActiveTopicTitle('');
     setError(null);
+    setAttachmentError(null);
+    setAttachments([]);
+    setQuery('');
     stopSpeaking();
-    const config = SUBJECTS_CONFIG.find((s) => s.id === subId);
-    if (config?.topics && config.topics.length > 0) {
-      setQuery(config.topics[0]);
-    }
   };
 
   const runStreamableRequest = useCallback(
@@ -268,7 +236,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       setActiveTopicTitle(topicLabel);
 
       try {
-        const res = await fetch(endpoint, {
+        const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify({ ...payload, stream: true }),
@@ -276,8 +244,11 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         });
 
         if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.message || errData.error || t('common.error', 'Lesson generation failed.'));
+          throw await readSafeErrorFromResponse(
+            res,
+            t('common.error', `Lesson generation failed (HTTP ${res.status}).`),
+            endpoint
+          );
         }
 
         const contentType = res.headers.get('content-type') || '';
@@ -287,20 +258,21 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           let buffer = '';
           let fullText = '';
 
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-
-            const events = buffer.split('\n\n');
-            buffer = events.pop() || '';
-
+          const processEvents = (events: string[]) => {
             for (const evt of events) {
-              const line = evt.trim();
-              if (!line.startsWith('data:')) continue;
-              const jsonStr = line.replace(/^data:\s*/, '');
-              try {
-                const parsed = JSON.parse(jsonStr);
+              const lines = evt
+                .split('\n')
+                .map((l) => l.trim())
+                .filter((l) => l.startsWith('data:'));
+              for (const line of lines) {
+                const jsonStr = line.replace(/^data:\s*/, '').trim();
+                if (!jsonStr || jsonStr === '[DONE]') continue;
+                let parsed: any;
+                try {
+                  parsed = JSON.parse(jsonStr);
+                } catch {
+                  continue;
+                }
                 if (parsed.error || parsed.errorCode) {
                   throw new Error(parsed.message || parsed.error);
                 }
@@ -315,36 +287,51 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                   fullText = resolvedText;
                   setLessonText(fullText);
                 }
-              } catch (parseErr: any) {
-                if (parseErr?.message && !parseErr.message.includes('JSON')) {
-                  throw parseErr;
-                }
               }
             }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+              buffer += decoder.decode();
+              break;
+            }
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+            const events = buffer.split('\n\n');
+            buffer = events.pop() || '';
+            processEvents(events);
           }
 
-          if (fullText) {
-            saveFeatureHistoryItem(
-              'teacher',
-              {
-                title: `${subject} — ${topicLabel}`,
-                subtitle: `${grade} • ${activeLangMeta.nativeName}`,
-                query: topicLabel,
-                subject,
-                topic: topicLabel,
-                resultText: fullText,
-                language: payload.language || lessonLang,
-              },
-              user?.id
-            );
-            Telemetry.trackEvent('teacher_content_generated', {
-              feature: 'ai_teacher',
-              language: payload.language || lessonLang,
-              summary: `${subject}: ${topicLabel}`.slice(0, 80),
-            });
+          if (buffer.trim()) {
+            processEvents(buffer.replace(/\r\n/g, '\n').split('\n\n'));
           }
+
+          if (!fullText.trim()) {
+            throw new Error(t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.'));
+          }
+
+          saveFeatureHistoryItem(
+            'teacher',
+            {
+              title: `${subject} — ${topicLabel}`,
+              subtitle: `${grade} • ${activeLangMeta.nativeName}`,
+              query: topicLabel,
+              subject,
+              topic: topicLabel,
+              resultText: fullText,
+              language: payload.language || lessonLang,
+            },
+            user?.id
+          );
+          Telemetry.trackEvent('teacher_content_generated', {
+            feature: 'ai_teacher',
+            language: payload.language || lessonLang,
+            summary: `${subject}: ${topicLabel}`.slice(0, 80),
+          });
         } else {
-          const data = await res.json();
+          const data = await parseApiJsonOrThrow(res, endpoint);
           const textResult =
             data.answer ||
             data.explanation ||
@@ -353,6 +340,9 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             data.summary ||
             data.text ||
             '';
+          if (!textResult.trim()) {
+            throw new Error(t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.'));
+          }
           setLessonText(textResult);
           if (textResult) {
             saveFeatureHistoryItem(
@@ -391,9 +381,17 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       const targetTopic = (overrideTopic !== undefined ? overrideTopic : query).trim();
       const targetLang = overrideLang || lessonLang;
       const targetMode = overrideMode || mode;
+      const hasAttachments = attachments.length > 0;
+      const attachmentPayload = attachments.map((att) => ({
+        name: att.name,
+        mimeType: att.mimeType,
+        dataBase64: att.dataBase64,
+        textContent: att.textContent,
+      }));
 
       if (
         !targetTopic &&
+        !hasAttachments &&
         targetMode !== 'quiz' &&
         targetMode !== 'flashcards' &&
         targetMode !== 'study-plan' &&
@@ -401,7 +399,10 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       ) {
         return;
       }
-      const effectiveTopic = targetTopic || `${subject} Core Concepts`;
+      const fallbackAttachTitle = hasAttachments
+        ? attachments.map((a) => a.name).join(', ')
+        : `${currentSubjectLabel} — ${t('teacher.modeLesson', 'Interactive Lesson')}`;
+      const effectiveTopic = targetTopic || fallbackAttachTitle;
 
       if (targetMode === 'lesson') {
         await runStreamableRequest(
@@ -413,6 +414,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             grade,
             difficulty,
             language: targetLang,
+            attachments: attachmentPayload,
           },
           effectiveTopic
         );
@@ -426,6 +428,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             grade,
             difficulty,
             language: targetLang,
+            attachments: attachmentPayload,
           },
           effectiveTopic
         );
@@ -440,25 +443,26 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             target: studyTarget.trim() || effectiveTopic,
             language: targetLang,
           },
-          `${subject} Study Plan (${studyTarget || grade})`
+          `${currentSubjectLabel} — ${t('teacher.modeStudyPlan', 'Study Plan')}`
         );
       } else if (targetMode === 'summarize') {
         const material = (summarizeText.trim() || targetTopic).trim();
-        if (!material) {
-          setError(t('teacher.summarizeRequiredError', 'Please enter or paste chapter notes or a topic to summarize.'));
+        if (!material && !hasAttachments) {
+          setError(t('teacher.summarizeRequiredError', 'Please enter or paste chapter notes or attach a document to summarize.'));
           return;
         }
         await runStreamableRequest(
           '/api/teacher/summarize',
           {
-            text: material,
+            text: material || effectiveTopic,
             topic: effectiveTopic,
             subject,
             grade,
             difficulty,
             language: targetLang,
+            attachments: attachmentPayload,
           },
-          targetTopic || `${subject} Notes Summary`
+          targetTopic || `${currentSubjectLabel} — ${t('teacher.modeSummary', 'Summarize Notes')}`
         );
       } else if (targetMode === 'quiz') {
         stopSpeaking();
@@ -468,7 +472,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         setQuizSavedId(null);
         setActiveTopicTitle(effectiveTopic);
         try {
-          const res = await fetch('/api/teacher/quiz', {
+          const res = await apiFetch('/api/teacher/quiz', {
             method: 'POST',
             headers: getAuthHeaders(),
             body: JSON.stringify({
@@ -480,8 +484,11 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               language: targetLang,
             }),
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Unable to generate quiz right now.'));
+          const data = await parseApiJsonOrThrow(
+            res,
+            '/api/teacher/quiz',
+            t('common.error', 'Unable to generate quiz right now.')
+          );
           setQuizzes(data.quizzes || data.questions || []);
           setQuizSessionKey(`${Date.now()}`);
           Telemetry.trackEvent('teacher_quiz_generated', {
@@ -501,7 +508,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         setFlippedCards({});
         setActiveTopicTitle(effectiveTopic);
         try {
-          const res = await fetch('/api/teacher/flashcards', {
+          const res = await apiFetch('/api/teacher/flashcards', {
             method: 'POST',
             headers: getAuthHeaders(),
             body: JSON.stringify({
@@ -513,8 +520,11 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               language: targetLang,
             }),
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Unable to generate flashcards right now.'));
+          const data = await parseApiJsonOrThrow(
+            res,
+            '/api/teacher/flashcards',
+            t('common.error', 'Unable to generate flashcards right now.')
+          );
           setFlashcards(data.flashcards || []);
           Telemetry.trackEvent('teacher_flashcards_generated', {
             feature: 'ai_teacher',
@@ -529,7 +539,9 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       }
     },
     [
+      attachments,
       availableTime,
+      currentSubjectLabel,
       difficulty,
       grade,
       lessonLang,
@@ -603,6 +615,9 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
   const {
     isListening,
     isTranscribing,
+    interimTranscript,
+    recordingSeconds,
+    audioLevels,
     error: sttError,
     toggleListening,
   } = useSpeechRecognition({
@@ -645,7 +660,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 {t('teacher.title', 'STEM Educational AI Teacher')}
               </h1>
               <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] font-bold">
-                {activeLangMeta.flag} {activeLangMeta.nativeName}
+                {activeLangMeta.flag} {getLocalizedLanguageDisplay(lessonLang, selectedLanguage)}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
@@ -675,7 +690,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                   value={lang.code}
                   className="bg-[var(--surface)] text-[var(--text-primary)]"
                 >
-                  {lang.flag} {lang.nativeName} ({lang.name})
+                  {lang.flag} {getLocalizedLanguageDisplay(lang.code, selectedLanguage)}
                 </option>
               ))}
             </select>
@@ -805,7 +820,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               <Sparkles className="w-4 h-4 text-[var(--accent-text)]" />
             </div>
             <div className="space-y-2 min-w-0">
-              {currentSubjectConfig.topics.map((topicItem, idx) => {
+              {currentTopics.map((topicItem, idx) => {
                 const isCurrent = activeTopicTitle === topicItem;
                 return (
                   <button
@@ -941,6 +956,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                   onClick={() => handleRunAction()}
                   disabled={
                     !query.trim() &&
+                    attachments.length === 0 &&
                     mode !== 'quiz' &&
                     mode !== 'flashcards' &&
                     mode !== 'study-plan' &&
@@ -960,6 +976,33 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 </button>
               )}
             </div>
+
+            {isListening && (
+              <LiveAudioVisualizer
+                audioLevels={audioLevels}
+                recordingSeconds={recordingSeconds}
+                interimText={interimTranscript}
+                label={t('voice.listeningShort', 'Listening...')}
+                onStop={toggleListening}
+                compact={true}
+              />
+            )}
+
+            {(mode === 'lesson' || mode === 'solver' || mode === 'summarize') && (
+              <MediaAttachmentZone
+                mode="image-or-pdf"
+                items={attachments}
+                onAddItems={(items) => setAttachments((prev) => [...prev, ...items].slice(0, 3))}
+                onRemoveItem={(id) => setAttachments((prev) => prev.filter((item) => item.id !== id))}
+                multiple={true}
+                maxItems={3}
+                compact={true}
+                title={t('teacher.attachWorksheet', 'Attach Worksheet Image or PDF (Optional)')}
+                hint={t('media.hintDoc10MB', 'Supports JPG, PNG, WebP, PDF up to 10 MB')}
+                error={attachmentError}
+                onError={setAttachmentError}
+              />
+            )}
           </div>
 
           {(error || sttError) && (
@@ -985,7 +1028,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                 <div className="p-10 rounded-3xl bg-[var(--surface)] border border-[var(--border)] text-center space-y-3">
                   <RefreshCw className="w-8 h-8 animate-spin text-[var(--accent-text)] mx-auto" />
                   <p className="text-sm font-bold text-[var(--text-primary)]">
-                    {t('teacher.analyzing', 'Preparing educational explanation...')} ({currentSubjectLabel} • {activeLangMeta.nativeName})
+                    {t('teacher.analyzing', 'Preparing educational explanation...')} ({currentSubjectLabel} • {getLocalizedLanguageDisplay(lessonLang, selectedLanguage)})
                   </p>
                 </div>
               )}

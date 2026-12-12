@@ -3,6 +3,8 @@
  * Emits browser custom events AND forwards authenticated activity to /api/telemetry/*.
  */
 
+import { apiFetch } from './apiClient';
+
 function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -16,7 +18,7 @@ function postTelemetry(endpoint: string, payload: Record<string, any>): void {
   if (typeof window === 'undefined') return;
   const token = getAuthToken();
   if (!token) return;
-  fetch(endpoint, {
+  apiFetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

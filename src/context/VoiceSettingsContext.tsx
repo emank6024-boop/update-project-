@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useCallback, useRef, useEff
 import { VoiceSettings, LanguageCode } from '../types';
 import { getLanguageBCP47, i18n } from '../i18n';
 import { detectLanguageFromText } from '../config/languageConfig';
+import { apiFetch, parseJsonSafely } from '../lib/apiClient';
 
 export interface VoiceSupportInfo {
   isSupported: boolean;
@@ -207,10 +208,10 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
       window.speechSynthesis.onvoiceschanged = loadVoices;
     }
 
-    fetch('/api/tts/status')
-      .then((r) => r.json())
+    apiFetch('/api/tts/status')
+      .then((r) => (r.ok ? parseJsonSafely(r, '/api/tts/status') : null))
       .then((data) => {
-        if (typeof data.geminiTTSAvailable === 'boolean') {
+        if (data && typeof data.geminiTTSAvailable === 'boolean') {
           setCloudTtsAvailable(data.geminiTTSAvailable);
         }
       })
@@ -437,7 +438,7 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
     const existing = clientAudioChunkCache.get(cacheKey);
     if (existing) return existing;
 
-    const response = await fetch('/api/tts', {
+    const response = await apiFetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -447,7 +448,7 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
       }),
     });
 
-    const data = await response.json().catch(() => ({}));
+    const data = await parseJsonSafely<any>(response, '/api/tts').catch(() => ({}));
     if (response.ok && data.success && data.audioBase64) {
       const audioSrc = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
       if (clientAudioChunkCache.size > 150) {

@@ -137,138 +137,138 @@ export function buildMultilingualLCMSolution(
   if (code === 'ur') {
     return `## 📘 ${
       mode === 'hcf'
-        ? `عادِ اعظم (HCF / GCD) اور ذو اضعاف اقل (LCM): ${numListStr}`
-        : `ذو اضعاف اقل (LCM - Least Common Multiple): ${numListStr}`
+        ? `عادِ اعظم اور ذو اضعاف اقل: ${numListStr}`
+        : `ذو اضعاف اقل: ${numListStr}`
     }
 
-### 💡 بنیادی تعریف (Concept)
-**ذو اضعاف اقل (LCM)** وہ سب سے چھوٹا مثبت عدد ہوتا ہے جو دیے گئے تمام اعداد (${numListStr}) پر پورا پورا تقسیم ہو سکے۔ جبکہ **عادِ اعظم (HCF)** وہ سب سے بڑا عدد ہوتا ہے جو دیے گئے تمام اعداد کو پورا پورا تقسیم کرے۔
+### 💡 بنیادی تعریف
+**ذو اضعاف اقل** وہ سب سے چھوٹا مثبت عدد ہوتا ہے جو دیے گئے تمام اعداد (${numListStr}) پر پورا پورا تقسیم ہو سکے۔ جبکہ **عادِ اعظم** وہ سب سے بڑا عدد ہوتا ہے جو دیے گئے تمام اعداد کو پورا پورا تقسیم کرے۔
 ${isConceptualExample ? '\n> 📌 **مثال کے طور پر:** آئیے **12، 18 اور 24** کی مدد سے مرحلہ وار طریقہ سمجھتے ہیں:' : ''}
 
-### 📊 مرحلہ 1: مفرد تجزیہ (Prime Factorization Table)
-ہر عدد کو اس کے مفرد اجزائے ضربی (Prime Factors) میں تحلیل کریں:
+### 📊 مرحلہ 1: مفرد تجزیہ
+ہر عدد کو اس کے مفرد اجزائے ضربی میں تحلیل کریں:
 
-| عدد (Number) | مفرد اجزاء (Expanded Factors) | قوت نما شکل (Exponential Form) | تصدیق (Exact Division) |
+| عدد | مفرد اجزاء | قوت نما شکل | تقسیم کی تصدیق |
 | :--- | :--- | :--- | :--- |
 ${factorRows}
 
-### 📝 مرحلہ 2: مرحلہ وار حل (Step-by-Step Calculation)
-1. **LCM کے لیے اصول:** تمام مفرد اجزاء کی **سب سے بڑی قوت (Highest Power)** کو آپس میں ضرب دیں:
+### 📝 مرحلہ 2: مرحلہ وار حل
+1. **ذو اضعاف اقل کے لیے اصول:** تمام مفرد اجزاء کی **سب سے بڑی قوت** کو آپس میں ضرب دیں:
    * \`LCM = ${lcmPrimeFormula} = ${lcm}\`
-2. **HCF (عادِ اعظم) کے لیے اصول:** صرف مشترک مفرد اجزاء کی سب سے چھوٹی قوت لیں:
+2. **عادِ اعظم کے لیے اصول:** صرف مشترک مفرد اجزاء کی سب سے چھوٹی قوت لیں:
    * \`HCF (${numListStr}) = ${hcf}\`
-3. **اضعاف (Multiples) کے ذریعے پڑتال:**
+3. **اضعاف کے ذریعے پڑتال:**
 ${firstMultiples}
 
-### ✅ حتمی تصدیق شدہ جواب (Verified Answer)
-* **ذو اضعاف اقل — LCM(${numListStr}) = \`${lcm}\`**
-* **عادِ اعظم — HCF(${numListStr}) = \`${hcf}\`**
+### ✅ حتمی تصدیق شدہ جواب
+* **ذو اضعاف اقل (${numListStr}) = \`${lcm}\`**
+* **عادِ اعظم (${numListStr}) = \`${hcf}\`**
 ${
   effectiveNums.length === 2
-    ? `* **ریاضیاتی تصدیق:** \`LCM × HCF = ${lcm} × ${hcf} = ${lcm * hcf}\` اور \`${effectiveNums[0]} × ${effectiveNums[1]} = ${effectiveNums[0] * effectiveNums[1]}\` (100% درست)`
-    : `* **ریاضیاتی تصدیق:** \`${lcm}\` دیے گئے تمام اعداد (${numListStr}) پر بغیر کسی باقی (Remainder = 0) کے پورا تقسیم ہوتا ہے۔`
+    ? `* **ریاضیاتی تصدیق:** \`LCM × HCF = ${lcm} × ${hcf} = ${lcm * hcf}\` اور \`${effectiveNums[0]} × ${effectiveNums[1]} = ${effectiveNums[0] * effectiveNums[1]}\` (درست)`
+    : `* **ریاضیاتی تصدیق:** \`${lcm}\` دیے گئے تمام اعداد (${numListStr}) پر بغیر کسی باقی کے پورا تقسیم ہوتا ہے۔`
 }`;
   }
 
   if (code === 'pa') {
     return `## 📘 ${
       mode === 'hcf'
-        ? `عادِ اعظم (HCF) تے ذو اضعاف اقل (LCM): ${numListStr}`
-        : `ذو اضعاف اقل (LCM - Least Common Multiple): ${numListStr}`
+        ? `عادِ اعظم تے ذو اضعاف اقل: ${numListStr}`
+        : `ذو اضعاف اقل: ${numListStr}`
     }
 
-### 💡 آسان مفہوم (Concept in Punjabi)
-**ذو اضعاف اقل (LCM)** اوہ سب توں نکا عدد ہوندا اے جیہڑا دتے گئے سارے اعداد (${numListStr}) نال پورا پورا تقسیم ہو جاوے۔ تے **عادِ اعظم (HCF)** اوہ سب توں وڈا عدد اے جیہڑا ایہناں ساریاں نوں پورا ونڈ سکے۔
+### 💡 آسان مفہوم
+**ذو اضعاف اقل** اوہ سب توں نکا عدد ہوندا اے جیہڑا دتے گئے سارے اعداد (${numListStr}) نال پورا پورا تقسیم ہو جاوے۔ تے **عادِ اعظم** اوہ سب توں وڈا عدد اے جیہڑا ایہناں ساریاں نوں پورا ونڈ سکے۔
 ${isConceptualExample ? '\n> 📌 **مثال:** آؤ **12، 18 تے 24** دی مثال نال سارا طریقہ سکھنے آں:' : ''}
 
-### 📊 پہلا قدم: مفرد تجزیہ (Prime Factorization)
-ہر عدد دے مفرد ٹکڑے (Prime Factors) کڈھو:
+### 📊 پہلا قدم: مفرد تجزیہ
+ہر عدد دے مفرد ٹکڑے کڈھو:
 
-| عدد (Number) | مفرد اجزاء (Prime Factors) | طاقت والی شکل (Powers) | ونڈ دی تصدیق (Verification) |
+| عدد | مفرد اجزاء | طاقت والی شکل | ونڈ دی تصدیق |
 | :--- | :--- | :--- | :--- |
 ${factorRows}
 
-### 📝 دوجا قدم: مرحلہ وار حل (Step-by-Step Solution)
-1. **LCM کڈھن دا اصول:** سارے مفرد اعداد دی سب توں وڈی طاقت (Highest Power) نوں ضرب دیو:
+### 📝 دوجا قدم: مرحلہ وار حل
+1. **ذو اضعاف اقل کڈھن دا اصول:** سارے مفرد اعداد دی سب توں وڈی طاقت نوں ضرب دیو:
    * \`LCM = ${lcmPrimeFormula} = ${lcm}\`
-2. **HCF (عادِ اعظم) دا اصول:** سانجھے مفرد اجزاء دی نکی طاقت لوو:
+2. **عادِ اعظم دا اصول:** سانجھے مفرد اجزاء دی نکی طاقت لوو:
    * \`HCF (${numListStr}) = ${hcf}\`
-3. **پہاڑیاں (Multiples) نال پڑتال:**
+3. **پہاڑیاں نال پڑتال:**
 ${firstMultiples}
 
-### ✅ پکا تے تصدیق شدہ جواب (Verified Final Answer)
-* **ذو اضعاف اقل — LCM(${numListStr}) = \`${lcm}\`**
-* **عادِ اعظم — HCF(${numListStr}) = \`${hcf}\`**
+### ✅ پکا تے تصدیق شدہ جواب
+* **ذو اضعاف اقل (${numListStr}) = \`${lcm}\`**
+* **عادِ اعظم (${numListStr}) = \`${hcf}\`**
 * **پڑتال:** \`${lcm}\` سارے دتے گئے اعداد (${numListStr}) اتے پورا پورا ونڈیا جاندا اے۔`;
   }
 
   if (code === 'sd') {
-    return `## 📘 ذو اضعاف اقل (LCM) ۽ عاد اعظم (HCF): ${numListStr}
+    return `## 📘 ذو اضعاف اقل ۽ عاد اعظم: ${numListStr}
 
-### 💡 بنيادي تصور (Concept)
-**ذو اضعاف اقل (LCM)** اهو سڀني کان ننڍو عدد آهي جيڪو ڏنل سمورن عددن (${numListStr}) تي پورو پورو ونڊجي سگهي.
+### 💡 بنيادي تصور
+**ذو اضعاف اقل** اهو سڀني کان ننڍو عدد آهي جيڪو ڏنل سمورن عددن (${numListStr}) تي پورو پورو ونڊجي سگهي.
 
-### 📊 قدم 1: مفرد جزن ۾ ورهاست (Prime Factorization)
+### 📊 قدم 1: مفرد جزن ۾ ورهاست
 
-| عدد (Number) | مفرد جزا (Prime Factors) | طاقت جي صورت (Powers) | تصديق (Division Check) |
+| عدد | مفرد جزا | طاقت جي صورت | تصديق |
 | :--- | :--- | :--- | :--- |
 ${factorRows}
 
-### 📝 قدم 2: مرحليوار حل (Step-by-Step Solution)
-1. **LCM جو اصول:** سمورن مفرد جزن جي وڌيڪ طاقت کي پاڻ ۾ ضرب ڪريو:
+### 📝 قدم 2: مرحليوار حل
+1. **ذو اضعاف اقل جو اصول:** سمورن مفرد جزن جي وڌيڪ طاقت کي پاڻ ۾ ضرب ڪريو:
    * \`LCM = ${lcmPrimeFormula} = ${lcm}\`
-2. **HCF (عاد اعظم):**
+2. **عاد اعظم:**
    * \`HCF (${numListStr}) = ${hcf}\`
-3. **اضعاف (Multiples):**
+3. **اضعاف:**
 ${firstMultiples}
 
-### ✅ تصديق ٿيل نتيجو (Verified Answer)
+### ✅ تصديق ٿيل نتيجو
 * **LCM(${numListStr}) = \`${lcm}\`**
 * **HCF(${numListStr}) = \`${hcf}\`**`;
   }
 
   if (code === 'ps') {
-    return `## 📘 کوچنی مشترک مضرب (LCM) او لوی مشترک قاسم (HCF): ${numListStr}
+    return `## 📘 کوچنی مشترک مضرب او لوی مشترک قاسم: ${numListStr}
 
-### 💡 اساسي مفهوم (Concept)
-**کوچنی مشترک مضرب (LCM)** هغه تر ټولو کوچنی مثبت عدد دی چې پر ورکړل شویو ټولو اعدادو (${numListStr}) پوره ویشل کیږي.
+### 💡 اساسي مفهوم
+**کوچنی مشترک مضرب** هغه تر ټولو کوچنی مثبت عدد دی چې پر ورکړل شویو ټولو اعدادو (${numListStr}) پوره ویشل کیږي.
 
-### 📊 لومړی ګام: د اوليه عواملو تجزيه (Prime Factorization)
+### 📊 لومړی ګام: د اوليه عواملو تجزيه
 
-| عدد (Number) | اوليه عوامل (Prime Factors) | طاقت بڼه (Powers) | د ویش تصدیق (Check) |
+| عدد | اوليه عوامل | طاقت بڼه | د ویش تصدیق |
 | :--- | :--- | :--- | :--- |
 ${factorRows}
 
-### 📝 دوهم ګام: ګام په ګام حل (Step-by-Step Solution)
-1. **د LCM قاعده:** د ټولو اوليه عواملو تر ټولو لوړ طاقتونه سره ضرب کړئ:
+### 📝 دوهم ګام: ګام په ګام حل
+1. **د کوچني مشترک مضرب قاعده:** د ټولو اوليه عواملو تر ټولو لوړ طاقتونه سره ضرب کړئ:
    * \`LCM = ${lcmPrimeFormula} = ${lcm}\`
-2. **د HCF (لوی مشترک قاسم) پایله:**
+2. **د لوی مشترک قاسم پایله:**
    * \`HCF (${numListStr}) = ${hcf}\`
-3. **مضربونه (Multiples):**
+3. **مضربونه:**
 ${firstMultiples}
 
-### ✅ وروستۍ تایید شوې پایله (Verified Answer)
+### ✅ وروستۍ تایید شوې پایله
 * **LCM(${numListStr}) = \`${lcm}\`**
 * **HCF(${numListStr}) = \`${hcf}\`**`;
   }
 
   if (code === 'bal') {
-    return `## 📘 کسان تریں ہوریں مضرب (LCM) ءُ مستریں ہوریں بہرکنوک (HCF): ${numListStr}
+    return `## 📘 کسان تریں ہوریں مضرب ءُ مستریں ہوریں بہرکنوک: ${numListStr}
 
-### 💡 بُنکی پجّار (Concept)
-**LCM (Least Common Multiple)** ہما کسان تریں عدد اِنت کہ داتگیں دراہیں اعداد (${numListStr}) ءِ سر ءَ پورا بہر بیت۔
+### 💡 بُنکی پجّار
+**کسان تریں ہوریں مضرب** ہما کسان تریں عدد اِنت کہ داتگیں دراہیں اعداد (${numListStr}) ءِ سر ءَ پورا بہر بیت۔
 
-### 📊 اولی گام: مفرد بہر (Prime Factorization)
+### 📊 اولی گام: مفرد بہر
 
-| عدد (Number) | مفرد اجزاء (Prime Factors) | طاقت (Powers) | تپاس (Verification) |
+| عدد | مفرد اجزاء | طاقت | تپاس |
 | :--- | :--- | :--- | :--- |
 ${factorRows}
 
 ### 📝 دومی گام: گام پہ گام گیش ءُ گیوار
-1. **LCM حساب:** \`LCM = ${lcmPrimeFormula} = ${lcm}\`
-2. **HCF حساب:** \`HCF (${numListStr}) = ${hcf}\`
+1. **کسان تریں ہوریں مضرب:** \`LCM = ${lcmPrimeFormula} = ${lcm}\`
+2. **مستریں ہوریں بہرکنوک:** \`HCF (${numListStr}) = ${hcf}\`
 
-### ✅ پکائیں پسّو (Verified Answer)
+### ✅ پکائیں پسّو
 * **LCM(${numListStr}) = \`${lcm}\`**
 * **HCF(${numListStr}) = \`${hcf}\`**`;
   }
@@ -277,7 +277,7 @@ ${factorRows}
     return `## 📘 Least Common Multiple (LCM) aur HCF: ${numListStr}
 
 ### 💡 Asaan Concept
-**LCM (Least Common Multiple / ذو اضعاف اقل)** woh sab se chota positive number hota hai jo diye gaye tamam numbers (${numListStr}) se poora poora divide ho jaye.
+**LCM** woh sab se chota positive number hota hai jo diye gaye tamam numbers (${numListStr}) se poora poora divide ho jaye.
 
 ### 📊 Step 1: Prime Factorization Table
 
@@ -372,8 +372,19 @@ export function trySolveMathQueryLocally(rawQuery: string, language = 'en'): str
     if (Number.isFinite(pct) && Number.isFinite(total)) {
       const val = Number(((pct / 100) * total).toFixed(4));
       const lang = (language || 'en').toLowerCase();
-      if (lang === 'ur' || lang === 'pa' || lang === 'sd' || lang === 'ps' || lang === 'bal') {
-        return `## 📘 فیصد کا مرحلہ وار حل (Percentage Calculation)
+      if (lang === 'ps') {
+        return `## 📘 د سلنې ګام په ګام حل
+
+### 📝 ګام په ګام طریقه
+1. **فارمول:** \`(سلنه ÷ 100) × ټول ارزښت\`
+2. **ارزښتونه ولیکئ:** \`(${pct} ÷ 100) × ${total}\`
+3. **حساب:** \`${pct / 100} × ${total} = ${val}\`
+
+### ✅ تایید شوی ځواب
+* **د ${total} ${pct}% = \`${val}\`**`;
+      }
+      if (lang === 'ur' || lang === 'pa' || lang === 'sd' || lang === 'bal' || lang === 'skr' || lang === 'hnd' || lang === 'ks' || lang === 'brh') {
+        return `## 📘 فیصد کا مرحلہ وار حل
 
 ### 📝 مرحلہ وار طریقہ
 1. **فارمولا:** \`(فیصد ÷ 100) × کل مقدار\`
@@ -382,6 +393,17 @@ export function trySolveMathQueryLocally(rawQuery: string, language = 'en'): str
 
 ### ✅ تصدیق شدہ جواب
 * **${total} کا ${pct}% = \`${val}\`**`;
+      }
+      if (lang === 'roman_ur' || lang === 'roman') {
+        return `## 📘 Percentage ka Marhala-war Hal
+
+### 📝 Step-by-Step Tareeqa
+1. **Formula:** \`(Percentage ÷ 100) × Total Value\`
+2. **Qeematein Darj Karein:** \`(${pct} ÷ 100) × ${total}\`
+3. **Hisab:** \`${pct / 100} × ${total} = ${val}\`
+
+### ✅ Tasdeeq Shuda Jawab
+* **${total} ka ${pct}% = \`${val}\`**`;
       }
       return `## 📘 Percentage Step-by-Step Calculation
 
@@ -407,17 +429,41 @@ export function trySolveMathQueryLocally(rawQuery: string, language = 'en'): str
       const sum = nums.reduce((a, b) => a + b, 0);
       const avg = Number((sum / nums.length).toFixed(4));
       const lang = (language || 'en').toLowerCase();
-      if (lang === 'ur' || lang === 'pa' || lang === 'sd' || lang === 'ps' || lang === 'bal') {
-        return `## 📘 اوسط (Average / Mean) کا مرحلہ وار حل: ${nums.join(', ')}
+      if (lang === 'ps') {
+        return `## 📘 د اوسط ګام په ګام حل: ${nums.join(', ')}
+
+### 📝 ګام په ګام حساب
+1. **فارمول:** \`اوسط = (د ټولو اعدادو مجموعه) ÷ (د اعدادو ټول شمېر)\`
+2. **د اعدادو مجموعه:** \`${nums.join(' + ')} = ${sum}\`
+3. **ټول شمېر:** \`${nums.length}\`
+4. **وېش:** \`${sum} ÷ ${nums.length} = ${avg}\`
+
+### ✅ تایید شوی ځواب
+* **اوسط = \`${avg}\`**`;
+      }
+      if (lang === 'ur' || lang === 'pa' || lang === 'sd' || lang === 'bal' || lang === 'skr' || lang === 'hnd' || lang === 'ks' || lang === 'brh') {
+        return `## 📘 اوسط کا مرحلہ وار حل: ${nums.join(', ')}
 
 ### 📝 مرحلہ وار حساب
 1. **فارمولا:** \`اوسط = (تمام اعداد کا مجموعہ) ÷ (اعداد کی کل تعداد)\`
-2. **اعداد کا مجموعہ (Sum):** \`${nums.join(' + ')} = ${sum}\`
-3. **کل تعداد (Count):** \`${nums.length}\`
+2. **اعداد کا مجموعہ:** \`${nums.join(' + ')} = ${sum}\`
+3. **کل تعداد:** \`${nums.length}\`
 4. **تقسیم:** \`${sum} ÷ ${nums.length} = ${avg}\`
 
 ### ✅ تصدیق شدہ جواب
-* **اوسط (Mean) = \`${avg}\`**`;
+* **اوسط = \`${avg}\`**`;
+      }
+      if (lang === 'roman_ur' || lang === 'roman') {
+        return `## 📘 Ausat (Average) ka Marhala-war Hal: ${nums.join(', ')}
+
+### 📝 Step-by-Step Hisab
+1. **Formula:** \`Ausat = (Tamam Adad ka Majmua) ÷ (Kul Tadad)\`
+2. **Majmua:** \`${nums.join(' + ')} = ${sum}\`
+3. **Kul Tadad:** \`${nums.length}\`
+4. **Taqseem:** \`${sum} ÷ ${nums.length} = ${avg}\`
+
+### ✅ Tasdeeq Shuda Jawab
+* **Ausat = \`${avg}\`**`;
       }
       return `## 📘 Arithmetic Mean (Average) Step-by-Step Solution
 

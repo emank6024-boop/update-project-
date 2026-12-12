@@ -19,7 +19,9 @@ import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 import { Bdi } from '../../utils/bidi';
 
 interface GovernmentAssistantProps {
@@ -31,13 +33,14 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
   const [activeTab, setActiveTab] = useState<'query' | 'document'>('query');
   const [docAction, setDocAction] = useState<'explain_fields' | 'translate' | 'summarize'>('explain_fields');
   const [query, setQuery] = useState('');
-  const [uploadedFileData, setUploadedFileData] = useState<string | null>(null);
-  const [uploadedMimeType, setUploadedMimeType] = useState<string>('image/jpeg');
-  const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [uploadedItems, setUploadedItems] = useState<UploadedMediaItem[]>([]);
+  const activeUpload = uploadedItems[0] || null;
+  const uploadedFileData = activeUpload?.dataBase64 || null;
+  const uploadedMimeType = activeUpload?.mimeType || 'image/jpeg';
+  const uploadedFileName = activeUpload?.name || '';
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const popularServices = [
     {
@@ -62,28 +65,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
     },
   ];
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError(null);
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (!allowed.includes(file.type) && !file.type.startsWith('image/')) {
-      setError(t('government.invalidFile', 'Please upload a clear PNG, JPG, WebP image or PDF government form.'));
-      e.target.value = '';
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setError(t('government.fileTooLarge', 'Document must be under 10 MB.'));
-      e.target.value = '';
-      return;
-    }
-    setUploadedFileName(file.name);
-    setUploadedMimeType(file.type || 'image/jpeg');
-    const reader = new FileReader();
-    reader.onload = () => setUploadedFileData(String(reader.result || ''));
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
+
 
   const handleSearch = useCallback(
     async (searchQuery?: string) => {
@@ -115,14 +97,17 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
                 language: selectedLanguage,
               };
 
-        const res = await fetch(endpoint, {
+        const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(body),
         });
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Service lookup failed.'));
+        const data = await parseApiJsonOrThrow(
+          res,
+          endpoint,
+          t('common.error', 'Service lookup failed.')
+        );
         setResult(data);
         Telemetry.trackEvent('government_query', {
           feature: 'government-assistant',
@@ -237,7 +222,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
       {/* Search / Form Explainer Panel */}
       <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">
         {activeTab === 'document' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+          <div className="space-y-3 pb-2 border-b border-[var(--border)]">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
@@ -261,45 +246,18 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
               ))}
             </div>
 
-            <div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,application/pdf"
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                <span>{t('government.uploadForm', 'Upload Form Image / PDF')}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'document' && uploadedFileData && (
-          <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <FileText className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-              <span className="font-semibold text-[var(--text-primary)] truncate">
-                <Bdi dir="ltr">{uploadedFileName}</Bdi>
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setUploadedFileData(null);
-                setUploadedFileName('');
-              }}
-              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
-              aria-label={t('government.removeFormAria', 'Remove uploaded form')}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <MediaAttachmentZone
+              mode="image-or-pdf"
+              items={uploadedItems}
+              onAddItems={(items) => setUploadedItems(items.slice(0, 1))}
+              onRemoveItem={() => setUploadedItems([])}
+              multiple={false}
+              compact={true}
+              title={t('government.uploadForm', 'Upload Form Image / PDF')}
+              hint={t('media.hintDoc10MB', 'Supports JPG, PNG, WebP, PDF up to 10 MB')}
+              error={null}
+              onError={setError}
+            />
           </div>
         )}
 

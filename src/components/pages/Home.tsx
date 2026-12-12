@@ -27,11 +27,19 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { PageId, LanguageCode, ChatAttachment } from '../../types';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 import { useLanguage } from '../../context/LanguageContext';
 import { getLanguageBCP47 } from '../../i18n';
+import { getAuthHeaders } from '../../lib/workspaceService';
 import { PakLingoLogo } from '../PakLingoLogo';
 import { Bdi } from '../../utils/bidi';
+import {
+  validateMediaFile,
+  readFileWithProgress,
+  createCompressedThumbnailDataUrl,
+} from '../../utils/mediaUpload';
+import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
+import { LiveAudioVisualizer } from '../LiveAudioVisualizer';
 
 interface HomeProps {
   onSelectPage: (page: PageId) => void;
@@ -54,262 +62,101 @@ export const Home: React.FC<HomeProps> = ({
   // Professional Multimodal Hero Search & Assistant Bar state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchAttachments, setSearchAttachments] = useState<ChatAttachment[]>([]);
-  const [isListening, setIsListening] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
   const [searchNotice, setSearchNotice] = useState<string | null>(null);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<any>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+
+  const {
+    isListening,
+    isTranscribing,
+    interimTranscript,
+    recordingSeconds,
+    audioLevels,
+    error: voiceError,
+    clearError: clearVoiceError,
+    stopListening: stopHeroVoiceSession,
+    toggleListening: toggleHeroVoiceInput,
+  } = useSpeechRecognition({
+    language: selectedLanguage,
+    onTranscript: (spokenText) => {
+      setSearchQuery((prev) => `${prev ? prev + ' ' : ''}${spokenText}`.trim());
+      setSearchNotice(null);
+    },
+  });
+
+  useEffect(() => {
+    if (voiceError) {
+      setSearchNotice(voiceError);
+    }
+  }, [voiceError]);
 
   const handleLanguageClick = (langCode: LanguageCode) => {
     onSelectLanguage(langCode);
     setGlobalLanguage(langCode);
+    clearVoiceError();
   };
 
-  const stopHeroVoiceSession = useCallback(() => {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.onend = null;
-        recognitionRef.current.stop();
-      } catch {}
-      recognitionRef.current = null;
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {}
-    }
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
-      mediaStreamRef.current = null;
-    }
-    setIsListening(false);
-  }, []);
+  const [heroUploadProgress, setHeroUploadProgress] = useState<number | null>(null);
+  const [isDraggingHero, setIsDraggingHero] = useState(false);
 
-  useEffect(() => {
-    return () => {
-      stopHeroVoiceSession();
-    };
-  }, [stopHeroVoiceSession]);
-
-  const startHeroCloudRecording = useCallback(async () => {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setSearchNotice(t('assistant.voiceError', 'Voice recognition error. Please try again or type your message.'));
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      audioChunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-      setIsListening(true);
-
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
-      };
-
-      recorder.onstop = async () => {
-        if (mediaStreamRef.current) {
-          mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
-          mediaStreamRef.current = null;
-        }
-        setIsListening(false);
-        const chunks = audioChunksRef.current;
-        if (!chunks.length) return;
-        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-        if (blob.size < 400) return;
-
-        setIsTranscribing(true);
-        try {
-          const base64Audio = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(String(reader.result || ''));
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-
-          const res = await fetch('/api/chat/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              audioBase64: base64Audio,
-              mimeType: blob.type || 'audio/webm',
-              language: selectedLanguage,
-            }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            setSearchNotice(data.message || data.error || t('assistant.voiceError', 'Voice recognition error.'));
-          } else if (data.transcript?.trim()) {
-            setSearchQuery((prev) => `${prev ? prev + ' ' : ''}${data.transcript.trim()}`);
-            setSearchNotice(null);
-          } else {
-            setSearchNotice(t('assistant.noSpeechDetected', 'No speech detected. Please speak clearly.'));
-          }
-        } catch {
-          setSearchNotice(t('assistant.voiceError', 'Voice recognition error. Please try again or type your message.'));
-        } finally {
-          setIsTranscribing(false);
-        }
-      };
-
-      recorder.start(250);
-    } catch (err: any) {
-      setIsListening(false);
-      if (err?.name === 'NotAllowedError') {
-        setSearchNotice(t('assistant.micDenied', 'Microphone access denied. Please allow microphone permissions.'));
-      } else {
-        setSearchNotice(t('assistant.voiceError', 'Voice recognition error. Please try again or type your message.'));
-      }
-    }
-  }, [selectedLanguage, t]);
-
-  const toggleHeroVoiceInput = async () => {
+  const processHeroFiles = async (fileList: FileList | null, mode: 'image' | 'document') => {
+    if (!fileList || !fileList.length) return;
     setSearchNotice(null);
-    if (isListening) {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-        return;
-      }
-      stopHeroVoiceSession();
-      return;
-    }
 
-    const SpeechRecognition =
-      typeof window !== 'undefined'
-        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-        : null;
-
-    const cloudOnlyLangs: LanguageCode[] = ['bal', 'sd', 'ps', 'skr', 'hnd', 'ks', 'brh'];
-    if (!SpeechRecognition || cloudOnlyLangs.includes(selectedLanguage)) {
-      await startHeroCloudRecording();
-      return;
-    }
-
+    const files = Array.from(fileList).slice(0, Math.max(1, 5 - searchAttachments.length));
+    const added: ChatAttachment[] = [];
     try {
-      const recognition = new SpeechRecognition();
-      recognitionRef.current = recognition;
-      recognition.lang = getLanguageBCP47(selectedLanguage);
-      recognition.continuous = false;
-      recognition.interimResults = false;
-
-      recognition.onstart = () => setIsListening(true);
-      recognition.onresult = (event: any) => {
-        const transcript = event.results?.[0]?.[0]?.transcript || '';
-        if (transcript) {
-          setSearchQuery((prev) => `${prev ? prev + ' ' : ''}${transcript}`.trim());
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const check = validateMediaFile(file, mode, t);
+        if ('error' in check) {
+          setSearchNotice(check.error);
+          continue;
         }
-      };
-      recognition.onerror = (event: any) => {
-        setIsListening(false);
-        if (event?.error === 'language-not-supported') {
-          startHeroCloudRecording();
-        } else if (event?.error === 'not-allowed') {
-          setSearchNotice(t('assistant.micDenied', 'Microphone access denied. Please allow microphone permissions.'));
+        if (check.isText) {
+          const textContent = await readFileWithProgress(file, 'text', setHeroUploadProgress);
+          added.push({
+            id: `hero_file_${Date.now()}_${i}`,
+            type: 'file',
+            name: file.name,
+            mimeType: check.normalizedMime,
+            size: file.size,
+            textContent,
+          });
+        } else {
+          const dataUrl = await readFileWithProgress(file, 'dataUrl', setHeroUploadProgress);
+          const previewUrl = check.isImage
+            ? await createCompressedThumbnailDataUrl(dataUrl)
+            : undefined;
+          added.push({
+            id: `hero_${check.isImage ? 'img' : 'file'}_${Date.now()}_${i}`,
+            type: check.isImage ? 'image' : 'file',
+            name: file.name,
+            mimeType: check.normalizedMime,
+            size: file.size,
+            dataBase64: dataUrl,
+            previewUrl,
+          });
         }
-      };
-      recognition.onend = () => setIsListening(false);
-      recognition.start();
+      }
+      if (added.length > 0) {
+        setSearchAttachments((prev) => [...prev, ...added].slice(0, 5));
+      }
     } catch {
-      await startHeroCloudRecording();
+      setSearchNotice(t('common.error', 'Could not read selected file.'));
+    } finally {
+      setTimeout(() => setHeroUploadProgress(null), 300);
     }
   };
 
   const handleHeroImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || !files.length) return;
-    setSearchNotice(null);
-
-    const file = files[0];
-    if (!file.type.startsWith('image/')) {
-      setSearchNotice(t('assistant.unsupportedImage', 'Please select a supported image (JPG, PNG, WebP, GIF).'));
-      e.target.value = '';
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setSearchNotice(t('assistant.imageTooLarge', 'Image size must be under 10 MB.'));
-      e.target.value = '';
-      return;
-    }
-
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-
-    setSearchAttachments((prev) => [
-      ...prev,
-      {
-        id: `hero_img_${Date.now()}`,
-        type: 'image',
-        name: file.name,
-        mimeType: file.type || 'image/jpeg',
-        size: file.size,
-        dataBase64: dataUrl,
-        previewUrl: dataUrl,
-      },
-    ]);
+    await processHeroFiles(e.target.files, 'image');
     e.target.value = '';
   };
 
   const handleHeroFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || !files.length) return;
-    setSearchNotice(null);
-
-    const file = files[0];
-    if (file.size > 12 * 1024 * 1024) {
-      setSearchNotice(t('library.sizeLimit', 'File exceeds the 10 MB upload limit.'));
-      e.target.value = '';
-      return;
-    }
-
-    const isText = file.type.startsWith('text/') || /\.(txt|md|csv|json)$/i.test(file.name);
-    if (isText) {
-      const textContent = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = reject;
-        reader.readAsText(file);
-      });
-      setSearchAttachments((prev) => [
-        ...prev,
-        {
-          id: `hero_file_${Date.now()}`,
-          type: 'file',
-          name: file.name,
-          mimeType: file.type || 'text/plain',
-          size: file.size,
-          textContent,
-        },
-      ]);
-    } else {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      setSearchAttachments((prev) => [
-        ...prev,
-        {
-          id: `hero_file_${Date.now()}`,
-          type: file.type.startsWith('image/') ? 'image' : 'file',
-          name: file.name,
-          mimeType: file.type || 'application/pdf',
-          size: file.size,
-          dataBase64: dataUrl,
-          previewUrl: file.type.startsWith('image/') ? dataUrl : undefined,
-        },
-      ]);
-    }
+    await processHeroFiles(e.target.files, 'document');
     e.target.value = '';
   };
 
@@ -446,8 +293,40 @@ export const Home: React.FC<HomeProps> = ({
 
           <form
             onSubmit={handleHeroSearchSubmit}
-            className="pak-glass-card rounded-2xl p-3 sm:p-4 border-2 border-[var(--border-strong)] shadow-lg transition-all duration-200 focus-within:border-[var(--accent)]"
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingHero(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingHero(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingHero(false);
+              processHeroFiles(e.dataTransfer.files, 'document');
+            }}
+            className={`pak-glass-card rounded-2xl p-3 sm:p-4 border-2 ${
+              isDraggingHero ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30' : 'border-[var(--border-strong)]'
+            } shadow-lg transition-all duration-200 focus-within:border-[var(--accent)]`}
           >
+            {heroUploadProgress !== null && (
+              <div className="px-2 pb-2 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <span>{t('media.readingFile', 'Preparing file...')}</span>
+                  <Bdi dir="ltr">{heroUploadProgress}%</Bdi>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--accent)] transition-all duration-150"
+                    style={{ width: `${heroUploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
             {/* Attached Image/File Preview Tray inside Search Bar */}
             {searchAttachments.length > 0 && (
               <div className="flex items-center gap-2 px-2 pb-2.5 mb-2.5 border-b border-[var(--border)] overflow-x-auto">
@@ -576,7 +455,7 @@ export const Home: React.FC<HomeProps> = ({
                   >
                     {SUPPORTED_LANGUAGES.map((l) => (
                       <option key={l.code} value={l.code} className="bg-[var(--surface)] text-[var(--text-primary)]">
-                        {l.nativeName} ({l.name})
+                        {getLocalizedLanguageDisplay(l.code, selectedLanguage)}
                       </option>
                     ))}
                   </select>
@@ -593,6 +472,19 @@ export const Home: React.FC<HomeProps> = ({
               </div>
             </div>
           </form>
+
+          {isListening && (
+            <div className="mt-2.5 text-start">
+              <LiveAudioVisualizer
+                audioLevels={audioLevels}
+                recordingSeconds={recordingSeconds}
+                interimText={interimTranscript}
+                label={t('voice.listeningShort', 'Listening...')}
+                onStop={toggleHeroVoiceInput}
+                compact={true}
+              />
+            </div>
+          )}
 
           {/* Voice / Upload Notice inside Hero */}
           {searchNotice && (
@@ -682,11 +574,10 @@ export const Home: React.FC<HomeProps> = ({
                       ? 'bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] border-transparent shadow-xs'
                       : 'bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-text)] border-[var(--border-strong)]'
                   }`}
-                  title={`${t('nav.selectLanguage', 'Select Interface Language')}: ${lang.nativeName}`}
+                  title={`${t('nav.selectLanguage', 'Select Interface Language')}: ${getLocalizedLanguageDisplay(lang.code, selectedLanguage)}`}
                 >
                   <span>{lang.flag}</span>
-                  <span className="font-bold">{lang.nativeName}</span>
-                  <Bdi dir="ltr" className="text-[11px] opacity-90">({lang.name})</Bdi>
+                  <span className="font-bold">{getLocalizedLanguageDisplay(lang.code, selectedLanguage)}</span>
                 </button>
               );
             })}

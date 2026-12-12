@@ -17,10 +17,10 @@ import {
 import { AdminAPI } from '../api';
 import { SystemSettingsConfig } from '../types';
 import { useLanguage } from '../../context/LanguageContext';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 
 export const AdminSettings: React.FC = () => {
-  const { t } = useLanguage();
+  const { t, selectedLanguage } = useLanguage();
   const [settings, setSettings] = useState<SystemSettingsConfig | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -168,7 +168,7 @@ export const AdminSettings: React.FC = () => {
               >
                 {SUPPORTED_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
-                    {lang.nativeName} ({lang.name})
+                    {getLocalizedLanguageDisplay(lang.code, selectedLanguage)}
                   </option>
                 ))}
               </select>

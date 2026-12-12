@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Play, ExternalLink, Video, Loader2 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { apiFetch, parseApiJsonOrThrow } from '../lib/apiClient';
 
 export interface YouTubeVideoItem {
   id: string;
@@ -55,9 +56,8 @@ export const EducationalYouTubeSection: React.FC<EducationalYouTubeSectionProps>
           topic: topic.trim(),
           subject: (subject || '').trim(),
         });
-        const res = await fetch(`/api/resources/youtube?${queryParams.toString()}`);
-        if (!res.ok) throw new Error('Could not load videos');
-        const data = await res.json();
+        const res = await apiFetch(`/api/resources/youtube?${queryParams.toString()}`);
+        const data = await parseApiJsonOrThrow(res, '/api/resources/youtube', 'Could not load videos');
         if (isMounted) {
           if (data && Array.isArray(data.videos) && data.videos.length > 0) {
             setVideos(data.videos);

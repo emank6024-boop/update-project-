@@ -3,6 +3,8 @@ import { useVoiceSettings } from '../context/VoiceSettingsContext';
 import { useLanguage } from '../context/LanguageContext';
 import { Volume2, VolumeX, X, Play, RotateCcw, AlertCircle, CheckCircle2 } from 'lucide-react';
 
+import { getLocalizedLanguageDisplay } from '../data/languages';
+
 export const VoiceSettingsModal: React.FC = () => {
   const {
     isModalOpen,
@@ -53,7 +55,7 @@ export const VoiceSettingsModal: React.FC = () => {
                 {t('nav.voiceSettings', 'Voice Audio Settings')}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
-                {currentLanguage.nativeName} ({currentLanguage.name})
+                {getLocalizedLanguageDisplay(currentLanguage.code, currentLanguage.code)}
               </p>
             </div>
           </div>

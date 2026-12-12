@@ -13,14 +13,16 @@ import {
   Clock,
 } from 'lucide-react';
 import { LanguageCode } from '../../types';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 import { useVoiceSettings } from '../../context/VoiceSettingsContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { AudioControlBar } from '../AudioControlBar';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
+import { LiveAudioVisualizer } from '../LiveAudioVisualizer';
 
 interface LiveTranslatorProps {
   selectedLanguage: LanguageCode;
@@ -37,7 +39,7 @@ interface TranslationHistoryEntry {
   phoneticText: string;
 }
 
-export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
+export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage }) => {
   const { speak, stopSpeaking, isSpeaking } = useVoiceSettings();
   const { t, isRTL } = useLanguage();
 
@@ -58,7 +60,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
       setIsLoading(true);
       setErrorNotice(null);
       try {
-        const res = await fetch('/api/translate', {
+        const res = await apiFetch('/api/translate', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify({
@@ -68,12 +70,11 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
           }),
         });
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(
-            data.message || data.error || t('common.error', 'Translation service temporarily unavailable.')
-          );
-        }
+        const data = await parseApiJsonOrThrow(
+          res,
+          '/api/translate',
+          t('common.error', 'Translation service temporarily unavailable.')
+        );
 
         const outText = data.translatedText || '';
         const outPhonetic = data.phoneticText || '';
@@ -117,6 +118,9 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
   const {
     isListening,
     isTranscribing,
+    interimTranscript,
+    recordingSeconds,
+    audioLevels,
     error: sttError,
     toggleListening,
   } = useSpeechRecognition({
@@ -204,7 +208,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
             <option value="auto">{t('translator.autoDetect', 'Auto-Detect Language')}</option>
             {SUPPORTED_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
-                {l.flag} {l.nativeName} ({l.name})
+                {l.flag} {getLocalizedLanguageDisplay(l.code, selectedLanguage)}
               </option>
             ))}
           </select>
@@ -231,7 +235,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
           >
             {SUPPORTED_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code}>
-                {l.flag} {l.nativeName} ({l.name})
+                {l.flag} {getLocalizedLanguageDisplay(l.code, selectedLanguage)}
               </option>
             ))}
           </select>
@@ -255,7 +259,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
                   ? detectedSourceLang
                     ? t('translator.detectedLang', 'Detected: {lang}').replace('{lang}', detectedSourceLang)
                     : t('translator.autoDetectShort', 'Auto-Detect')
-                  : SUPPORTED_LANGUAGES.find((l) => l.code === sourceLang)?.nativeName}
+                  : getLocalizedLanguageDisplay(sourceLang, selectedLanguage)}
               </span>
               <span>
                 <Bdi dir="ltr">{inputText.length}</Bdi>{' '}
@@ -270,6 +274,16 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = () => {
               dir={sourceLang === 'auto' ? 'auto' : srcIsRTL ? 'rtl' : 'ltr'}
               className="w-full bg-transparent border-none text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden resize-none font-medium leading-relaxed"
             />
+            {isListening && (
+              <LiveAudioVisualizer
+                audioLevels={audioLevels}
+                recordingSeconds={recordingSeconds}
+                interimText={interimTranscript}
+                label={t('voice.listeningShort', 'Listening...')}
+                onStop={toggleListening}
+                compact={true}
+              />
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)]">

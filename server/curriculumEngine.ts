@@ -28,7 +28,7 @@ interface CurriculumTopicData {
 const TOPICS_DB: Record<string, CurriculumTopicData> = {
   animal_cell: {
     titleEn: 'Animal Cell Structure and Organelles',
-    titleUr: 'جانوروں کا خلیہ اور خلوی ساخت (Animal Cell Anatomy)',
+    titleUr: 'جانوروں کا خلیہ اور خلوی ساخت',
     keywords: ['animal cell', 'جانور', 'خلیہ', 'organelles', 'cytoplasm', 'nucleus', 'mitochondria'],
     overviewEn: `An animal cell is a eukaryotic cell enclosed by a flexible plasma membrane, containing membrane-bound organelles without a rigid cell wall or chloroplasts. The diameter typically ranges from $10\\,\\mu\\mathrm{m}$ to $30\\,\\mu\\mathrm{m}$.`,
     overviewUr: `جانوروں کا خلیہ ایک یوکیریوٹک خلیہ ہے جس کے گرد لچکدار پلازما ممبرین ہوتی ہے۔ اس میں نیوکلیئس اور جھلی دار آرگنیلز (Organelles) موجود ہوتے ہیں، لیکن پودوں کے خلیے کی طرح سیل وال (Cell Wall) یا کلوروپلاسٹ نہیں پائے جاتے۔`,
@@ -144,7 +144,7 @@ const TOPICS_DB: Record<string, CurriculumTopicData> = {
 
   quadratic_equations: {
     titleEn: 'Quadratic Equations and Quadratic Formula',
-    titleUr: 'دو درجی مساوات اور دو درجی فارمولا (Quadratic Equations)',
+    titleUr: 'دو درجی مساوات اور دو درجی فارمولا',
     keywords: ['quadratic', 'دو درجی', 'مساوات', 'formula', 'root', 'discriminant', 'algebra'],
     overviewEn: `A quadratic equation in one variable $x$ is a second-degree polynomial equation of the standard form:
 $$ax^2 + bx + c = 0 \\quad (a \\neq 0)$$
@@ -303,7 +303,7 @@ $$h(t) = -4.9t^2 + v_0 t + h_0$$
 
   photosynthesis: {
     titleEn: 'Photosynthesis & Cellular Bioenergetics',
-    titleUr: 'ضیائی تالیف (Photosynthesis) اور خلوی توانائی',
+    titleUr: 'ضیائی تالیف اور خلوی توانائی',
     keywords: ['photosynthesis', 'ضیائی تالیف', 'chlorophyll', 'chloroplast', 'light reaction', 'calvin cycle'],
     overviewEn: `Photosynthesis is the fundamental biochemical process by which green plants, algae, and cyanobacteria convert light energy into chemical energy stored in glucose molecules.
 $$6\\mathrm{CO}_2 + 6\\mathrm{H}_2\\mathrm{O} + \\text{Light} \\xrightarrow{\\text{Chlorophyll}} \\mathrm{C}_6\\mathrm{H}_{12}\\mathrm{O}_6 + 6\\mathrm{O}_2$$`,
@@ -421,7 +421,7 @@ $$6\\mathrm{CO}_2 + 6\\mathrm{H}_2\\mathrm{O} + \\text{روشنی} \\xrightarrow
 
   newtons_laws: {
     titleEn: "Newton's Laws of Motion",
-    titleUr: 'نیوٹن کے قوانین حرکت (Newton\'s Laws of Motion)',
+    titleUr: 'نیوٹن کے قوانین حرکت',
     keywords: ['newton', 'laws of motion', 'قوانین حرکت', 'force', 'acceleration', 'inertia', 'physics'],
     overviewEn: `Sir Isaac Newton formulated three fundamental laws of classical mechanics describing the relationship between the forces acting on a body and the motion of that body:
 1. First Law (Inertia): A body remains at rest or moves with constant velocity unless acted upon by a net external force ($\\sum \\vec{F} = 0 \\implies \\vec{v} = \\text{const}$).
@@ -560,7 +560,7 @@ $$6\\mathrm{CO}_2 + 6\\mathrm{H}_2\\mathrm{O} + \\text{روشنی} \\xrightarrow
 
   periodic_table: {
     titleEn: 'Periodic Table of Elements & Periodic Trends',
-    titleUr: 'دوری جدول اور متواتر رجحانات (Periodic Table Trends)',
+    titleUr: 'دوری جدول اور متواتر رجحانات',
     keywords: ['periodic table', 'دوری جدول', 'chemistry', 'atomic radius', 'electronegativity', 'ionization energy', 'periods', 'groups', 'elements', 'halogens', 'noble gas', 'alkali', 'moseley', 'mendeleev'],
     overviewEn: `The Modern Periodic Table arranges all 118 known elements in order of increasing atomic number ($Z$) according to Moseley's Modern Periodic Law. Elements are organized into 7 horizontal rows called **Periods** and 18 vertical columns called **Groups**, grouping elements with matching valence electron configurations and chemical reactivities.`,
     overviewUr: `جدید دوری جدول (Modern Periodic Table) میں تمام 118 کیمیائی عناصر کو ان کے بڑھتے ہوئے ایٹمی نمبر ($Z$) کے مطابق ترتیب دیا گیا ہے، جسے جدید متواتر قانون (Moseley's Law) کہتے ہیں۔ اس میں 7 افقی قطاریں یعنی **پیریڈز (Periods)** اور 18 عمودی کالم یعنی **گروپس (Groups)** ہوتے ہیں۔`,
@@ -688,7 +688,7 @@ $$6\\mathrm{CO}_2 + 6\\mathrm{H}_2\\mathrm{O} + \\text{روشنی} \\xrightarrow
 
   algebra: {
     titleEn: 'Algebra, Polynomials & Algebraic Identities',
-    titleUr: 'الجبرا، کثیر رقمی مساوات اور بنیادی کلیات (Algebra & Polynomials)',
+    titleUr: 'الجبرا، کثیر رقمی مساوات اور بنیادی کلیات',
     keywords: ['algebra', 'الجبرا', 'polynomial', 'factorization', 'identity', 'linear', 'simplify', 'variable'],
     overviewEn: `Algebra is the foundational branch of mathematics dealing with symbols, variables, operational coefficients, and algebraic identities. It models relationships through polynomial expressions and enables the systematic solution of unknown quantities:
 $$(a+b)^2 = a^2 + 2ab + b^2, \\quad a^2 - b^2 = (a-b)(a+b)$$`,
@@ -902,19 +902,19 @@ export function generateCurriculumLesson(options: {
 
   if (matched) {
     if (isUrdu) {
-      return `### 📚 Concept Overview
+      return `### 📚 تصور کا جائزہ
 ${matched.overviewUr}
 
-### 💡 Simple Explanation
+### 💡 سادہ وضاحت
 ${matched.explanationUr}
 
-### 🧠 Step-by-Step Breakdown
+### 🧠 مرحلہ وار تفصیل
 ${matched.breakdownUr}
 
-### 🇵🇰 Real-Life Pakistani Example
+### 🇵🇰 عملی پاکستانی مثال
 ${matched.pakistanExampleUr}
 
-### 🎯 Key Takeaways & Exam Tips
+### 🎯 اہم نکات اور امتحانی مشورے
 ${matched.examTipsUr.map((tip) => `- ${tip}`).join('\n')}`;
     }
 
@@ -958,15 +958,15 @@ ${matched.examTipsEn.map((tip) => `- ${tip}`).join('\n')}`;
   }
 
   if (isUrdu) {
-    return `### 📚 Concept Overview
+    return `### 📚 تصور کا جائزہ
 **${topic}** مضمون **${subject}** (${grade}) کا ایک بنیادی تعلیمی موضوع ہے۔
-اس تصور کا فہم طلبہ کے لیے نصابی امتحانات (FBISE اور صوبائی تعلیمی بورڈز) میں کامیابی اور عملی سائنسی و حسابی اطلاق کے لیے ناگزیر ہے۔
+اس تصور کا فہم طلبہ کے لیے نصابی امتحانات اور عملی سائنسی و حسابی اطلاق کے لیے نہایت اہم ہے۔
 
-### 💡 Simple Explanation
+### 💡 سادہ وضاحت
 سادہ الفاظ میں، **${topic}** اس اصول کی وضاحت کرتا ہے کہ کس طرح مادہ، توانائی، یا ریاضیاتی و سائنسی قواعد باہمی تعامل کرتے ہیں۔
 جب آپ اس کا مشاہدہ کرتے ہیں، تو یہ قدرتی مظاہر اور حسابی سوالات کو مرحلہ وار سمجھنے میں مدد دیتا ہے۔
 
-### 🧠 Step-by-Step Breakdown
+### 🧠 مرحلہ وار تفصیل
 1. **بنیادی تعریف اور شرائط:**
    کسی بھی حسابی یا سائنسی مسئلہ کو حل کرنے کے لیے بنیادی فارمولا اور اس کی معیاری شکل سمجھنا لازمی ہے۔
 2. **ریاضیاتی و سائنسی کلیہ:**
@@ -974,13 +974,13 @@ ${matched.examTipsEn.map((tip) => `- ${tip}`).join('\n')}`;
    ${formulaBlockUr}
 3. **اہم کلیے اور منطقی مراحل:**
    - دیے گئے اعداد و شمار کی درست نشاندہی کریں۔
-   - مروجہ بین الاقوامی اکائیوں (SI Units) میں تبدیلی کریں۔
+   - مروجہ بین الاقوامی اکائیوں میں تبدیلی کریں۔
    - حتمی جواب کو درست علامات اور حل سیٹ کے ساتھ لکھیں۔
 
-### 🇵🇰 Real-Life Pakistani Example
+### 🇵🇰 عملی پاکستانی مثال
 ${exampleUr}
 
-### 🎯 Key Takeaways & Exam Tips
+### 🎯 اہم نکات اور امتحانی مشورے
 - بورڈ امتحانات میں عنوان کی جامع تعریف اور بنیادی سائنسی یا ریاضیاتی فارمولا سب سے پہلے لکھیں۔
 - سوال کے تمام حصوں اور ریاضیاتی مراحل کو صاف ستھری ترتیب میں حل کریں۔
 - جوابی پرچے میں یونٹس اور درست علامات کا اندراج کرنا ہرگز نہ بھولیں۔`;

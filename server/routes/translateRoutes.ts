@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import {
   getGemini,
   callWithCandidateModels,
+  getOrderedCandidateModels,
   getFastModelConfig,
   sendGeminiError,
   safeParseJsonResponse,
@@ -69,21 +70,25 @@ Respond in valid JSON format only:
 
   try {
     const translationResult = await deduplicateRequest(`trans_${cacheKey}`, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
       const response = await callWithCandidateModels(
         'Live Translate',
-        (modelName) =>
-          ai.models.generateContent({
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
             model: modelName,
             contents: prompt,
             config: getFastModelConfig(modelName, {
               responseMimeType: 'application/json',
               temperature: 0.15,
+              abortSignal: signal,
             }),
-          }),
-        14000
+          });
+        },
+        20000
       );
 
-      const parsed = safeParseJsonResponse<any>(response.text);
+      const parsed = safeParseJsonResponse<any>(response, 'Live Translation', usedModel);
 
       if (parsed.translatedText) {
         return {

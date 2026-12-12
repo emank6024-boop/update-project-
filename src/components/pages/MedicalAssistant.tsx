@@ -23,8 +23,9 @@ import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { SmartVisualCard } from '../SmartVisualCard';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
-import { Bdi } from '../../utils/bidi';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 
 interface MedicalAssistantProps {
   selectedLanguage: LanguageCode;
@@ -37,13 +38,14 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
   const [activeTab, setActiveTab] = useState<MedicalTab>('ask');
   const [query, setQuery] = useState('');
   const [reportType, setReportType] = useState('CBC / Blood Report');
-  const [uploadedFileData, setUploadedFileData] = useState<string | null>(null);
-  const [uploadedMimeType, setUploadedMimeType] = useState<string>('image/jpeg');
-  const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [uploadedItems, setUploadedItems] = useState<UploadedMediaItem[]>([]);
+  const activeUpload = uploadedItems[0] || null;
+  const uploadedFileData = activeUpload?.dataBase64 || null;
+  const uploadedMimeType = activeUpload?.mimeType || 'image/jpeg';
+  const uploadedFileName = activeUpload?.name || '';
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const tabs: Array<{ id: MedicalTab; label: string; icon: React.ComponentType<any> }> = [
     { id: 'ask', label: t('medical.tabAsk', 'Health Q&A'), icon: HeartPulse },
@@ -52,34 +54,6 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
     { id: 'medicine', label: t('medical.tabMedicine', 'Medicine Guide'), icon: Pill },
     { id: 'preventive', label: t('medical.tabPreventive', 'Preventive Care'), icon: ShieldCheck },
   ];
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError(null);
-
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (!allowedTypes.includes(file.type) && !file.type.startsWith('image/')) {
-      setError(t('medical.invalidFile', 'Please upload a clear PNG, JPG, WebP image or PDF report.'));
-      e.target.value = '';
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setError(t('medical.fileTooLarge', 'File size must be under 10 MB.'));
-      e.target.value = '';
-      return;
-    }
-
-    setUploadedFileName(file.name);
-    setUploadedMimeType(file.type || 'image/jpeg');
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      setUploadedFileData(String(reader.result || ''));
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
 
   const handleSubmit = useCallback(
     async (textOverride?: string) => {
@@ -137,16 +111,17 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
           };
         }
 
-        const res = await fetch(endpoint, {
+        const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(body),
         });
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.message || data.error || t('common.error', 'Medical inquiry failed.'));
-        }
+        const data = await parseApiJsonOrThrow(
+          res,
+          endpoint,
+          t('common.error', 'Medical inquiry failed.')
+        );
         setResult(data);
         Telemetry.trackEvent('medical_query', {
           feature: 'medical-assistant',
@@ -318,60 +293,37 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
       {/* Input Panel */}
       <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">
         {activeTab === 'report' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                {t('medical.reportCategory', 'Document Type:')}
-              </span>
-              <select
-                value={reportType}
-                onChange={(e) => setReportType(e.target.value)}
-                className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)]"
-              >
-                <option value="CBC / Blood Report">{t('medical.repCBC', 'CBC / Blood Lab Report')}</option>
-                <option value="LFT / Renal / Sugar Report">{t('medical.repLFT', 'LFTs / Kidney / Diabetes Report')}</option>
-                <option value="Ultrasound / Imaging Report">{t('medical.repUltrasound', 'Ultrasound / X-Ray Report')}</option>
-                <option value="Doctor Prescription">{t('medical.repRx', 'Doctor Prescription / Slip')}</option>
-              </select>
+          <div className="space-y-3 pb-2 border-b border-[var(--border)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                  {t('medical.reportCategory', 'Document Type:')}
+                </span>
+                <select
+                  value={reportType}
+                  onChange={(e) => setReportType(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)]"
+                >
+                  <option value="CBC / Blood Report">{t('medical.repCBC', 'CBC / Blood Lab Report')}</option>
+                  <option value="LFT / Renal / Sugar Report">{t('medical.repLFT', 'LFTs / Kidney / Diabetes Report')}</option>
+                  <option value="Ultrasound / Imaging Report">{t('medical.repUltrasound', 'Ultrasound / X-Ray Report')}</option>
+                  <option value="Doctor Prescription">{t('medical.repRx', 'Doctor Prescription / Slip')}</option>
+                </select>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,application/pdf"
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-3 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                <span>{t('medical.uploadReport', 'Upload Report Image / PDF')}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'report' && uploadedFileData && (
-          <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 min-w-0">
-              <FileText className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-              <Bdi dir="ltr" className="font-semibold text-[var(--text-primary)] truncate">{uploadedFileName}</Bdi>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setUploadedFileData(null);
-                setUploadedFileName('');
-              }}
-              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
-              aria-label={t('medical.removeReportAria', 'Remove uploaded report')}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <MediaAttachmentZone
+              mode="image-or-pdf"
+              items={uploadedItems}
+              onAddItems={(items) => setUploadedItems(items.slice(0, 1))}
+              onRemoveItem={() => setUploadedItems([])}
+              multiple={false}
+              compact={true}
+              title={t('medical.uploadReport', 'Upload Report Image / PDF')}
+              hint={t('media.hintDoc10MB', 'Supports JPG, PNG, WebP, PDF up to 10 MB')}
+              error={null}
+              onError={setError}
+            />
           </div>
         )}
 

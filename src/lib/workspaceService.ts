@@ -4,6 +4,8 @@
  * to the Express persistence API (/api/workspace/*) with guest localStorage fallback.
  */
 
+import { apiFetch, parseApiJsonOrThrow, parseJsonSafely } from './apiClient';
+
 export interface WorkspaceNote {
   id: string;
   userId?: string;
@@ -191,13 +193,13 @@ export const workspaceService = {
       return local;
     }
     try {
-      const res = await fetch('/api/workspace/state', {
+      const res = await apiFetch('/api/workspace/state', {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
         return local;
       }
-      const data = await res.json();
+      const data = await parseJsonSafely<any>(res, '/api/workspace/state');
       const serverState: WorkspaceState = {
         notes: Array.isArray(data.notes) ? data.notes : [],
         studyPlans: Array.isArray(data.studyPlans) ? data.studyPlans : [],
@@ -222,13 +224,13 @@ export const workspaceService = {
     const token = getStoredAuthToken();
 
     if (token) {
-      const res = await fetch('/api/workspace/notes', {
+      const res = await apiFetch('/api/workspace/notes', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(input),
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafely<any>(res, '/api/workspace/notes');
         if (data.note) {
           const local = loadLocalWorkspace(userId);
           const filtered = local.notes.filter((n) => n.id !== data.note.id);
@@ -236,8 +238,8 @@ export const workspaceService = {
           return data.note;
         }
       } else if (res.status === 400) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Invalid note input.');
+        const err = await parseJsonSafely<any>(res, '/api/workspace/notes').catch(() => ({}));
+        throw new Error(err.error || err.message || 'Invalid note input.');
       }
     }
 
@@ -262,7 +264,7 @@ export const workspaceService = {
   async deleteNote(id: string, userId?: string): Promise<void> {
     const token = getStoredAuthToken();
     if (token) {
-      await fetch(`/api/workspace/notes/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/workspace/notes/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
@@ -289,13 +291,13 @@ export const workspaceService = {
     const token = getStoredAuthToken();
 
     if (token) {
-      const res = await fetch('/api/workspace/study-plans', {
+      const res = await apiFetch('/api/workspace/study-plans', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(input),
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafely<any>(res, '/api/workspace/study-plans');
         if (data.plan) {
           const local = loadLocalWorkspace(userId);
           const filtered = local.studyPlans.filter((p) => p.id !== data.plan.id);
@@ -327,7 +329,7 @@ export const workspaceService = {
   async deleteStudyPlan(id: string, userId?: string): Promise<void> {
     const token = getStoredAuthToken();
     if (token) {
-      await fetch(`/api/workspace/study-plans/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/workspace/study-plans/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
@@ -355,13 +357,13 @@ export const workspaceService = {
 
     if (token) {
       try {
-        const res = await fetch('/api/workspace/quiz-results', {
+        const res = await apiFetch('/api/workspace/quiz-results', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(input),
         });
         if (res.ok) {
-          const data = await res.json();
+          const data = await parseJsonSafely<any>(res, '/api/workspace/quiz-results');
           if (data.result) {
             const local = loadLocalWorkspace(userId);
             saveLocalWorkspace(
@@ -408,13 +410,13 @@ export const workspaceService = {
     const token = getStoredAuthToken();
     if (token) {
       try {
-        const res = await fetch('/api/workspace/conversations', {
+        const res = await apiFetch('/api/workspace/conversations', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(input),
         });
         if (res.ok) {
-          const data = await res.json();
+          const data = await parseJsonSafely<any>(res, '/api/workspace/conversations');
           if (data.conversation) {
             const local = loadLocalWorkspace(userId);
             const filtered = local.conversations.filter((c) => c.id !== data.conversation.id);
@@ -456,7 +458,7 @@ export const workspaceService = {
     if (!trimmed) return;
     const token = getStoredAuthToken();
     if (token) {
-      await fetch(`/api/workspace/conversations/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/workspace/conversations/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: getAuthHeaders(),
         body: JSON.stringify({ title: trimmed }),
@@ -477,7 +479,7 @@ export const workspaceService = {
   async deleteConversation(id: string, userId?: string): Promise<void> {
     const token = getStoredAuthToken();
     if (token) {
-      await fetch(`/api/workspace/conversations/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/workspace/conversations/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
@@ -503,13 +505,13 @@ export const workspaceService = {
   ): Promise<WorkspaceImageItem> {
     const token = getStoredAuthToken();
     if (token) {
-      const res = await fetch('/api/workspace/images', {
+      const res = await apiFetch('/api/workspace/images', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(input),
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafely<any>(res, '/api/workspace/images');
         if (data.image) {
           const local = loadLocalWorkspace(userId);
           saveLocalWorkspace(
@@ -540,7 +542,7 @@ export const workspaceService = {
   async deleteImageItem(id: string, userId?: string): Promise<void> {
     const token = getStoredAuthToken();
     if (token) {
-      await fetch(`/api/workspace/images/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/workspace/images/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
@@ -568,15 +570,12 @@ export const workspaceService = {
   ): Promise<WorkspaceLibraryItem> {
     const token = getStoredAuthToken();
     if (token) {
-      const res = await fetch('/api/workspace/library', {
+      const res = await apiFetch('/api/workspace/library', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(input),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to save library item.');
-      }
+      const data = await parseApiJsonOrThrow<any>(res, '/api/workspace/library', 'Failed to save library item.');
       if (data.item) {
         const local = loadLocalWorkspace(userId);
         const filtered = (local.libraryItems || []).filter((i) => i.id !== data.item.id);
@@ -611,14 +610,14 @@ export const workspaceService = {
     if (!trimmed) return;
     const token = getStoredAuthToken();
     if (token) {
-      const res = await fetch(`/api/workspace/library/${encodeURIComponent(id)}`, {
+      const res = await apiFetch(`/api/workspace/library/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: getAuthHeaders(),
         body: JSON.stringify({ title: trimmed }),
       });
       if (!res.ok && res.status !== 404) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Failed to rename item.');
+        const data = await parseJsonSafely<any>(res, '/api/workspace/library').catch(() => ({}));
+        throw new Error(data.error || data.message || 'Failed to rename item.');
       }
     }
     const local = loadLocalWorkspace(userId);
@@ -636,7 +635,7 @@ export const workspaceService = {
   async deleteLibraryItem(id: string, userId?: string): Promise<void> {
     const token = getStoredAuthToken();
     if (token) {
-      await fetch(`/api/workspace/library/${encodeURIComponent(id)}`, {
+      await apiFetch(`/api/workspace/library/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => {});
@@ -653,13 +652,14 @@ export const workspaceService = {
     if (!token) {
       throw new Error('Authentication required for faculty resources.');
     }
-    const res = await fetch('/api/workspace/faculty-resources', {
+    const res = await apiFetch('/api/workspace/faculty-resources', {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || 'Failed to load faculty resources.');
-    }
+    const data = await parseApiJsonOrThrow<any>(
+      res,
+      '/api/workspace/faculty-resources',
+      'Failed to load faculty resources.'
+    );
     return Array.isArray(data.resources) ? data.resources : [];
   },
 
@@ -675,15 +675,16 @@ export const workspaceService = {
     if (!token) {
       throw new Error('Authentication required to save faculty resources.');
     }
-    const res = await fetch('/api/workspace/faculty-resources', {
+    const res = await apiFetch('/api/workspace/faculty-resources', {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(input),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.error || 'Failed to save faculty resource.');
-    }
+    const data = await parseApiJsonOrThrow<any>(
+      res,
+      '/api/workspace/faculty-resources',
+      'Failed to save faculty resource.'
+    );
     return data.resource;
   },
 
@@ -692,13 +693,13 @@ export const workspaceService = {
     if (!token) {
       throw new Error('Authentication required to delete faculty resources.');
     }
-    const res = await fetch(`/api/workspace/faculty-resources/${encodeURIComponent(id)}`, {
+    const res = await apiFetch(`/api/workspace/faculty-resources/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || 'Failed to delete faculty resource.');
+      const data = await parseJsonSafely<any>(res, '/api/workspace/faculty-resources').catch(() => ({}));
+      throw new Error(data.error || data.message || 'Failed to delete faculty resource.');
     }
   },
 };

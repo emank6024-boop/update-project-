@@ -12,16 +12,80 @@ import {
   sendGeminiError,
   safeParseJsonResponse,
   getFastModelConfig,
+  extractStreamChunk,
+  extractGeminiTextOrThrow,
+  buildEmptyResponseError,
+  logGeminiDiagnostic,
   ServerLRUCache,
   deduplicateRequest,
 } from '../geminiService.js';
 import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
 import { requireAuth, requireRole, AuthenticatedRequest } from '../firebaseAuth.js';
+import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
+import { extractPdfFromBase64 } from '../utils/pdfExtractor.js';
 
 export const teacherRouter = Router();
 
 const teacherTextCache = new ServerLRUCache<string>(300, 30 * 60 * 1000);
 const teacherJsonCache = new ServerLRUCache<any>(200, 30 * 60 * 1000);
+
+interface TeacherAttachment {
+  name?: string;
+  type?: string;
+  mimeType?: string;
+  dataBase64?: string;
+  textContent?: string;
+}
+
+async function buildTeacherPromptContents(
+  promptText: string,
+  rawAttachments: unknown
+): Promise<{ ok: true; contents: any; hasAttachments: boolean } | { ok: false; error: string }> {
+  const list: TeacherAttachment[] = Array.isArray(rawAttachments) ? rawAttachments.slice(0, 4) : [];
+  if (list.length === 0) {
+    return { ok: true, contents: promptText, hasAttachments: false };
+  }
+
+  const parts: any[] = [];
+  for (const att of list) {
+    if (!att) continue;
+    if (att.textContent && typeof att.textContent === 'string' && att.textContent.trim()) {
+      parts.push({
+        text: `[Attached Worksheet / Study Material: ${att.name || 'Document'}]\n"""\n${att.textContent.slice(0, 25000)}\n"""`,
+      });
+    } else if (att.dataBase64 && typeof att.dataBase64 === 'string') {
+      const checked = validateBase64Payload(
+        att.dataBase64,
+        att.mimeType || (att.type === 'image' ? 'image/jpeg' : 'application/pdf'),
+        ALLOWED_DOCUMENT_MIMES
+      );
+      if (!checked.ok) {
+        return { ok: false, error: checked.error };
+      }
+      parts.push({
+        inlineData: {
+          mimeType: checked.mimeType,
+          data: checked.cleanBase64,
+        },
+      });
+      if (checked.mimeType === 'application/pdf') {
+        const pdfExtracted = await extractPdfFromBase64(checked.cleanBase64);
+        if (pdfExtracted.text) {
+          parts.push({
+            text: `[Extracted PDF Text (${pdfExtracted.pageCount} pages) from ${att.name || 'worksheet.pdf'}]\n"""\n${pdfExtracted.text.slice(0, 25000)}\n"""`,
+          });
+        }
+      }
+    }
+  }
+
+  if (parts.length === 0) {
+    return { ok: true, contents: promptText, hasAttachments: false };
+  }
+
+  parts.push({ text: promptText });
+  return { ok: true, contents: [{ role: 'user', parts }], hasAttachments: true };
+}
 
 // Helper for Educational Language Prompting
 export function getEducationLanguageInstruction(lang?: string): string {
@@ -29,7 +93,7 @@ export function getEducationLanguageInstruction(lang?: string): string {
   const langName = getLanguageName(lang || 'ur');
   return `${baseDirective}
 ADDITIONAL EDUCATIONAL INSTRUCTION:
-Provide pedagogical, structured explanations in ${langName} with key academic/technical terminology included in parentheses where helpful for Pakistani board/curriculum students (FBISE, Punjab, Sindh, KPK, Balochistan). Ensure the entire lesson is delivered in ${langName}.
+Deliver the entire educational response, headings, definitions, examples, and exam tips strictly in ${langName}. Do NOT mix English and Urdu together or add parenthetical English terms inside non-English text (keep only standard KaTeX formulas, SI unit symbols, chemical symbols, or programming code where appropriate).
 
 MATHEMATICAL AND SCIENTIFIC FORMULA DIRECTIVE:
 All mathematical formulas, equations, fractions, square roots, powers, and chemical equations MUST be properly formatted with LaTeX math delimiters so they render via KaTeX:
@@ -136,16 +200,16 @@ async function handleTeacherTextGeneration(
   res: Response,
   options: {
     actionName: string;
-    cacheKey: string;
+    cacheKey: string | null;
     systemInstruction: string;
-    prompt: string;
+    prompt: any;
     responseField: string;
     stream?: boolean;
   }
 ) {
   const { actionName, cacheKey, systemInstruction, prompt, responseField, stream = false } = options;
 
-  const cached = teacherTextCache.get(cacheKey);
+  const cached = cacheKey ? teacherTextCache.get(cacheKey) : null;
   if (cached) {
     if (stream) {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -190,125 +254,262 @@ async function handleTeacherTextGeneration(
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
+    const streamAbortController = new AbortController();
+    let clientDisconnected = false;
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+        streamAbortController.abort();
+      }
+    };
+    res.on('close', onClientClose);
+
     const candidateModels = getOrderedCandidateModels();
     let streamedSuccessfully = false;
     let accumulatedText = '';
     let lastError: any = null;
+    let lastModelTried = candidateModels[0] || 'gemini-4-hydrogen';
+    let lastFinishReason: string | undefined;
+    let lastPromptBlockReason: string | undefined;
+    let lastCandidateCount = 0;
 
-    for (const modelName of candidateModels) {
-      try {
-        const streamResp = await callGeminiWithTimeout(
-          ai.models.generateContentStream({
+    try {
+      for (const modelName of candidateModels) {
+        if (clientDisconnected) break;
+        lastModelTried = modelName;
+        lastFinishReason = undefined;
+        lastPromptBlockReason = undefined;
+        lastCandidateCount = 0;
+
+        try {
+          logGeminiDiagnostic('teacher_stream_started', { action: actionName, model: modelName });
+          const streamResp = await callGeminiWithTimeout(
+            (signal) =>
+              ai.models.generateContentStream({
+                model: modelName,
+                contents: prompt,
+                config: getFastModelConfig(modelName, {
+                  systemInstruction,
+                  temperature: 0.35,
+                  abortSignal: signal,
+                }),
+              }),
+            35000,
+            streamAbortController.signal
+          );
+
+          await callGeminiWithTimeout(
+            async () => {
+              for await (const chunk of streamResp) {
+                if (clientDisconnected) break;
+                const parsedChunk = extractStreamChunk(chunk);
+                if (parsedChunk.candidateCount > 0) {
+                  lastCandidateCount = Math.max(lastCandidateCount, parsedChunk.candidateCount);
+                }
+                if (parsedChunk.finishReason) {
+                  lastFinishReason = parsedChunk.finishReason;
+                }
+                if (parsedChunk.promptBlockReason) {
+                  lastPromptBlockReason = parsedChunk.promptBlockReason;
+                }
+                if (parsedChunk.text) {
+                  streamedSuccessfully = true;
+                  accumulatedText += parsedChunk.text;
+                  res.write(`data: ${JSON.stringify({ chunk: parsedChunk.text })}\n\n`);
+                }
+              }
+            },
+            35000,
+            streamAbortController.signal
+          );
+
+          if (clientDisconnected) return;
+
+          if (streamedSuccessfully && accumulatedText.trim()) {
+            logGeminiDiagnostic('teacher_stream_completed', {
+              action: actionName,
+              model: modelName,
+              candidateCount: lastCandidateCount || 1,
+              finishReason: lastFinishReason || 'STOP',
+              extractedLength: accumulatedText.length,
+              status: 'ok',
+            });
+            markWorkingModel(modelName);
+            if (cacheKey) {
+              teacherTextCache.set(cacheKey, accumulatedText);
+            }
+            res.write(
+              `data: ${JSON.stringify({
+                done: true,
+                [responseField]: accumulatedText,
+                answer: accumulatedText,
+                explanation: accumulatedText,
+              })}\n\n`
+            );
+            return res.end();
+          }
+
+          lastError = buildEmptyResponseError(
+            {
+              candidateCount: lastCandidateCount,
+              finishReason: lastFinishReason,
+              promptBlockReason: lastPromptBlockReason,
+            },
+            actionName,
+            modelName
+          );
+          logGeminiDiagnostic('teacher_stream_empty', {
+            action: actionName,
             model: modelName,
-            contents: prompt,
-            config: getFastModelConfig(modelName, {
-              systemInstruction,
-              temperature: 0.35,
-            }),
-          }),
-          20000
-        );
-
-        for await (const chunk of streamResp) {
-          const chunkText =
-            chunk.text ||
-            chunk?.candidates?.[0]?.content?.parts
-              ?.map((p: any) => p.text)
-              .filter(Boolean)
-              .join('') ||
-            '';
-          if (chunkText) {
-            streamedSuccessfully = true;
-            accumulatedText += chunkText;
-            res.write(`data: ${JSON.stringify({ chunk: chunkText })}\n\n`);
+            candidateCount: lastCandidateCount,
+            finishReason: lastFinishReason || 'none',
+            promptBlockReason: lastPromptBlockReason || 'none',
+          });
+          if (lastError.code === 'SAFETY_FILTERED') {
+            break;
+          }
+        } catch (err: any) {
+          if (clientDisconnected) return;
+          lastError = err;
+          if (isQuotaExhaustedError(err)) {
+            markModelRateLimited(modelName);
+          }
+          if (streamedSuccessfully && accumulatedText.trim()) {
+            const classified = classifyGeminiError(err, actionName);
+            res.write(
+              `data: ${JSON.stringify({
+                partial: true,
+                done: true,
+                [responseField]: accumulatedText,
+                answer: accumulatedText,
+                explanation: accumulatedText,
+                error: classified.message,
+                errorCode: classified.code,
+                message: classified.message,
+              })}\n\n`
+            );
+            return res.end();
+          }
+          if (isAuthOrKeyError(err) || err?.code === 'SAFETY_FILTERED') {
+            break;
           }
         }
+      }
 
-        if (streamedSuccessfully && accumulatedText.trim()) {
-          markWorkingModel(modelName);
-          teacherTextCache.set(cacheKey, accumulatedText);
+      if (clientDisconnected) return;
+
+      // Non-streaming fallback if streaming produced no text and failure is not auth/safety
+      if (
+        !streamedSuccessfully &&
+        !isAuthOrKeyError(lastError) &&
+        lastError?.code !== 'SAFETY_FILTERED'
+      ) {
+        try {
+          logGeminiDiagnostic('teacher_nonstream_fallback_started', {
+            action: actionName,
+            previousError: lastError?.code || 'stream_failed',
+          });
+          let fallbackModel = lastModelTried;
+          const fallbackResp = await callWithCandidateModels(
+            `${actionName} Fallback`,
+            (modelName, signal) => {
+              fallbackModel = modelName;
+              return ai.models.generateContent({
+                model: modelName,
+                contents: prompt,
+                config: getFastModelConfig(modelName, {
+                  systemInstruction,
+                  temperature: 0.35,
+                  abortSignal: signal,
+                }),
+              });
+            },
+            35000,
+            streamAbortController.signal
+          );
+          const fallbackText = extractGeminiTextOrThrow(
+            fallbackResp,
+            `${actionName} Fallback`,
+            fallbackModel
+          );
+          if (cacheKey) {
+            teacherTextCache.set(cacheKey, fallbackText);
+          }
           res.write(
             `data: ${JSON.stringify({
+              chunk: fallbackText,
               done: true,
-              [responseField]: accumulatedText,
-              answer: accumulatedText,
-              explanation: accumulatedText,
+              [responseField]: fallbackText,
+              answer: fallbackText,
+              explanation: fallbackText,
+              fallbackMode: 'non-streaming',
             })}\n\n`
           );
           return res.end();
-        }
-      } catch (err: any) {
-        lastError = err;
-        if (isQuotaExhaustedError(err)) {
-          markModelRateLimited(modelName);
-        }
-        if (streamedSuccessfully && accumulatedText.trim()) {
-          res.write(
-            `data: ${JSON.stringify({
-              done: true,
-              [responseField]: accumulatedText,
-              answer: accumulatedText,
-              explanation: accumulatedText,
-            })}\n\n`
-          );
-          return res.end();
-        }
-        if (isAuthOrKeyError(err)) {
-          break;
+        } catch (fallbackErr: any) {
+          if (clientDisconnected) return;
+          lastError = fallbackErr;
         }
       }
-    }
 
-    const classified = classifyGeminiError(lastError, actionName);
-    res.write(
-      `data: ${JSON.stringify({
-        error: classified.message,
-        errorCode: classified.code,
-        message: classified.message,
-        done: true,
-      })}\n\n`
-    );
-    return res.end();
+      const classified = classifyGeminiError(
+        lastError || buildEmptyResponseError({ candidateCount: 0 }, actionName, lastModelTried),
+        actionName
+      );
+      logGeminiDiagnostic('teacher_stream_error', {
+        action: actionName,
+        httpStatus: classified.status,
+        code: classified.code,
+        category: classified.failureCategory,
+      });
+      res.write(
+        `data: ${JSON.stringify({
+          error: classified.message,
+          errorCode: classified.code,
+          failureCategory: classified.failureCategory,
+          message: classified.message,
+          done: true,
+        })}\n\n`
+      );
+      return res.end();
+    } finally {
+      res.off('close', onClientClose);
+    }
   }
 
   try {
-    const generatedText = await deduplicateRequest(`inflight_${cacheKey}`, async () => {
+    const dedupeKey = cacheKey
+      ? `inflight_${cacheKey}`
+      : `inflight_teacher_${Date.now()}_${Math.random()}`;
+    const generatedText = await deduplicateRequest(dedupeKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
       const response = await callWithCandidateModels(
         actionName,
-        (modelName) =>
-          ai.models.generateContent({
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
             model: modelName,
             contents: prompt,
             config: getFastModelConfig(modelName, {
               systemInstruction,
               temperature: 0.35,
+              abortSignal: signal,
             }),
-          }),
-        16000
+          });
+        },
+        25000
       );
-      return (
-        response.text ||
-        response?.candidates?.[0]?.content?.parts
-          ?.map((p: any) => p.text)
-          .filter(Boolean)
-          .join('\n') ||
-        ''
-      );
+      return extractGeminiTextOrThrow(response, actionName, usedModel);
     });
 
-    if (generatedText) {
+    if (cacheKey) {
       teacherTextCache.set(cacheKey, generatedText);
-      return res.json({
-        [responseField]: generatedText,
-        answer: generatedText,
-        explanation: generatedText,
-        solution: generatedText,
-      });
     }
-    return res.status(502).json({
-      error: 'EMPTY_RESPONSE',
-      code: 'EMPTY_RESPONSE',
-      message: 'AI Tutor returned an empty response. Please try again.',
+    return res.json({
+      [responseField]: generatedText,
+      answer: generatedText,
+      explanation: generatedText,
+      solution: generatedText,
     });
   } catch (err: any) {
     console.error(`${actionName} error:`, err?.message || err);
@@ -316,7 +517,7 @@ async function handleTeacherTextGeneration(
   }
 }
 
-// 1. AI Teacher: Ask Teacher / Interactive Lesson (any educational question or topic)
+// 1. AI Teacher: Ask Teacher / Interactive Lesson (any educational question, topic, or worksheet upload)
 teacherRouter.post('/api/teacher/ask', async (req: Request, res: Response) => {
   const rawQuestion = req.body.question || req.body.query || req.body.topic || '';
   const question = typeof rawQuestion === 'string' ? rawQuestion.trim() : '';
@@ -325,12 +526,15 @@ teacherRouter.post('/api/teacher/ask', async (req: Request, res: Response) => {
   const difficulty = req.body.difficulty || 'Intermediate';
   const language = req.body.language || 'ur';
   const stream = Boolean(req.body.stream);
+  const rawAttachments = req.body.attachments;
+  const hasRawAttachments = Array.isArray(rawAttachments) && rawAttachments.length > 0;
 
-  if (!question) {
-    return res.status(400).json({ error: 'Question or topic is required.' });
+  if (!question && !hasRawAttachments) {
+    return res.status(400).json({ error: 'Question, topic, or worksheet attachment is required.' });
   }
 
   const visualInfo = getSubjectVisual(subject);
+  const langName = getLanguageName(language);
 
   const systemInstruction = `You are the PakLingo AI Teacher, an elite academic educator for Pakistani students following FBISE and Provincial Board syllabi (Punjab, Sindh, KPK, Balochistan).
 
@@ -338,14 +542,16 @@ CRITICAL CONSTRAINTS:
 1. STRICT SUBJECT & LEVEL FOCUS:
    - You are teaching: "${subject}" at Academic Level: "${grade}", Difficulty: "${difficulty}".
    - Keep examples, definitions, depth, and explanations focused on "${subject}" and calibrated for ${difficulty} learners.
+   - If the student uploaded a worksheet image or PDF notes, carefully read every question, diagram, equation, or passage inside the uploaded file and teach/solve it clearly.
 
 2. STRUCTURED VISUAL LESSON LAYOUT:
-   Format the lesson to be clear, visual, well-organized, and easy to read and listen to using these Markdown section headings:
-   - \`### 📚 Concept Overview\` — Direct, crystal-clear definition and foundational explanation
-   - \`### 💡 Simple Explanation\` — Explain the concept in plain, everyday words
-   - \`### 🧠 Step-by-Step Breakdown\` — Numbered steps, formulas, or core mechanics
-   - \`### ${visualInfo.icon} Real-Life Pakistani Example\` — Relatable example for students
-   - \`### 🎯 Key Takeaways & Exam Tips\` — 3 to 4 concise bullet points for board exams (FBISE / BISE)
+   Format the lesson to be clear, visual, well-organized, and easy to read and listen to using structured Markdown section headings written ENTIRELY in ${langName}.
+   Include these 5 logical sections (translate every heading into ${langName}):
+   - Concept Overview
+   - Simple Explanation
+   - Step-by-Step Breakdown
+   - Real-Life Pakistani Example (${visualInfo.icon})
+   - Key Takeaways & Exam Tips (3 to 4 concise bullet points)
    ${visualInfo.isCS ? '- For programming topics, include a clean fenced code block with brief line explanations.' : ''}
 
 3. CLEAN FORMATTING:
@@ -353,20 +559,27 @@ CRITICAL CONSTRAINTS:
 ${MATH_AND_SCIENCE_FORMATTING_RULE}
 ${getEducationLanguageInstruction(language)}`;
 
-  const prompt = `SUBJECT: ${subject}
+  const promptText = `SUBJECT: ${subject}
 ACADEMIC LEVEL: ${grade}
 DIFFICULTY: ${difficulty}
-TOPIC / QUESTION: "${question}"
+TOPIC / QUESTION: "${question || 'Analyze and solve the attached worksheet or study document step-by-step.'}"
 
-Teach this lesson clearly in ${getLanguageName(language)}.`;
+Teach this lesson clearly strictly in ${langName}.`;
 
-  const cacheKey = `teacher_ask_${language}_${subject}_${grade}_${difficulty}_${question.toLowerCase()}`;
+  const built = await buildTeacherPromptContents(promptText, rawAttachments);
+  if ('error' in built) {
+    return res.status(400).json({ error: built.error });
+  }
+
+  const cacheKey = built.hasAttachments
+    ? null
+    : `teacher_ask_${language}_${subject}_${grade}_${difficulty}_${question.toLowerCase()}`;
 
   return handleTeacherTextGeneration(req, res, {
     actionName: 'Teacher Ask Question',
     cacheKey,
     systemInstruction,
-    prompt,
+    prompt: built.contents,
     responseField: 'answer',
     stream,
   });
@@ -381,31 +594,36 @@ teacherRouter.post('/api/teacher/explain', async (req: Request, res: Response) =
   const difficulty = req.body.difficulty || 'Intermediate';
   const language = req.body.language || 'ur';
   const stream = Boolean(req.body.stream);
+  const rawAttachments = req.body.attachments;
+  const hasRawAttachments = Array.isArray(rawAttachments) && rawAttachments.length > 0;
 
-  if (!topic) {
-    return res.status(400).json({ error: 'Topic is required.' });
+  if (!topic && !hasRawAttachments) {
+    return res.status(400).json({ error: 'Topic or attachment is required.' });
   }
 
+  const langName = getLanguageName(language);
   const systemInstruction = `You are the PakLingo AI Teacher for Pakistani students.
-Explain the requested topic in an encouraging, clear, and pedagogically structured manner tailored to Pakistani curriculum standards (Matric, FSc, Middle, O/A Levels).
-Structure your lesson with:
-- \`### 📚 Fundamental Concept\`
-- \`### 💡 Real-Life Example\`
-- \`### 📝 Key Rules, Formulas & Steps\`
-- \`### ⚠️ Common Board Exam Mistakes to Avoid\`
-- \`### ✅ Quick Revision Checklist\`
+Explain the requested topic (or attached worksheet/notes) in an encouraging, clear, and pedagogically structured manner tailored to Pakistani curriculum standards.
+Write ALL section headings strictly in ${langName}: Fundamental Concept, Real-Life Example, Key Rules/Formulas & Steps, Common Exam Mistakes to Avoid, and Quick Revision Checklist.
 
 ${MATH_AND_SCIENCE_FORMATTING_RULE}
 ${getEducationLanguageInstruction(language)}`;
 
-  const prompt = `Subject: ${subject}\nGrade Level: ${grade}\nDifficulty: ${difficulty}\nTopic: ${topic}`;
-  const cacheKey = `teacher_explain_${language}_${subject}_${grade}_${difficulty}_${topic.toLowerCase()}`;
+  const promptText = `Subject: ${subject}\nGrade Level: ${grade}\nDifficulty: ${difficulty}\nTopic: ${topic || 'Explain all concepts in the attached study material.'}`;
+  const built = await buildTeacherPromptContents(promptText, rawAttachments);
+  if ('error' in built) {
+    return res.status(400).json({ error: built.error });
+  }
+
+  const cacheKey = built.hasAttachments
+    ? null
+    : `teacher_explain_${language}_${subject}_${grade}_${difficulty}_${topic.toLowerCase()}`;
 
   return handleTeacherTextGeneration(req, res, {
     actionName: 'Teacher Explanation',
     cacheKey,
     systemInstruction,
-    prompt,
+    prompt: built.contents,
     responseField: 'explanation',
     stream,
   });
@@ -419,24 +637,33 @@ teacherRouter.post('/api/teacher/summarize', async (req: Request, res: Response)
   const grade = req.body.grade || req.body.gradeLevel || 'Matric';
   const language = req.body.targetLanguage || req.body.language || 'ur';
   const stream = Boolean(req.body.stream);
+  const rawAttachments = req.body.attachments;
+  const hasRawAttachments = Array.isArray(rawAttachments) && rawAttachments.length > 0;
 
-  if (!text) {
-    return res.status(400).json({ error: 'Text or topic to summarize is required.' });
+  if (!text && !hasRawAttachments) {
+    return res.status(400).json({ error: 'Text, topic, or document attachment to summarize is required.' });
   }
 
   const systemInstruction = `You are the PakLingo Study Notes Summarizer.
-Summarize the provided educational topic or text into clear, high-yield study notes and bullet points.
+Summarize the provided educational topic, text, or uploaded document into clear, high-yield study notes and bullet points.
 Highlight core definitions, key facts, essential formulas, and exam takeaways.
 ${getEducationLanguageInstruction(language)}`;
 
-  const prompt = `Subject: ${subject}\nGrade Level: ${grade}\n\nTopic / Text to Summarize:\n"""\n${text}\n"""\n\nProvide structured study notes and summary points.`;
-  const cacheKey = `teacher_sum_${language}_${subject}_${grade}_${text.slice(0, 200).toLowerCase()}`;
+  const promptText = `Subject: ${subject}\nGrade Level: ${grade}\n\nTopic / Text to Summarize:\n"""\n${text || 'Summarize the attached study notes / document.'}\n"""\n\nProvide structured study notes and summary points.`;
+  const built = await buildTeacherPromptContents(promptText, rawAttachments);
+  if ('error' in built) {
+    return res.status(400).json({ error: built.error });
+  }
+
+  const cacheKey = built.hasAttachments
+    ? null
+    : `teacher_sum_${language}_${subject}_${grade}_${text.slice(0, 200).toLowerCase()}`;
 
   return handleTeacherTextGeneration(req, res, {
     actionName: 'Teacher Summarize',
     cacheKey,
     systemInstruction,
-    prompt,
+    prompt: built.contents,
     responseField: 'summary',
     stream,
   });
@@ -499,22 +726,26 @@ Generate ${count} multiple-choice question(s) at ${difficulty} level in ${getLan
 
   try {
     const payload = await deduplicateRequest(`inflight_${cacheKey}`, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
       const response = await callWithCandidateModels(
         'Teacher Generate Quiz',
-        (modelName) =>
-          ai.models.generateContent({
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
             model: modelName,
             contents: prompt,
             config: getFastModelConfig(modelName, {
               systemInstruction,
               responseMimeType: 'application/json',
               temperature: 0.3,
+              abortSignal: signal,
             }),
-          }),
-        16000
+          });
+        },
+        20000
       );
 
-      const parsed = safeParseJsonResponse<any>(response.text);
+      const parsed = safeParseJsonResponse<any>(response, 'Teacher Quiz Generation', usedModel);
 
       if (parsed && Array.isArray(parsed.quizzes) && parsed.quizzes.length > 0) {
         const first = parsed.quizzes[0];
@@ -598,22 +829,26 @@ ${sourceText ? `Provided Text:\n"""\n${sourceText}\n"""\n` : ''}Number of Flashc
 
   try {
     const payload = await deduplicateRequest(`inflight_${cacheKey}`, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
       const response = await callWithCandidateModels(
         'Teacher Generate Flashcards',
-        (modelName) =>
-          ai.models.generateContent({
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
             model: modelName,
             contents: prompt,
             config: getFastModelConfig(modelName, {
               systemInstruction,
               responseMimeType: 'application/json',
               temperature: 0.3,
+              abortSignal: signal,
             }),
-          }),
-        16000
+          });
+        },
+        20000
       );
 
-      const parsed = safeParseJsonResponse<any>(response.text);
+      const parsed = safeParseJsonResponse<any>(response, 'Teacher Flashcards Generation', usedModel);
 
       if (parsed && Array.isArray(parsed.flashcards) && parsed.flashcards.length > 0) {
         return { flashcards: parsed.flashcards };
@@ -629,7 +864,7 @@ ${sourceText ? `Provided Text:\n"""\n${sourceText}\n"""\n` : ''}Number of Flashc
   }
 });
 
-// 6. AI Teacher: Homework step-by-step solver endpoint
+// 6. AI Teacher: Homework step-by-step solver endpoint (supports worksheet images & PDFs)
 teacherRouter.post('/api/teacher/solve', async (req: Request, res: Response) => {
   const rawProblem = req.body.problem || req.body.question || req.body.query || '';
   const problem = typeof rawProblem === 'string' ? rawProblem.trim() : '';
@@ -638,30 +873,36 @@ teacherRouter.post('/api/teacher/solve', async (req: Request, res: Response) => 
   const difficulty = req.body.difficulty || 'Intermediate';
   const language = req.body.language || 'ur';
   const stream = Boolean(req.body.stream);
+  const rawAttachments = req.body.attachments;
+  const hasRawAttachments = Array.isArray(rawAttachments) && rawAttachments.length > 0;
 
-  if (!problem) {
-    return res.status(400).json({ error: 'Problem statement is required.' });
+  if (!problem && !hasRawAttachments) {
+    return res.status(400).json({ error: 'Problem statement or worksheet attachment is required.' });
   }
 
+  const langName = getLanguageName(language);
   const systemInstruction = `You are the PakLingo AI Homework Tutor for Pakistani students.
-Help the student understand how to solve the problem step-by-step:
-- \`### 📋 Given Data & Objective\`
-- \`### 📐 Formula / Principle Used\`
-- \`### 🔢 Step-by-Step Solution\`
-- \`### ✅ Final Answer\`
-- \`### 💡 Verification & Exam Tip\`
+Help the student understand how to solve the problem (or attached worksheet image/PDF) step-by-step.
+Write ALL section headings strictly in ${langName}: Given Data & Objective, Formula / Principle Used, Step-by-Step Solution, Final Answer, and Verification & Exam Tip.
 
 ${MATH_AND_SCIENCE_FORMATTING_RULE}
 ${getEducationLanguageInstruction(language)}`;
 
-  const prompt = `Subject: ${subject}\nGrade Level: ${grade}\nDifficulty: ${difficulty}\nProblem to solve:\n"${problem}"`;
-  const cacheKey = `teacher_solve_${language}_${subject}_${grade}_${difficulty}_${problem.toLowerCase()}`;
+  const promptText = `Subject: ${subject}\nGrade Level: ${grade}\nDifficulty: ${difficulty}\nProblem to solve:\n"${problem || 'Solve all questions visible in the attached worksheet image/PDF step-by-step.'}"`;
+  const built = await buildTeacherPromptContents(promptText, rawAttachments);
+  if ('error' in built) {
+    return res.status(400).json({ error: built.error });
+  }
+
+  const cacheKey = built.hasAttachments
+    ? null
+    : `teacher_solve_${language}_${subject}_${grade}_${difficulty}_${problem.toLowerCase()}`;
 
   return handleTeacherTextGeneration(req, res, {
     actionName: 'Teacher Solve',
     cacheKey,
     systemInstruction,
-    prompt,
+    prompt: built.contents,
     responseField: 'solution',
     stream,
   });
@@ -746,21 +987,25 @@ Topic / Unit: "${cleanTopic}"
 Instructor Notes: "${instructions || 'Standard board-aligned classroom delivery'}"`;
 
     try {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
       const response = await callWithCandidateModels(
         'Faculty Generate',
-        (modelName) =>
-          ai.models.generateContent({
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
             model: modelName,
             contents: prompt,
-            config: getFastModelConfig(modelName, { systemInstruction, temperature: 0.35 }),
-          }),
-        22000
+            config: getFastModelConfig(modelName, {
+              systemInstruction,
+              temperature: 0.35,
+              abortSignal: signal,
+            }),
+          });
+        },
+        25000
       );
 
-      const content = response.text || '';
-      if (!content) {
-        return res.status(503).json({ error: 'Unable to generate teaching material right now.' });
-      }
+      const content = extractGeminiTextOrThrow(response, 'Faculty Resource Generation', usedModel);
 
       return res.json({
         success: true,

@@ -14,6 +14,7 @@ import {
   checkRedirectResult,
 } from '../lib/firebase';
 import { syncUserProfileToFirestore } from '../lib/firestoreService';
+import { apiFetch, parseApiJsonOrThrow, parseJsonSafely } from '../lib/apiClient';
 import { LanguageCode } from '../types';
 
 export interface UserProfile {
@@ -92,14 +93,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     try {
-      const res = await fetch('/api/auth/me', {
+      const res = await apiFetch('/api/auth/me', {
         headers: {
           Authorization: `Bearer ${authToken}`,
         },
       });
 
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonSafely<any>(res, '/api/auth/me');
         if (data.user) {
           setUser(data.user);
           Telemetry.syncUser({
@@ -285,14 +286,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // Secure Backend Authentication (PBKDF2 cryptographic hashing on server)
-      const res = await fetch('/api/auth/login', {
+      const res = await apiFetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail, password: cleanPassword }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+      const data = await parseApiJsonOrThrow<any>(res, '/api/auth/login', 'Incorrect email or password.');
+      if (!data.success) {
         throw new Error(data.error || 'Incorrect email or password.');
       }
 
@@ -360,7 +361,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // Secure Backend Registration (PBKDF2 cryptographic hashing on server)
-      const res = await fetch('/api/auth/register', {
+      const res = await apiFetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -371,8 +372,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+      const data = await parseApiJsonOrThrow<any>(res, '/api/auth/register', 'Failed to create account.');
+      if (!data.success) {
         throw new Error(data.error || 'Failed to create account.');
       }
 
@@ -391,13 +392,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginAsDemoUser = async () => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/auth/demo', {
+      const res = await apiFetch('/api/auth/demo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role: 'student' }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.token || !data.user) {
+      const data = await parseApiJsonOrThrow<any>(res, '/api/auth/demo', 'Demo login is currently unavailable.');
+      if (!data.token || !data.user) {
         throw new Error(data.error || 'Demo login is currently unavailable.');
       }
       saveSession(data.token, data.user);
@@ -417,14 +418,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }) => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/auth/google', {
+      const res = await apiFetch('/api/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
+      const data = await parseApiJsonOrThrow<any>(res, '/api/auth/google', 'Google authentication failed.');
+      if (!data.success) {
         throw new Error(data.error || 'Google authentication failed.');
       }
 
@@ -439,13 +440,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
    */
   const verifyEmail = async (verifyToken: string): Promise<VerificationResult> => {
     try {
-      const res = await fetch('/api/auth/verify-email', {
+      const res = await apiFetch('/api/auth/verify-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: verifyToken }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafely<any>(res, '/api/auth/verify-email');
       if (res.ok && data.success) {
         if (user) {
           setUser({ ...user, emailVerified: true });
@@ -453,8 +454,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: true, message: data.message };
       }
       return { success: false, error: data.error || 'Email verification failed.' };
-    } catch {
-      return { success: false, error: 'Network error verifying email. Please try again.' };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error verifying email. Please try again.' };
     }
   };
 
@@ -476,13 +477,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const emailToSend = targetEmail || user?.email;
-      const res = await fetch('/api/auth/resend-verification', {
+      const res = await apiFetch('/api/auth/resend-verification', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: emailToSend, idToken: token }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafely<any>(res, '/api/auth/resend-verification');
       if (res.ok && data.success) {
         return {
           success: true,
@@ -490,8 +491,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
       return { success: false, error: data.error || 'Failed to resend verification.' };
-    } catch {
-      return { success: false, error: 'Network error resending verification.' };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error resending verification.' };
     }
   };
 
@@ -514,13 +515,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       // 2. Server-side fallback via Firebase Identity Toolkit
-      const res = await fetch('/api/auth/forgot-password', {
+      const res = await apiFetch('/api/auth/forgot-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafely<any>(res, '/api/auth/forgot-password');
       if (res.ok && data.success) {
         return {
           success: true,
@@ -529,8 +530,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
       return { success: false, error: data.error || 'Failed to send password reset.' };
-    } catch {
-      return { success: false, error: 'Network error requesting password reset.' };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error requesting password reset.' };
     }
   };
 
@@ -543,19 +544,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     confirmPassword: string
   ) => {
     try {
-      const res = await fetch('/api/auth/reset-password', {
+      const res = await apiFetch('/api/auth/reset-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: resetToken, newPassword, confirmPassword }),
       });
 
-      const data = await res.json();
+      const data = await parseJsonSafely<any>(res, '/api/auth/reset-password');
       if (res.ok && data.success) {
         return { success: true, message: data.message };
       }
       return { success: false, error: data.error || 'Failed to reset password.' };
-    } catch {
-      return { success: false, error: 'Network error resetting password.' };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error resetting password.' };
     }
   };
 
@@ -568,7 +569,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {}
     if (token) {
       try {
-        await fetch('/api/auth/logout', {
+        await apiFetch('/api/auth/logout', {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -594,7 +595,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (token) {
         try {
-          const res = await fetch('/api/auth/preferences', {
+          const res = await apiFetch('/api/auth/preferences', {
             method: 'PATCH',
             headers: {
               'Content-Type': 'application/json',
@@ -603,7 +604,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             body: JSON.stringify({ preferredLanguage: normalized }),
           });
           if (res.ok) {
-            const data = await res.json().catch(() => null);
+            const data = await parseJsonSafely<any>(res, '/api/auth/preferences').catch(() => null);
             if (data?.user) {
               setUser((prev) => (prev ? { ...prev, ...data.user } : data.user));
             }

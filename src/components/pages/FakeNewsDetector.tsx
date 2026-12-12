@@ -20,8 +20,10 @@ import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 
 interface FakeNewsDetectorProps {
   selectedLanguage: LanguageCode;
@@ -31,35 +33,14 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
   const { isRTL, t, currentLanguage } = useLanguage();
   const [claim, setClaim] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
-  const [imageBase64, setImageBase64] = useState<string | null>(null);
-  const [mimeType, setMimeType] = useState<string>('image/jpeg');
-  const [imageName, setImageName] = useState<string>('');
+  const [uploadedItems, setUploadedItems] = useState<UploadedMediaItem[]>([]);
+  const activeUpload = uploadedItems[0] || null;
+  const imageBase64 = activeUpload?.dataBase64 || null;
+  const mimeType = activeUpload?.mimeType || 'image/jpeg';
+  const imageName = activeUpload?.name || '';
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
-
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError(null);
-    if (!file.type.startsWith('image/')) {
-      setError(t('factCheck.invalidImage', 'Please select a valid image file (PNG, JPG, WebP).'));
-      e.target.value = '';
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setError(t('factCheck.imageTooLarge', 'Screenshot image must be under 10 MB.'));
-      e.target.value = '';
-      return;
-    }
-    setImageName(file.name);
-    setMimeType(file.type || 'image/jpeg');
-    const reader = new FileReader();
-    reader.onload = () => setImageBase64(String(reader.result || ''));
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
 
   const handleVerify = useCallback(
     async (textToVerify?: string) => {
@@ -69,7 +50,7 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
       setIsLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/fact-check', {
+        const res = await apiFetch('/api/fact-check', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify({
@@ -81,8 +62,11 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
           }),
         });
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Verification failed.'));
+        const data = await parseApiJsonOrThrow(
+          res,
+          '/api/fact-check',
+          t('common.error', 'Verification failed.')
+        );
         setResult(data);
         Telemetry.trackEvent('fact_check', {
           feature: 'fake-news-detector',
@@ -224,50 +208,28 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border)]">
+        <div className="space-y-3 pt-2 border-t border-[var(--border)]">
           <input
             type="url"
             dir="ltr"
             value={sourceUrl}
             onChange={(e) => setSourceUrl(e.target.value)}
             placeholder={t('factCheck.urlPlaceholder', 'Optional news/social URL to check...')}
-            className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
           />
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={handleImageSelect}
-            className="hidden"
+          <MediaAttachmentZone
+            mode="image"
+            items={uploadedItems}
+            onAddItems={(items) => setUploadedItems(items.slice(0, 1))}
+            onRemoveItem={() => setUploadedItems([])}
+            multiple={false}
+            compact={true}
+            title={t('factCheck.uploadScreenshot', 'Upload Screenshot / Circular')}
+            hint={t('media.hintImage10MB', 'Supports JPG, PNG, WebP up to 10 MB')}
+            error={null}
+            onError={setError}
           />
-          <button
-            type="button"
-            onClick={() => imageInputRef.current?.click()}
-            className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--accent-subtle)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 cursor-pointer"
-          >
-            <ImageIcon className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-            <span>{t('factCheck.uploadScreenshot', 'Upload Screenshot / Circular')}</span>
-          </button>
         </div>
-
-        {imageBase64 && (
-          <div className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-[var(--text-primary)] truncate">
-              <Bdi dir="ltr">{imageName}</Bdi>
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setImageBase64(null);
-                setImageName('');
-              }}
-              className="p-1 rounded-lg hover:bg-rose-500/15 text-rose-700 dark:text-rose-400 cursor-pointer"
-              aria-label={t('factCheck.removeScreenshotAria', 'Remove screenshot')}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
       </div>
 
       {(error || sttError) && (

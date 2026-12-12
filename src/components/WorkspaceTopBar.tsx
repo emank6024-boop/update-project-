@@ -11,7 +11,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import { LanguageCode, PageId } from '../types';
-import { SUPPORTED_LANGUAGES } from '../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../data/languages';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
@@ -171,7 +171,7 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
             className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs text-[var(--text-primary)] transition-colors cursor-pointer max-w-[140px] sm:max-w-none"
           >
             <Globe2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-            <span className="font-semibold truncate">{activeLang.nativeName}</span>
+            <span className="font-semibold truncate">{getLocalizedLanguageDisplay(activeLang.code, selectedLanguage)}</span>
             <ChevronDown
               className={`w-3 h-3 text-[var(--text-muted)] shrink-0 transition-transform ${
                 isLangOpen ? 'rotate-180' : ''
@@ -201,10 +201,7 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
                       <span>{lang.flag || '🇵🇰'}</span>
                       <div className="min-w-0">
                         <div dir="auto" className="font-semibold text-[var(--text-primary)] truncate">
-                          {lang.nativeName}
-                        </div>
-                        <div dir="ltr" className="text-[10px] text-[var(--text-muted)] truncate text-start">
-                          {lang.name} • {lang.region}
+                          {getLocalizedLanguageDisplay(lang.code, selectedLanguage)}
                         </div>
                       </div>
                     </div>

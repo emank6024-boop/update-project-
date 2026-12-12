@@ -7,12 +7,12 @@ import React, { useState, useEffect } from 'react';
 import { Globe, Languages, RefreshCw, AlertCircle, BarChart2 } from 'lucide-react';
 import { AdminAPI } from '../api';
 import { AnalyticsData } from '../types';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 import { useLanguage } from '../../context/LanguageContext';
 import { Bdi } from '../../utils/bidi';
 
 export const AdminLanguages: React.FC = () => {
-  const { t } = useLanguage();
+  const { t, selectedLanguage } = useLanguage();
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -163,7 +163,7 @@ export const AdminLanguages: React.FC = () => {
                     <span className="text-base shrink-0">{lang.flag || '🇵🇰'}</span>
                     <div className="min-w-0">
                       <div dir="auto" className="font-semibold text-[var(--text-primary)] truncate">
-                        {lang.nativeName} (<Bdi dir="ltr">{lang.name}</Bdi>)
+                        {getLocalizedLanguageDisplay(lang.code, selectedLanguage)}
                       </div>
                       <div className="text-[10px] text-[var(--text-secondary)]">
                         {lang.region} • <Bdi dir="ltr">{lang.script.toUpperCase()}</Bdi>

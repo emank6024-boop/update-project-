@@ -43,6 +43,7 @@ import {
   deleteFeatureHistoryItem,
   FeatureHistoryItem,
 } from '../../lib/firestoreService';
+import { apiFetch, parseApiJsonOrThrow, readSafeErrorFromResponse } from '../../lib/apiClient';
 import {
   getAuthHeaders,
   workspaceService,
@@ -85,53 +86,8 @@ function extractFormulasFromNotes(text: string): string[] {
   return formulas.slice(0, 8);
 }
 
-const QUICK_TOPICS_BY_SUBJECT: Record<string, string[]> = {
-  Chemistry: [
-    'Periodic Table Trends & Atomic Radius (دوری جدول)',
-    'Ionic, Covalent & Coordinate Bonds (کیمیائی بانڈنگ)',
-    'Acids, Bases, pH Scale & Neutralization (تیزاب اور اساس)',
-    'Chemical Equilibrium & Le Chatelier Principle (کیمیائی توازن)',
-  ],
-  Biology: [
-    'Animal Cell Structure & Organelles (جانوروں کا خلیہ)',
-    'Plant Cell Anatomy & Chloroplasts (پودوں کا خلیہ)',
-    'Photosynthesis & Cellular Respiration (ضیائی تالیف اور تنفس)',
-    'Mitosis vs Meiosis Cell Division (خلوی تقسیم)',
-    'Human Digestive & Circulatory Systems (نظام انہضام اور دوران خون)',
-  ],
-  Mathematics: [
-    'Algebra & Algebraic Identities (الجبرا اور الجبرائی کلیے)',
-    'Quadratic Formula & Factorization (دو درجی مساوات)',
-    'Pythagoras Theorem & Right Triangles (مسئلہ فیثاغورث)',
-    'Matrices, Determinants & Cramer Rule (کالب اور مقطع)',
-    'Trigonometric Ratios & Identities (مثلثیاتی نسبتیں)',
-    'Calculus: Derivatives & Slopes (ڈیریویٹیوز اور سلوپ)',
-  ],
-  Physics: [
-    "Newton's Three Laws of Motion (نیوٹن کے قوانین حرکت)",
-    "Ohm's Law, Electric Current & Resistance (اوہم کا قانون)",
-    'Work, Kinetic & Potential Energy (کام اور توانائی)',
-    'Electromagnetic Induction & Transformers (برقی مقناطیسی امالہ)',
-  ],
-  'Computer Science': [
-    'Object-Oriented Programming (OOP) Pillars',
-    'Loops, Arrays & Functions in C++ / Python',
-    'Binary Number System & Logic Gates (AND, OR, NOT)',
-    'Database Normalization & SQL Queries',
-  ],
-  'Pakistan Studies': [
-    'Lahore Resolution 1940 & Creation of Pakistan (قرارداد پاکستان)',
-    'Salient Features of 1973 Constitution (آئین پاکستان 1973)',
-    'Physical Features, Rivers & Climate of Pakistan (پاکستان کا جغرافیہ)',
-    'Agricultural & Industrial Development in Pakistan (زراعت اور صنعت)',
-  ],
-  'Urdu Adab': [
-    'اسم، فعل، حرف اور جملے کی ساخت (قواعد اردو)',
-    'تلمیح، استعارہ، تشبیہ اور قافیہ و ردیف',
-    'مرزا غالب اور علامہ اقبال کی شاعری کا فکری جائزہ',
-    'درخواست نویسی، خطوط اور مضمون نگاری کے اصول',
-  ],
-};
+import { getCurriculumTopics, getLocalizedSubjectLabel } from '../../data/curriculumTopics';
+import { getLocalizedLanguageDisplay } from '../../data/languages';
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onSelectPage,
@@ -143,7 +99,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [activeTab, setActiveTab] = useState<'study' | 'quiz' | 'notes' | 'plans' | 'resources'>('study');
   const [subject, setSubject] = useState('Chemistry');
   const [gradeLevel, setGradeLevel] = useState('Class 10 (Matric / SSC Part 2)');
-  const [studyTopic, setStudyTopic] = useState('Periodic Table Trends & Atomic Radius (دوری جدول)');
+  const [studyTopic, setStudyTopic] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [studyError, setStudyError] = useState<string | null>(null);
   const [generatedNotes, setGeneratedNotes] = useState<string | null>(null);
@@ -277,14 +233,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     { id: 'urdu', value: 'Urdu Adab', name: t('student.urduLiterature', 'Urdu Grammar & Literature') },
   ];
 
-  const quickTopics = QUICK_TOPICS_BY_SUBJECT[subject] || QUICK_TOPICS_BY_SUBJECT['Chemistry'];
+  const quickTopics = getCurriculumTopics(subject === 'Urdu Adab' ? 'Urdu' : subject, selectedLanguage);
 
   const handleSubjectChange = (newSubject: string) => {
     setSubject(newSubject);
-    const subTopics = QUICK_TOPICS_BY_SUBJECT[newSubject];
-    if (subTopics && subTopics.length > 0) {
-      setStudyTopic(subTopics[0]);
-    }
+    setStudyTopic('');
     setGeneratedNotes(null);
     setCurrentFormulas([]);
     setActiveLessonImage(null);
@@ -341,7 +294,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setGenerationKey(Date.now().toString());
 
     try {
-      const res = await fetch('/api/teacher/ask', {
+      const res = await apiFetch('/api/teacher/ask', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -355,8 +308,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       });
 
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.message || errData.error || t('common.error', 'Could not generate study notes right now.'));
+        throw await readSafeErrorFromResponse(
+          res,
+          t('common.error', `Could not generate study notes right now (HTTP ${res.status}).`),
+          '/api/teacher/ask'
+        );
       }
 
       let savedText = '';
@@ -367,17 +323,21 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         let buffer = '';
         let fullText = '';
 
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const events = buffer.split('\n\n');
-          buffer = events.pop() || '';
+        const processEvents = (events: string[]) => {
           for (const evt of events) {
-            const line = evt.trim();
-            if (!line.startsWith('data:')) continue;
-            try {
-              const parsed = JSON.parse(line.replace(/^data:\s*/, ''));
+            const lines = evt
+              .split('\n')
+              .map((l) => l.trim())
+              .filter((l) => l.startsWith('data:'));
+            for (const line of lines) {
+              const jsonStr = line.replace(/^data:\s*/, '').trim();
+              if (!jsonStr || jsonStr === '[DONE]') continue;
+              let parsed: any;
+              try {
+                parsed = JSON.parse(jsonStr);
+              } catch {
+                continue;
+              }
               if (parsed.error || parsed.errorCode) throw new Error(parsed.message || parsed.error);
               if (parsed.chunk) {
                 fullText += parsed.chunk;
@@ -387,16 +347,28 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 fullText = parsed.answer;
                 setGeneratedNotes(fullText);
               }
-            } catch (parseErr: any) {
-              if (parseErr?.message && !parseErr.message.includes('JSON')) {
-                throw parseErr;
-              }
             }
           }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            buffer += decoder.decode();
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+          const events = buffer.split('\n\n');
+          buffer = events.pop() || '';
+          processEvents(events);
+        }
+
+        if (buffer.trim()) {
+          processEvents(buffer.replace(/\r\n/g, '\n').split('\n\n'));
         }
         savedText = fullText;
       } else {
-        const data = await res.json();
+        const data = await parseApiJsonOrThrow(res, '/api/teacher/ask');
         savedText = data.explanation || data.reply || data.answer || '';
         setGeneratedNotes(savedText);
       }
@@ -410,7 +382,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       let lessonImgUrl: string | undefined = undefined;
       try {
-        const imgRes = await fetch('/api/image/generate', {
+        const imgRes = await apiFetch('/api/image/generate', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify({
@@ -423,7 +395,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           }),
         });
         if (imgRes.ok) {
-          const imgData = await imgRes.json();
+          const imgData = await parseApiJsonOrThrow(imgRes, '/api/image/generate');
           if (imgData.imageUrl) {
             lessonImgUrl = imgData.imageUrl;
             setActiveLessonImage(imgData.imageUrl);
@@ -487,7 +459,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setQuizSavedId(null);
 
     try {
-      const res = await fetch('/api/teacher/quiz', {
+      const res = await apiFetch('/api/teacher/quiz', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -499,8 +471,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Quiz generation failed.'));
+      const data = await parseApiJsonOrThrow(
+        res,
+        '/api/teacher/quiz',
+        t('common.error', 'Quiz generation failed.')
+      );
 
       const list: QuizQuestion[] = Array.isArray(data.quizzes)
         ? data.quizzes
@@ -611,7 +586,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean);
-      const tasks = (taskLines.length > 0 ? taskLines : [`Review ${planSubject} key concepts`, 'Practice past paper questions']).map(
+      const localizedPlanSubj = getLocalizedSubjectLabel(planSubject, selectedLanguage);
+      const tasks = (
+        taskLines.length > 0
+          ? taskLines
+          : [
+              `${localizedPlanSubj} — ${t('student.tabStudy', 'Topic Explainer & Notes')}`,
+              t('student.newQuestion', 'Practice Quiz'),
+            ]
+      ).map(
         (text, i) => ({
           id: `t_${Date.now()}_${i}`,
           text,
@@ -645,7 +628,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setPlanError(null);
     setAiPlanText(null);
     try {
-      const res = await fetch('/api/teacher/study-plan', {
+      const res = await apiFetch('/api/teacher/study-plan', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -657,8 +640,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           stream: false,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Could not generate study plan.'));
+      const data = await parseApiJsonOrThrow(
+        res,
+        '/api/teacher/study-plan',
+        t('common.error', 'Could not generate study plan.')
+      );
       const text = data.plan || data.answer || '';
       setAiPlanText(text);
     } catch (err: any) {
@@ -1056,7 +1042,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           <div className="lg:col-span-8 p-6 sm:p-7 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
               <h3 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
-                {t('student.studyNotesHeading', 'Generated Study Guide & Formulas')} ({currentLanguage.nativeName})
+                {t('student.studyNotesHeading', 'Generated Study Guide & Formulas')} ({getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)})
               </h3>
               {generatedNotes && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -1161,7 +1147,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 {t('student.quizTitle', 'Instant Subject Practice Quiz')}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
-                {subjectsList.find((s) => s.value === subject)?.name || subject} • {gradeLevel} • {currentLanguage.nativeName}
+                {subjectsList.find((s) => s.value === subject)?.name || getLocalizedSubjectLabel(subject, selectedLanguage)} • {gradeLevel} • {getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)}
               </p>
             </div>
             <div className="flex items-center gap-2">

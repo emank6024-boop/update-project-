@@ -30,7 +30,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { PageId, LanguageCode } from '../types';
-import { SUPPORTED_LANGUAGES } from '../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../data/languages';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
@@ -568,10 +568,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 aria-label={t('nav.selectLanguage', 'Select interface language')}
               >
                 <Globe2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                <span className="font-semibold truncate">{activeLang.nativeName}</span>
-                <span className="hidden md:inline text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-                  ({activeLang.name})
-                </span>
+                <span className="font-semibold truncate">{getLocalizedLanguageDisplay(activeLang.code, selectedLanguage)}</span>
                 <ChevronDown
                   className={`w-3 h-3 text-[var(--text-muted)] shrink-0 transition-transform duration-200 ${
                     isLangDropdownOpen ? 'rotate-180' : ''
@@ -609,10 +606,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                               <span className="text-base">{lang.flag || '🇵🇰'}</span>
                               <div className="flex flex-col">
                                 <span dir="auto" className="font-semibold text-[var(--text-primary)]">
-                                  {lang.nativeName}
-                                </span>
-                                <span dir="ltr" className="text-[10px] text-[var(--text-muted)] text-start">
-                                  {lang.name} • {lang.region}
+                                  {getLocalizedLanguageDisplay(lang.code, selectedLanguage)}
                                 </span>
                               </div>
                             </div>

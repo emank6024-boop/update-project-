@@ -44,8 +44,8 @@ function getClientIdentifier(req: Request): string {
 function resolveRatePolicy(req: Request): RatePolicy | null {
   const path = (req.originalUrl || req.path || '').split('?')[0];
 
-  // Keep basic liveness probe exempt
-  if (path === '/api/health') {
+  // Keep basic liveness & route diagnostic probes exempt
+  if (path === '/api/health' || path === '/api/diagnostics/routes') {
     return null;
   }
 
@@ -80,7 +80,8 @@ function resolveRatePolicy(req: Request): RatePolicy | null {
     path.startsWith('/api/psl') ||
     path.startsWith('/api/documents') ||
     path.startsWith('/api/tts') ||
-    path === '/api/health/ai'
+    path === '/api/health/ai' ||
+    path === '/api/diagnostics/gemini'
   ) {
     return {
       id: 'ai',

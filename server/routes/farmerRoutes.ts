@@ -1,5 +1,12 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig, sendGeminiError } from '../geminiService.js';
+import {
+  getGemini,
+  callWithCandidateModels,
+  getOrderedCandidateModels,
+  getFastModelConfig,
+  extractGeminiTextOrThrow,
+  sendGeminiError,
+} from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { ALLOWED_IMAGE_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
@@ -45,25 +52,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `Crop: ${effectiveCrop}\nProvince/Zone: ${province || 'Punjab / Sindh / KP / Balochistan'}\nSeason: ${season || 'Current Season'}\nFarmer Question: "${question}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Ask',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      16000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const answer = response.text || '';
-    if (answer) {
-      return res.json({ answer, guidance: answer, advice: answer, text: answer });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for agricultural guidance. Please retry.',
-    });
+    const answer = extractGeminiTextOrThrow(response, 'Agricultural question', usedModel);
+    return res.json({ answer, guidance: answer, advice: answer, text: answer });
   } catch (err: any) {
     console.error('Farmer Ask Error:', err?.message || err);
     return sendGeminiError(res, err, 'Agricultural question');
@@ -123,25 +126,21 @@ ${getFarmerLanguageInstruction(language)}`;
       contents = `Crop: ${crop || 'Not specified'}\nAffected Part: ${plantPart || 'Leaves / Whole Plant'}\nFarmer Symptom Description:\n"""\n${symptoms}\n"""`;
     }
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Disease Analysis',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      25000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      26000
     );
-    const analysis = response.text || '';
-    if (analysis) {
-      return res.json({ analysis, guidance: analysis, advice: analysis, text: analysis });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for crop disease analysis. Please retry.',
-    });
+    const analysis = extractGeminiTextOrThrow(response, 'Crop disease analysis', usedModel);
+    return res.json({ analysis, guidance: analysis, advice: analysis, text: analysis });
   } catch (err: any) {
     console.error('Farmer Disease Analysis Error:', err?.message || err);
     return sendGeminiError(res, err, 'Crop disease analysis');
@@ -176,25 +175,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `Crop: ${crop}\nGrowth Stage: ${stage || 'Full Season Overview'}\nProvince: ${province || 'Punjab / Sindh / KP / Balochistan'}\nSoil Type: ${soilType || 'Loam / Sandy Loam'}`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Crop Care',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const careGuide = response.text || '';
-    if (careGuide) {
-      return res.json({ careGuide });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for crop care guide. Please retry.',
-    });
+    const careGuide = extractGeminiTextOrThrow(response, 'Crop care guide', usedModel);
+    return res.json({ careGuide });
   } catch (err: any) {
     console.error('Crop Care Error:', err?.message || err);
     return sendGeminiError(res, err, 'Crop care guide');
@@ -229,25 +224,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `Pest: "${pestName}"\nAffected Crop: "${crop || 'General'}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Pest Info',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const pestInfo = response.text || '';
-    if (pestInfo) {
-      return res.json({ pestInfo });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for pest information. Please retry.',
-    });
+    const pestInfo = extractGeminiTextOrThrow(response, 'Pest information', usedModel);
+    return res.json({ pestInfo });
   } catch (err: any) {
     console.error('Pest Info Error:', err?.message || err);
     return sendGeminiError(res, err, 'Pest information');
@@ -286,25 +277,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `Crop: ${crop}\nTotal Area: ${acreage} Acre(s)\nSoil Type: ${soilType || 'Medium Loam'}\nPrevious Crop: ${previousCrop || 'Fallow / Wheat'}\nBudget Consideration: ${budget || 'Standard'}`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Fertilizer',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const plan = response.text || '';
-    if (plan) {
-      return res.json({ plan });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for fertilizer plan. Please retry.',
-    });
+    const plan = extractGeminiTextOrThrow(response, 'Fertilizer plan', usedModel);
+    return res.json({ plan });
   } catch (err: any) {
     console.error('Fertilizer Error:', err?.message || err);
     return sendGeminiError(res, err, 'Fertilizer plan');
@@ -338,25 +325,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `District/City: ${city}\nCrop of Interest: ${crop || 'Major Crops in District'}\nReported Conditions: "${forecastNotes || 'General seasonal forecast'}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Weather',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      20000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const guidance = response.text || '';
-    if (guidance) {
-      return res.json({ guidance });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for weather guidance. Please retry.',
-    });
+    const guidance = extractGeminiTextOrThrow(response, 'Weather guidance', usedModel);
+    return res.json({ guidance });
   } catch (err: any) {
     console.error('Weather Guidance Error:', err?.message || err);
     return sendGeminiError(res, err, 'Weather guidance');
@@ -393,25 +376,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `Province: ${province || 'Punjab / Sindh / KP / Balochistan'}\nSpecific Question: "${query || 'Overview of current official agricultural subsidies and Kisan Card'}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Schemes',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const schemesInfo = response.text || '';
-    if (schemesInfo) {
-      return res.json({ schemesInfo });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for farmer schemes. Please retry.',
-    });
+    const schemesInfo = extractGeminiTextOrThrow(response, 'Farmer schemes lookup', usedModel);
+    return res.json({ schemesInfo });
   } catch (err: any) {
     console.error('Schemes Error:', err?.message || err);
     return sendGeminiError(res, err, 'Farmer schemes lookup');
@@ -446,25 +425,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `Crop: ${crop}\nMandi / District: ${mandi || 'Major Punjab / Sindh grain markets'}\nProvince: ${province || 'Pakistan'}`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Mandi',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      20000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const marketGuidance = response.text || '';
-    if (marketGuidance) {
-      return res.json({ marketGuidance });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for market guidance. Please retry.',
-    });
+    const marketGuidance = extractGeminiTextOrThrow(response, 'Mandi market guidance', usedModel);
+    return res.json({ marketGuidance });
   } catch (err: any) {
     console.error('Mandi Error:', err?.message || err);
     return sendGeminiError(res, err, 'Mandi market guidance');
@@ -494,25 +469,21 @@ ${getFarmerLanguageInstruction(language)}`;
   const prompt = `Farmer Question: "${query}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Farmer Advisory',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      20000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const advice = response.text || '';
-    if (advice) {
-      return res.json({ advice });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for farming advisory. Please retry.',
-    });
+    const advice = extractGeminiTextOrThrow(response, 'Farming advisory', usedModel);
+    return res.json({ advice });
   } catch (err: any) {
     console.error('Farmer Advisory Error:', err?.message || err);
     return sendGeminiError(res, err, 'Farming advisory');

@@ -17,15 +17,15 @@ import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi, detectTextDir } from '../../utils/bidi';
+import { getLocalizedLanguageDisplay } from '../../data/languages';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 
 interface SignLanguageAssistantProps {
   selectedLanguage: LanguageCode;
 }
-
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
 export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ selectedLanguage }) => {
   const { isRTL, t, currentLanguage } = useLanguage();
@@ -34,8 +34,10 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [visionResult, setVisionResult] = useState<any>(null);
-  const [signImageBase64, setSignImageBase64] = useState<string | null>(null);
-  const [signImageMime, setSignImageMime] = useState<string>('image/jpeg');
+  const [uploadedItems, setUploadedItems] = useState<UploadedMediaItem[]>([]);
+  const activeUpload = uploadedItems[0] || null;
+  const signImageBase64 = activeUpload?.dataBase64 || null;
+  const signImageMime = activeUpload?.mimeType || 'image/jpeg';
   const [signNotes, setSignNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -93,30 +95,22 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
     if (ctx) {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      setSignImageBase64(dataUrl);
-      setSignImageMime('image/jpeg');
+      setUploadedItems([
+        {
+          id: `psl_cam_${Date.now()}`,
+          name: 'psl-gesture.jpg',
+          mimeType: 'image/jpeg',
+          size: Math.round((dataUrl.length * 3) / 4),
+          isImage: true,
+          isPdf: false,
+          isText: false,
+          dataBase64: dataUrl,
+          previewUrl: dataUrl,
+        },
+      ]);
+      setVisionResult(null);
     }
     stopCamera();
-  };
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-      setError(t('psl.errImageFormat', 'Please upload a JPG, PNG, WebP, or GIF image showing a hand gesture.'));
-      e.target.value = '';
-      return;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setError(t('psl.errImageSize', 'Image exceeds the 10 MB limit.'));
-      e.target.value = '';
-      return;
-    }
-    setError(null);
-    setSignImageMime(file.type);
-    const reader = new FileReader();
-    reader.onload = () => setSignImageBase64(reader.result as string);
-    reader.readAsDataURL(file);
   };
 
   const handleLookup = useCallback(
@@ -127,7 +121,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
       setIsLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/psl/breakdown', {
+        const res = await apiFetch('/api/psl/breakdown', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify({
@@ -136,8 +130,11 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
           }),
         });
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || data.error || t('psl.errLookupFailed', 'Sign language lookup failed.'));
+        const data = await parseApiJsonOrThrow(
+          res,
+          '/api/psl/breakdown',
+          t('psl.errLookupFailed', 'Sign language lookup failed.')
+        );
         setResult(data);
         Telemetry.trackEvent('psl_breakdown', {
           feature: 'sign_language',
@@ -159,7 +156,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
     setError(null);
     setVisionResult(null);
     try {
-      const res = await fetch('/api/psl/analyze-sign', {
+      const res = await apiFetch('/api/psl/analyze-sign', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -170,8 +167,11 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || t('psl.errAnalyzeFailed', 'Unable to analyze sign gesture right now.'));
+      const data = await parseApiJsonOrThrow(
+        res,
+        '/api/psl/analyze-sign',
+        t('psl.errAnalyzeFailed', 'Unable to analyze sign gesture right now.')
+      );
       setVisionResult(data);
       Telemetry.trackEvent('psl_vision_analyze', {
         feature: 'sign_language',
@@ -210,7 +210,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
               {t('psl.title', 'Pakistan Sign Language (PSL) Assistant')}
             </h1>
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-800 dark:text-teal-300 font-bold">
-              {currentLanguage.nativeName}
+              {getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)}
             </span>
           </div>
           <p className="text-xs text-[var(--text-secondary)]">
@@ -378,7 +378,7 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                     >
                       <div className="flex items-center justify-between border-b border-[var(--border)] pb-2">
                         <span className="font-bold text-sm text-[var(--text-primary)]" dir="auto">
-                          {sign.word} {sign.urdu ? `(${sign.urdu})` : ''}
+                          {selectedLanguage === 'en' || selectedLanguage === 'roman_ur' ? sign.word : (sign.urdu || sign.word)}
                         </span>
                         <span className="px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-800 dark:text-teal-300 text-[10px] font-bold">
                           {t('psl.signNumber', 'Sign #{num}', { num: idx + 1 })}
@@ -410,27 +410,25 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
       {activeMode === 'vision' && (
         <div className="space-y-4">
           <div className="p-6 rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2 cursor-pointer">
-                <Upload className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                <span>{t('psl.uploadSignPhoto', 'Upload Sign Photo')} (<Bdi dir="ltr">JPG/PNG</Bdi>)</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif"
-                  onChange={handleImageUpload}
-                  className="hidden"
-                />
-              </label>
-
-              <button
-                type="button"
-                onClick={cameraOpen ? stopCamera : handleOpenCamera}
-                className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer"
-              >
-                <Camera className="w-4 h-4" />
-                <span>{cameraOpen ? t('psl.closeCamera', 'Close Camera') : t('psl.useWebcam', 'Use Webcam Snapshot')}</span>
-              </button>
-            </div>
+            <MediaAttachmentZone
+              mode="image"
+              items={uploadedItems}
+              onAddItems={(items) => {
+                setUploadedItems(items.slice(0, 1));
+                setVisionResult(null);
+              }}
+              onRemoveItem={() => {
+                setUploadedItems([]);
+                setVisionResult(null);
+              }}
+              multiple={false}
+              allowCamera={true}
+              onOpenCamera={cameraOpen ? stopCamera : handleOpenCamera}
+              title={t('psl.uploadSignPhoto', 'Upload Sign Photo')}
+              hint={t('media.hintImage10MB', 'Supports JPG, PNG, WebP up to 10 MB')}
+              error={null}
+              onError={setError}
+            />
 
             {cameraOpen && (
               <div className="space-y-3">
@@ -447,27 +445,6 @@ export const SignLanguageAssistant: React.FC<SignLanguageAssistantProps> = ({ se
                   className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
                 >
                   {t('psl.captureGesture', 'Capture Hand Gesture')}
-                </button>
-              </div>
-            )}
-
-            {signImageBase64 && (
-              <div className="relative inline-block">
-                <img
-                  src={signImageBase64}
-                  alt={t('psl.uploadSignPhoto', 'Sign gesture preview')}
-                  className="max-h-60 rounded-2xl border border-[var(--border)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSignImageBase64(null);
-                    setVisionResult(null);
-                  }}
-                  aria-label={t('common.close', 'Close')}
-                  className="absolute -top-2 -end-2 p-1 rounded-full bg-rose-600 text-white cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}

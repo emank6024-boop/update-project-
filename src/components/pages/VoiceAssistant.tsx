@@ -14,15 +14,18 @@ import {
   Trash2,
   Radio,
   Languages,
+  Send,
 } from 'lucide-react';
 import { LanguageCode } from '../../types';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 import { useLanguage } from '../../context/LanguageContext';
 import { useVoiceSettings, detectSpeechLanguage } from '../../context/VoiceSettingsContext';
 import { getLanguageConfig } from '../../config/languageConfig';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi, detectTextDir } from '../../utils/bidi';
+import { LiveAudioVisualizer } from '../LiveAudioVisualizer';
 
 interface VoiceAssistantProps {
   selectedLanguage: LanguageCode;
@@ -66,17 +69,100 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   const [dictatedText, setDictatedText] = useState('');
   const [isDictating, setIsDictating] = useState(false);
   const [sttCopied, setSttCopied] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [audioLevels, setAudioLevels] = useState<number[]>(() => new Array(14).fill(0.18));
 
   const recognitionRef = useRef<any>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const pulseIntervalRef = useRef<number | null>(null);
+  const timerIntervalRef = useRef<number | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
   const voiceSupport = checkVoiceSupport(voiceLanguage);
   const langMeta = getLanguageConfig(voiceLanguage);
-  const activeLangObj = SUPPORTED_LANGUAGES.find((l) => l.code === voiceLanguage) || SUPPORTED_LANGUAGES[0];
+
+  const stopVisualMonitors = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (pulseIntervalRef.current !== null) {
+      window.clearInterval(pulseIntervalRef.current);
+      pulseIntervalRef.current = null;
+    }
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    if (audioContextRef.current) {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
+    setAudioLevels(new Array(14).fill(0.18));
+    setRecordingSeconds(0);
+  }, []);
+
+  const startTimerAndAnalyzer = useCallback((stream?: MediaStream) => {
+    setRecordingSeconds(0);
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+    }
+    timerIntervalRef.current = window.setInterval(() => {
+      setRecordingSeconds((prev) => prev + 1);
+    }, 1000);
+
+    if (stream) {
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioContextRef.current = ctx;
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          analyser.smoothingTimeConstant = 0.72;
+          src.connect(analyser);
+          const buf = new Uint8Array(analyser.frequencyBinCount);
+          let last = 0;
+          const stepLoop = (now: number) => {
+            if (now - last >= 60) {
+              last = now;
+              analyser.getByteFrequencyData(buf);
+              const step = Math.max(1, Math.floor(buf.length / 14));
+              setAudioLevels(
+                Array.from({ length: 14 }, (_, i) => {
+                  const val = buf[Math.min(i * step, buf.length - 1)] || 0;
+                  return Math.max(0.16, Math.min(1, val / 180));
+                })
+              );
+            }
+            rafRef.current = requestAnimationFrame(stepLoop);
+          };
+          rafRef.current = requestAnimationFrame(stepLoop);
+          return;
+        }
+      } catch {
+        // fall through to gentle pulse
+      }
+    }
+
+    if (pulseIntervalRef.current !== null) {
+      window.clearInterval(pulseIntervalRef.current);
+    }
+    pulseIntervalRef.current = window.setInterval(() => {
+      setAudioLevels(
+        Array.from({ length: 14 }, (_, idx) =>
+          Math.max(0.18, Math.min(0.85, 0.28 + Math.sin(Date.now() / 160 + idx * 0.7) * 0.28 + Math.random() * 0.22))
+        )
+      );
+    }, 110);
+  }, []);
 
   const cleanupRecording = useCallback(() => {
+    stopVisualMonitors();
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -96,7 +182,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
       mediaStreamRef.current = null;
     }
-  }, []);
+  }, [stopVisualMonitors]);
 
   useEffect(() => {
     return () => {
@@ -111,7 +197,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       setIsLoading(true);
       setError(null);
       try {
-        const res = await fetch('/api/chat', {
+        const res = await apiFetch('/api/chat', {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify({
@@ -120,10 +206,11 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
           }),
         });
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.message || data.error || t('voice.errFailed', 'Voice assistant response failed.'));
-        }
+        const data = await parseApiJsonOrThrow(
+          res,
+          '/api/chat',
+          t('voice.errFailed', 'Voice assistant response failed.')
+        );
         const replyText = data.reply || '';
         setResponse(replyText);
 
@@ -172,6 +259,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         mediaRecorderRef.current = recorder;
         if (mode === 'assistant') setIsListening(true);
         else setIsDictating(true);
+        startTimerAndAnalyzer(stream);
 
         recorder.ondataavailable = (e) => {
           if (e.data && e.data.size > 0) {
@@ -180,6 +268,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         };
 
         recorder.onstop = async () => {
+          stopVisualMonitors();
           if (mediaStreamRef.current) {
             mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
             mediaStreamRef.current = null;
@@ -201,7 +290,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
               reader.readAsDataURL(blob);
             });
 
-            const res = await fetch('/api/chat/transcribe', {
+            const res = await apiFetch('/api/chat/transcribe', {
               method: 'POST',
               headers: getAuthHeaders(),
               body: JSON.stringify({
@@ -210,8 +299,11 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                 language: voiceLanguage,
               }),
             });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data.message || data.error || t('voice.errTranscribe', 'Could not transcribe audio.'));
+            const data = await parseApiJsonOrThrow(
+              res,
+              '/api/chat/transcribe',
+              t('voice.errTranscribe', 'Could not transcribe audio.')
+            );
 
             const text = (data.transcript || '').trim();
             if (text) {
@@ -271,6 +363,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
 
       recognition.onstart = () => {
         setIsListening(true);
+        startTimerAndAnalyzer();
         stopSpeaking();
       };
 
@@ -281,6 +374,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       };
 
       recognition.onerror = (event: any) => {
+        stopVisualMonitors();
         setIsListening(false);
         if (event.error === 'not-allowed') {
           setError(t('voice.errMicDenied', 'Microphone permission was denied. Please allow microphone access in your browser.'));
@@ -291,7 +385,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         }
       };
 
-      recognition.onend = () => setIsListening(false);
+      recognition.onend = () => {
+        stopVisualMonitors();
+        setIsListening(false);
+      };
       recognition.start();
     } catch {
       startCloudAudioCapture('assistant');
@@ -339,7 +436,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       recognition.continuous = true;
       recognition.interimResults = true;
 
-      recognition.onstart = () => setIsDictating(true);
+      recognition.onstart = () => {
+        setIsDictating(true);
+        startTimerAndAnalyzer();
+      };
       recognition.onresult = (event: any) => {
         let finalTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; ++i) {
@@ -350,6 +450,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         if (finalTranscript) setDictatedText((prev) => prev + finalTranscript);
       };
       recognition.onerror = (event: any) => {
+        stopVisualMonitors();
         setIsDictating(false);
         if (event.error === 'language-not-supported') {
           startCloudAudioCapture('stt');
@@ -357,7 +458,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
           setError(t('voice.errMicGeneric', 'Microphone error: {err}', { err: event.error || 'unknown' }));
         }
       };
-      recognition.onend = () => setIsDictating(false);
+      recognition.onend = () => {
+        stopVisualMonitors();
+        setIsDictating(false);
+      };
       recognition.start();
     } catch {
       startCloudAudioCapture('stt');
@@ -391,7 +495,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
           >
             {SUPPORTED_LANGUAGES.map((l) => (
               <option key={l.code} value={l.code} className="bg-[var(--surface)] text-[var(--text-primary)]">
-                {l.flag} {l.nativeName} ({l.name})
+                {l.flag} {getLocalizedLanguageDisplay(l.code, selectedLanguage)}
               </option>
             ))}
           </select>
@@ -414,7 +518,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         <div className="space-y-1 min-w-0">
           <div className="font-semibold flex flex-wrap items-center gap-2">
             <span>
-              {t('voice.activeProfile', 'Active Speech Profile')}: {activeLangObj.nativeName} (<Bdi dir="ltr">{activeLangObj.name}</Bdi>)
+              {t('voice.activeProfile', 'Active Speech Profile')}: {getLocalizedLanguageDisplay(voiceLanguage, selectedLanguage)}
             </span>
             <Bdi dir="ltr" className="text-[10px] px-2 py-0.5 rounded-full bg-black/10 dark:bg-white/10 font-mono">
               BCP-47: {langMeta.speechSynthesisCode}
@@ -506,22 +610,46 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                 {t('voice.speakNow', 'Speak clearly in your chosen language...')}
               </p>
             </div>
+
+            {isListening && (
+              <div className="w-full max-w-md pt-2">
+                <LiveAudioVisualizer
+                  audioLevels={audioLevels}
+                  recordingSeconds={recordingSeconds}
+                  label={t('voice.listeningShort', 'Listening...')}
+                  onStop={startListening}
+                  compact={true}
+                />
+              </div>
+            )}
           </div>
 
           {(transcript || response) && (
             <div className="space-y-4">
               {transcript && (
-                <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-1">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
-                    <User className="w-3.5 h-3.5" />
-                    <span>{t('voice.transcript', 'Your Spoken Input:')}</span>
+                <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+                    <div className="flex items-center gap-2">
+                      <User className="w-3.5 h-3.5" />
+                      <span>{t('voice.transcript', 'Your Spoken Input:')}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSendVoiceQuery(transcript)}
+                      disabled={!transcript.trim() || isLoading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Send className="w-3 h-3 rtl:rotate-180" />
+                      <span>{t('common.send', 'Send')}</span>
+                    </button>
                   </div>
-                  <p
-                    className="text-sm font-medium text-[var(--text-primary)]"
+                  <textarea
+                    rows={2}
+                    value={transcript}
+                    onChange={(e) => setTranscript(e.target.value)}
+                    className="w-full p-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:border-emerald-500 resize-none"
                     dir={detectTextDir(transcript, isRTL ? 'rtl' : 'ltr')}
-                  >
-                    {transcript}
-                  </p>
+                  />
                 </div>
               )}
 
@@ -687,7 +815,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center justify-center p-8 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)]">
+          <div className="flex flex-col items-center justify-center gap-4 p-8 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)]">
             <button
               type="button"
               onClick={startSTTDictation}
@@ -698,6 +826,18 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             >
               {isDictating ? <Square className="w-8 h-8 fill-current" /> : <Mic className="w-8 h-8" />}
             </button>
+
+            {isDictating && (
+              <div className="w-full max-w-md">
+                <LiveAudioVisualizer
+                  audioLevels={audioLevels}
+                  recordingSeconds={recordingSeconds}
+                  label={t('voice.listeningShort', 'Listening...')}
+                  onStop={startSTTDictation}
+                  compact={true}
+                />
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">

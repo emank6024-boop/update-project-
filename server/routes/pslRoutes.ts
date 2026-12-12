@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import {
   getGemini,
   callWithCandidateModels,
+  getOrderedCandidateModels,
   getFastModelConfig,
   safeParseJsonResponse,
   sendGeminiError,
@@ -78,21 +79,25 @@ OUTPUT FORMAT (Respond with valid JSON only):
 }`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'PSL Breakdown',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: `Translate and break down into Pakistan Sign Language (PSL):\n"${text}"`,
           config: getFastModelConfig(modelName, {
             systemInstruction,
             responseMimeType: 'application/json',
+            abortSignal: signal,
           }),
-        }),
-      16000
+        });
+      },
+      22000
     );
 
-    const parsed = safeParseJsonResponse<any>(response.text);
+    const parsed = safeParseJsonResponse<any>(response, 'PSL breakdown', usedModel);
     const normalizedSigns = (parsed.signs || parsed.tokens || []).map((s: any) => ({
       word: s.word || s.token || text,
       token: s.word || s.token || text,
@@ -212,21 +217,25 @@ OUTPUT FORMAT (JSON only):
       },
     ];
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'PSL Vision Gesture Analysis',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
           config: getFastModelConfig(modelName, {
             systemInstruction,
             responseMimeType: 'application/json',
+            abortSignal: signal,
           }),
-        }),
-      25000
+        });
+      },
+      26000
     );
 
-    const parsed = safeParseJsonResponse<any>(response.text);
+    const parsed = safeParseJsonResponse<any>(response, 'PSL sign image analysis', usedModel);
     const resultMeaning = parsed.meaning || (parsed.identified ? `Pakistan Sign Language gesture for ${parsed.signName}.` : 'This sign could not be confidently identified.');
 
     return res.json({

@@ -17,6 +17,7 @@ import {
   AdminAuditLog,
   Pagination,
 } from './types';
+import { apiFetch, parseApiJsonOrThrow } from '../lib/apiClient';
 
 const ADMIN_TOKEN_KEY = 'paklingo_admin_token';
 
@@ -51,53 +52,50 @@ async function adminFetch<T>(endpoint: string, options: RequestInit = {}): Promi
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(endpoint, {
+  const response = await apiFetch(endpoint, {
     ...options,
     headers,
   });
 
   if (response.status === 401 || response.status === 403) {
-    // Unauthorized or forbidden admin access
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.message || 'Administrative authorization required or session expired.');
+    return parseApiJsonOrThrow<T>(
+      response,
+      endpoint,
+      'Administrative authorization required or session expired.'
+    );
   }
 
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.message || `Request failed with status ${response.status}`);
-  }
-
-  return response.json();
+  return parseApiJsonOrThrow<T>(
+    response,
+    endpoint,
+    `Request failed with status ${response.status}`
+  );
 }
 
 export const AdminAPI = {
   async getBootstrapStatus(): Promise<{ passcodeConfigured: boolean; primaryAdminEmail: string }> {
-    const res = await fetch('/api/admin/bootstrap-status');
-    if (!res.ok) {
-      throw new Error('Failed to check administrator setup status');
-    }
-    return res.json();
+    const res = await apiFetch('/api/admin/bootstrap-status');
+    return parseApiJsonOrThrow(res, '/api/admin/bootstrap-status', 'Failed to check administrator setup status');
   },
 
   async setup(email: string, passcode: string): Promise<{ success: boolean; token: string; admin: AdminUser }> {
-    const res = await fetch('/api/admin/setup', {
+    const res = await apiFetch('/api/admin/setup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, passcode }),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || 'Administrator setup failed');
-    }
-
-    const data = await res.json();
+    const data = await parseApiJsonOrThrow<{ success: boolean; token: string; admin: AdminUser }>(
+      res,
+      '/api/admin/setup',
+      'Administrator setup failed'
+    );
     setStoredAdminToken(data.token);
     return data;
   },
 
   async firebaseLogin(token: string): Promise<{ success: boolean; token: string; admin: AdminUser }> {
-    const res = await fetch('/api/admin/firebase-login', {
+    const res = await apiFetch('/api/admin/firebase-login', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -106,29 +104,27 @@ export const AdminAPI = {
       body: JSON.stringify({ token }),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || 'Verified account login failed');
-    }
-
-    const data = await res.json();
+    const data = await parseApiJsonOrThrow<{ success: boolean; token: string; admin: AdminUser }>(
+      res,
+      '/api/admin/firebase-login',
+      'Verified account login failed'
+    );
     setStoredAdminToken(data.token);
     return data;
   },
 
   async login(email: string, password: string): Promise<{ success: boolean; token: string; admin: AdminUser }> {
-    const res = await fetch('/api/admin/login', {
+    const res = await apiFetch('/api/admin/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.message || 'Invalid administrator credentials');
-    }
-
-    const data = await res.json();
+    const data = await parseApiJsonOrThrow<{ success: boolean; token: string; admin: AdminUser }>(
+      res,
+      '/api/admin/login',
+      'Invalid administrator credentials'
+    );
     setStoredAdminToken(data.token);
     return data;
   },
@@ -267,7 +263,7 @@ export const AdminAPI = {
   async exportData(type: 'users' | 'activity' | 'conversations' | 'documents', format: 'csv' | 'json'): Promise<void> {
     const token = getStoredAdminToken();
     const url = `/api/admin/export?type=${type}&format=${format}`;
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       headers: {
         Authorization: `Bearer ${token || ''}`,
       },

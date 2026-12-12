@@ -668,29 +668,66 @@ pre,
   font-variant-numeric: tabular-nums;
 }
 
-/* Pakistani Regional Scripts Font Support — Scoped so headers & buttons never shift height */
+/* Pakistani Regional Scripts Font Support — Prevent Nastaliq vertical glyph clipping */
 [dir="rtl"] {
   font-family: 'Noto Sans Arabic', 'Noto Naskh Arabic', 'Noto Nastaliq Urdu', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
+html[data-language="ur"],
+html[data-language="ur"] body,
 html[data-language="ur"] [dir="rtl"],
+html[data-language="pa"],
+html[data-language="pa"] body,
 html[data-language="pa"] [dir="rtl"],
+html[data-language="skr"],
+html[data-language="skr"] body,
 html[data-language="skr"] [dir="rtl"],
+html[data-language="hnd"],
+html[data-language="hnd"] body,
 html[data-language="hnd"] [dir="rtl"],
+html[data-language="ks"],
+html[data-language="ks"] body,
 html[data-language="ks"] [dir="rtl"],
+html[data-language="brh"],
+html[data-language="brh"] body,
 html[data-language="brh"] [dir="rtl"] {
   font-family: 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', 'Noto Sans Arabic', system-ui, sans-serif;
-  line-height: 1.75;
+  line-height: 1.85;
 }
 
 html[data-language="sd"],
 html[data-language="sd"] body,
 html[data-language="sd"] [dir="rtl"],
 [lang="sd"],
+html[data-language="ps"],
+html[data-language="ps"] body,
 html[data-language="ps"] [dir="rtl"],
+html[data-language="bal"],
+html[data-language="bal"] body,
 html[data-language="bal"] [dir="rtl"] {
   font-family: 'Noto Sans Arabic', 'Noto Naskh Arabic', 'Plus Jakarta Sans', system-ui, sans-serif;
-  line-height: 1.7;
+  line-height: 1.75;
+}
+
+/* Nastaliq-safe vertical metrics on form inputs, selects, buttons, badges & chat text */
+html[dir="rtl"] input,
+html[dir="rtl"] textarea,
+html[dir="rtl"] select {
+  line-height: 1.65;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+html[dir="rtl"] h1,
+html[dir="rtl"] h2,
+html[dir="rtl"] h3,
+html[dir="rtl"] h4 {
+  line-height: 1.55;
+}
+
+html[dir="rtl"] .pak-glass-card,
+html[dir="rtl"] .pak-card {
+  overflow-wrap: anywhere;
 }
 
 /* Bidirectional Text Isolation Utilities for Mixed RTL + English/Roman Content */
@@ -707,18 +744,18 @@ bdi,
   unicode-bidi: isolate;
 }
 
-/* Keep navbar and subnav control heights consistent across all scripts */
+/* Keep navbar and subnav control heights consistent without clipping Nastaliq ascenders/descenders */
 header#main-navbar button,
 header#main-navbar a,
 header#main-navbar span,
 #module-subnav button,
 #module-subnav span {
-  line-height: 1.25 !important;
+  line-height: 1.45 !important;
 }
 
 .font-urdu {
   font-family: 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', 'Plus Jakarta Sans', system-ui, sans-serif;
-  line-height: 1.75;
+  line-height: 1.85;
 }
 
 /* Shimmer Animation for Skeletons & Placeholders */

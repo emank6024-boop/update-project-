@@ -1,12 +1,47 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { Response } from 'express';
-import { getGeminiApiKey, getGeminiKeySource } from './env.js';
+import { getGeminiApiKey, getGeminiKeyDiagnostics, getGeminiKeySource } from './env.js';
 
 // Cached Gemini clients bound to the active API key
 let geminiClient: GoogleGenAI | null = null;
 let geminiClientKey = '';
 let ttsGeminiClient: GoogleGenAI | null = null;
 let ttsGeminiClientKey = '';
+
+const DEFAULT_TIMEOUT_ENV = Number(process.env.GEMINI_TIMEOUT_MS || 30000);
+export const DEFAULT_GEMINI_TIMEOUT_MS =
+  Number.isFinite(DEFAULT_TIMEOUT_ENV) && DEFAULT_TIMEOUT_ENV >= 5000
+    ? DEFAULT_TIMEOUT_ENV
+    : 30000;
+
+export function resolveTimeoutMs(requestedMs?: number, enforceExact = false): number {
+  if (enforceExact && typeof requestedMs === 'number' && requestedMs > 0) {
+    return requestedMs;
+  }
+  if (typeof requestedMs === 'number' && requestedMs > DEFAULT_GEMINI_TIMEOUT_MS) {
+    return requestedMs;
+  }
+  return DEFAULT_GEMINI_TIMEOUT_MS;
+}
+
+export function sanitizeProviderMessage(raw: string): string {
+  return String(raw || '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, 'AIza***REDACTED***')
+    .replace(/AQ\.[0-9A-Za-z_-]{10,}/g, 'AQ.***REDACTED***')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer ***REDACTED***')
+    .trim();
+}
+
+export function logGeminiDiagnostic(
+  stage: string,
+  meta: Record<string, string | number | boolean | undefined>
+): void {
+  const safeFields = Object.entries(meta)
+    .filter(([, v]) => v !== undefined && v !== '')
+    .map(([k, v]) => `${k}=${typeof v === 'string' ? sanitizeProviderMessage(v) : v}`)
+    .join(' ');
+  console.info(`[Gemini] stage=${stage}${safeFields ? ' ' + safeFields : ''}`);
+}
 
 export function getGemini(): GoogleGenAI | null {
   const key = getGeminiApiKey();
@@ -47,14 +82,48 @@ export function getTtsGemini(): GoogleGenAI | null {
   return ttsGeminiClient;
 }
 
-// Helper to prevent hanging API calls
-export function callGeminiWithTimeout<T>(promise: Promise<T>, timeoutMs = 15000): Promise<T> {
+// Helper to prevent hanging API calls with AbortController support
+export function callGeminiWithTimeout<T>(
+  promiseOrFactory: Promise<T> | ((signal: AbortSignal) => Promise<T>),
+  timeoutMs = DEFAULT_GEMINI_TIMEOUT_MS,
+  externalSignal?: AbortSignal
+): Promise<T> {
+  const effectiveTimeout = resolveTimeoutMs(timeoutMs);
+  const controller = new AbortController();
   let timer: NodeJS.Timeout;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const targetPromise =
+    typeof promiseOrFactory === 'function'
+      ? promiseOrFactory(controller.signal)
+      : promiseOrFactory;
+
   const timeoutPromise = new Promise<T>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Gemini call timed out after ${timeoutMs}ms`)), timeoutMs);
+    timer = setTimeout(() => {
+      controller.abort();
+      const timeoutErr = new Error(`Gemini call timed out after ${effectiveTimeout}ms`) as Error & {
+        status?: number;
+        code?: string;
+      };
+      timeoutErr.status = 504;
+      timeoutErr.code = 'AI_TIMEOUT';
+      reject(timeoutErr);
+    }, effectiveTimeout);
   });
-  return Promise.race([promise, timeoutPromise]).finally(() => {
+
+  return Promise.race([targetPromise, timeoutPromise]).finally(() => {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   });
 }
 
@@ -101,7 +170,7 @@ export async function deduplicateRequest<T>(key: string, factory: () => Promise<
   return promise;
 }
 
-// Active, supported Gemini models
+// Active, supported Gemini models per @google/genai model guidelines
 export const CANDIDATE_GEMINI_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.5-flash-lite',
@@ -112,7 +181,7 @@ let preferredWorkingModel: string | null = 'gemini-4-hydrogen';
 // Track rate-limited models (429 / RESOURCE_EXHAUSTED) so we skip them during cooldown
 const rateLimitedModels = new Map<string, number>();
 
-export function markModelRateLimited(modelName: string, cooldownMs = 15 * 60 * 1000): void {
+export function markModelRateLimited(modelName: string, cooldownMs = 5 * 60 * 1000): void {
   rateLimitedModels.set(modelName, Date.now() + cooldownMs);
   if (preferredWorkingModel === modelName) {
     const nextAvailable = CANDIDATE_GEMINI_MODELS.find((m) => !isModelRateLimited(m));
@@ -151,20 +220,25 @@ export function markWorkingModel(modelName: string): void {
 export function getGeminiStatusSnapshot() {
   const activeModels = getOrderedCandidateModels();
   const coolingDown = CANDIDATE_GEMINI_MODELS.filter((m) => isModelRateLimited(m));
+  const keyDiag = getGeminiKeyDiagnostics();
   return {
-    hasGeminiKey: Boolean(getGeminiApiKey()),
-    keySource: getGeminiKeySource(),
+    hasGeminiKey: keyDiag.detected,
+    keySource: keyDiag.source,
+    keyDiagnostics: keyDiag,
     candidateModels: [...CANDIDATE_GEMINI_MODELS],
     preferredModel: preferredWorkingModel,
     orderedModels: activeModels,
     rateLimitedModels: coolingDown,
+    timeoutMs: DEFAULT_GEMINI_TIMEOUT_MS,
   };
 }
 
 /**
  * Normalizes model generation configuration:
- * Strips deprecated sampling parameters (temperature, topP, topK, candidateCount)
- * for Gemini 4 series models to avoid unsupported parameter errors.
+ * - Strips deprecated sampling parameters (temperature, topP, topK, candidateCount)
+ *   for Gemini 4 series models to avoid unsupported parameter errors.
+ * - Uses ThinkingLevel.LOW by default on Gemini 4 models for low-latency text
+ *   unless thinkingConfig is already explicitly supplied.
  */
 export function getFastModelConfig(
   modelName: string,
@@ -176,13 +250,193 @@ export function getFastModelConfig(
     delete cleaned.topP;
     delete cleaned.topK;
     delete cleaned.candidateCount;
+    if (!cleaned.thinkingConfig) {
+      cleaned.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+    }
   }
   return cleaned;
 }
 
+export interface ExtractedGeminiResponse {
+  text: string;
+  candidateCount: number;
+  finishReason?: string;
+  promptBlockReason?: string;
+  thoughtPartCount: number;
+  answerPartCount: number;
+}
+
+const SAFETY_FINISH_REASONS = new Set([
+  'SAFETY',
+  'PROHIBITED_CONTENT',
+  'BLOCKLIST',
+  'SPII',
+  'IMAGE_SAFETY',
+  'RECITATION',
+]);
+
+export function extractGeminiResponseMetadata(response: any): ExtractedGeminiResponse {
+  let sdkText = '';
+  try {
+    sdkText = typeof response?.text === 'string' ? response.text : '';
+  } catch {
+    sdkText = '';
+  }
+
+  const candidates = Array.isArray(response?.candidates) ? response.candidates : [];
+  const firstCandidate = candidates[0];
+  const finishReason: string | undefined = firstCandidate?.finishReason || undefined;
+  const promptBlockReason: string | undefined =
+    response?.promptFeedback?.blockReason || undefined;
+
+  const parts = Array.isArray(firstCandidate?.content?.parts)
+    ? firstCandidate.content.parts
+    : [];
+
+  let thoughtPartCount = 0;
+  let answerPartCount = 0;
+  const partTexts: string[] = [];
+
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    if (part.thought === true) {
+      thoughtPartCount++;
+      continue;
+    }
+    if (typeof part.text === 'string' && part.text.length > 0) {
+      answerPartCount++;
+      partTexts.push(part.text);
+    }
+  }
+
+  const joinedParts = partTexts.join('');
+  const finalText = (sdkText || joinedParts || '').trim();
+
+  return {
+    text: finalText,
+    candidateCount: candidates.length,
+    finishReason,
+    promptBlockReason,
+    thoughtPartCount,
+    answerPartCount,
+  };
+}
+
+export function extractStreamChunk(chunk: any): {
+  text: string;
+  candidateCount: number;
+  finishReason?: string;
+  promptBlockReason?: string;
+} {
+  let sdkText = '';
+  try {
+    sdkText = typeof chunk?.text === 'string' ? chunk.text : '';
+  } catch {
+    sdkText = '';
+  }
+
+  const candidates = Array.isArray(chunk?.candidates) ? chunk.candidates : [];
+  const first = candidates[0];
+  const finishReason: string | undefined = first?.finishReason || undefined;
+  const promptBlockReason: string | undefined = chunk?.promptFeedback?.blockReason || undefined;
+
+  if (!sdkText && Array.isArray(first?.content?.parts)) {
+    sdkText = first.content.parts
+      .filter((p: any) => p && p.thought !== true && typeof p.text === 'string')
+      .map((p: any) => p.text)
+      .join('');
+  }
+
+  return {
+    text: sdkText,
+    candidateCount: candidates.length,
+    finishReason,
+    promptBlockReason,
+  };
+}
+
+export function buildEmptyResponseError(
+  meta: {
+    candidateCount?: number;
+    finishReason?: string;
+    promptBlockReason?: string;
+    thoughtPartCount?: number;
+  },
+  actionContext = 'AI request',
+  modelName = 'unknown'
+): Error & { status: number; code: string; metadata?: Record<string, any> } {
+  const { candidateCount = 0, finishReason, promptBlockReason, thoughtPartCount = 0 } = meta;
+
+  if (promptBlockReason || (finishReason && SAFETY_FINISH_REASONS.has(finishReason))) {
+    const reason = promptBlockReason || finishReason || 'SAFETY';
+    const err = new Error(
+      `Gemini blocked or safety-filtered the response (reason: ${reason}).`
+    ) as Error & { status: number; code: string; metadata?: Record<string, any> };
+    err.status = 422;
+    err.code = 'SAFETY_FILTERED';
+    err.metadata = { modelName, candidateCount, finishReason, promptBlockReason };
+    return err;
+  }
+
+  if (finishReason === 'MAX_TOKENS') {
+    const err = new Error(
+      `${actionContext} reached the model token limit before generating visible output (finishReason: MAX_TOKENS).`
+    ) as Error & { status: number; code: string; metadata?: Record<string, any> };
+    err.status = 502;
+    err.code = 'MAX_TOKENS_EMPTY';
+    err.metadata = { modelName, candidateCount, finishReason, thoughtPartCount };
+    return err;
+  }
+
+  const detail = [
+    `model=${modelName}`,
+    `candidates=${candidateCount}`,
+    finishReason ? `finishReason=${finishReason}` : '',
+    thoughtPartCount > 0 ? `thoughtOnlyParts=${thoughtPartCount}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const err = new Error(
+    `Gemini returned an empty response (${detail}).`
+  ) as Error & { status: number; code: string; metadata?: Record<string, any> };
+  err.status = 502;
+  err.code = 'EMPTY_PROVIDER_RESPONSE';
+  err.metadata = { modelName, candidateCount, finishReason, promptBlockReason, thoughtPartCount };
+  return err;
+}
+
+export function extractGeminiTextOrThrow(
+  response: any,
+  actionContext = 'AI request',
+  modelName = preferredWorkingModel || CANDIDATE_GEMINI_MODELS[0]
+): string {
+  const meta = extractGeminiResponseMetadata(response);
+  logGeminiDiagnostic('response_received', {
+    action: actionContext,
+    model: modelName,
+    candidateCount: meta.candidateCount,
+    finishReason: meta.finishReason || 'none',
+    promptBlockReason: meta.promptBlockReason || 'none',
+    thoughtPartCount: meta.thoughtPartCount,
+    extractedLength: meta.text.length,
+    status: meta.text ? 'ok' : 'empty',
+  });
+
+  if (!meta.text) {
+    throw buildEmptyResponseError(meta, actionContext, modelName);
+  }
+  return meta.text;
+}
+
+function getErrStatus(err: any): number | undefined {
+  const raw = err?.status ?? err?.statusCode ?? err?.cause?.status;
+  return typeof raw === 'number' ? raw : undefined;
+}
+
 export function isQuotaExhaustedError(err: any): boolean {
   if (!err) return false;
-  if (err.status === 429) return true;
+  if (getErrStatus(err) === 429) return true;
   const msg = typeof err.message === 'string' ? err.message : JSON.stringify(err);
   return (
     msg.includes('429') ||
@@ -192,9 +446,23 @@ export function isQuotaExhaustedError(err: any): boolean {
   );
 }
 
+export function isServiceOverloadError(err: any): boolean {
+  if (!err) return false;
+  const st = getErrStatus(err);
+  if (st === 503) return true;
+  const msg = typeof err.message === 'string' ? err.message : JSON.stringify(err);
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.toLowerCase().includes('overloaded') ||
+    msg.toLowerCase().includes('service unavailable')
+  );
+}
+
 export function isAuthOrKeyError(err: any): boolean {
   if (!err) return false;
-  if (err.status === 401 || err.status === 403) return true;
+  const st = getErrStatus(err);
+  if (st === 401 || st === 403) return true;
   const msg = typeof err.message === 'string' ? err.message : JSON.stringify(err);
   return (
     msg.includes('API_KEY_INVALID') ||
@@ -205,71 +473,176 @@ export function isAuthOrKeyError(err: any): boolean {
   );
 }
 
+export function isUnsupportedModelError(err: any): boolean {
+  if (!err) return false;
+  if (getErrStatus(err) === 404) return true;
+  const msg = typeof err.message === 'string' ? err.message : JSON.stringify(err);
+  const lower = msg.toLowerCase();
+  return (
+    msg.includes('NOT_FOUND') ||
+    lower.includes('is not found') ||
+    lower.includes('not supported for generatecontent')
+  );
+}
+
+export function isTransientRetryableError(err: any): boolean {
+  if (!err || isAuthOrKeyError(err) || isUnsupportedModelError(err)) return false;
+  if (err?.code === 'SAFETY_FILTERED') return false;
+  if (err?.name === 'AbortError' || err?.code === 'AI_TIMEOUT') return false;
+  if (isQuotaExhaustedError(err) || isServiceOverloadError(err)) return true;
+  const st = getErrStatus(err);
+  if (st === 500 || st === 502) return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    msg.includes('econnreset') ||
+    msg.includes('internal error') ||
+    msg.includes('temporarily unavailable')
+  );
+}
+
 export interface ClassifiedGeminiError {
   status: number;
+  providerStatus?: number;
   code: string;
+  failureCategory:
+    | 'MISSING_ENV_VAR'
+    | 'MALFORMED_API_KEY'
+    | 'API_KEY_INVALID'
+    | 'PERMISSION_DENIED'
+    | 'UNSUPPORTED_MODEL'
+    | 'QUOTA_EXHAUSTED'
+    | 'SERVICE_OVERLOAD'
+    | 'SAFETY_FILTERED'
+    | 'EMPTY_PROVIDER_RESPONSE'
+    | 'AI_TIMEOUT'
+    | 'NETWORK_ERROR'
+    | 'GEMINI_API_ERROR';
   message: string;
+  sanitizedProviderMessage: string;
+  metadata?: Record<string, any>;
 }
 
 export function classifyGeminiError(err: any, actionContext = 'AI request'): ClassifiedGeminiError {
-  if (!getGeminiApiKey()) {
+  const keyDiag = getGeminiKeyDiagnostics();
+  if (!keyDiag.detected) {
     return {
       status: 503,
       code: 'AI_UNAVAILABLE',
+      failureCategory: 'MISSING_ENV_VAR',
       message:
-        'Gemini API key is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+        'GEMINI_API_KEY environment variable is not configured on the server. Please set GEMINI_API_KEY in Settings > Secrets.',
+      sanitizedProviderMessage: 'Missing GEMINI_API_KEY environment variable.',
     };
   }
 
-  const rawMsg =
+  if (keyDiag.looksMalformed) {
+    return {
+      status: 400,
+      code: 'MALFORMED_API_KEY',
+      failureCategory: 'MALFORMED_API_KEY',
+      message:
+        'The configured GEMINI_API_KEY appears malformed (placeholder text, whitespace, or invalid length). Please update GEMINI_API_KEY in Settings > Secrets.',
+      sanitizedProviderMessage: 'Configured GEMINI_API_KEY failed format sanity check.',
+    };
+  }
+
+  const providerStatus = getErrStatus(err);
+  const rawMsg = sanitizeProviderMessage(
     typeof err?.message === 'string'
       ? err.message
       : typeof err === 'string'
       ? err
-      : 'Unknown Gemini API error';
+      : 'Unknown Gemini API error'
+  );
   const lower = rawMsg.toLowerCase();
 
-  if (isAuthOrKeyError(err)) {
+  if (err?.code === 'SAFETY_FILTERED') {
     return {
-      status: err?.status === 403 ? 403 : 401,
-      code: rawMsg.includes('PERMISSION_DENIED') ? 'PERMISSION_DENIED' : 'API_KEY_INVALID',
-      message:
-        'The configured Gemini API key was rejected or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets.',
+      status: 422,
+      providerStatus,
+      code: 'SAFETY_FILTERED',
+      failureCategory: 'SAFETY_FILTERED',
+      message: rawMsg || 'Gemini safety filters blocked this request or response.',
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
+      metadata: err?.metadata,
+    };
+  }
+
+  if (err?.code === 'EMPTY_PROVIDER_RESPONSE' || err?.code === 'MAX_TOKENS_EMPTY') {
+    return {
+      status: 502,
+      providerStatus,
+      code: err.code,
+      failureCategory: 'EMPTY_PROVIDER_RESPONSE',
+      message: rawMsg,
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
+      metadata: err?.metadata,
+    };
+  }
+
+  if (isAuthOrKeyError(err)) {
+    const isPerm = providerStatus === 403 || rawMsg.includes('PERMISSION_DENIED');
+    return {
+      status: isPerm ? 403 : 401,
+      providerStatus: providerStatus || (isPerm ? 403 : 400),
+      code: isPerm ? 'PERMISSION_DENIED' : 'API_KEY_INVALID',
+      failureCategory: isPerm ? 'PERMISSION_DENIED' : 'API_KEY_INVALID',
+      message: isPerm
+        ? 'Gemini API returned 403 Permission Denied for this API key/project. Please check API enablement and permissions in Settings > Secrets.'
+        : 'Gemini API rejected the API key (invalid or revoked key). Please verify GEMINI_API_KEY in Settings > Secrets.',
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
     };
   }
 
   if (isQuotaExhaustedError(err)) {
     return {
       status: 429,
+      providerStatus: providerStatus || 429,
       code: 'QUOTA_EXHAUSTED',
+      failureCategory: 'QUOTA_EXHAUSTED',
       message:
-        'Gemini API rate limit or quota exceeded. Please wait a moment and retry, or check your quota in Settings > Secrets.',
+        'Gemini API quota or rate limit exceeded (429 RESOURCE_EXHAUSTED). Please wait briefly before retrying or check billing/quota in Settings > Secrets.',
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
     };
   }
 
-  if (
-    err?.status === 404 ||
-    rawMsg.includes('NOT_FOUND') ||
-    lower.includes('is not found') ||
-    lower.includes('not supported for generatecontent')
-  ) {
+  if (isUnsupportedModelError(err)) {
     return {
       status: 502,
+      providerStatus: providerStatus || 404,
       code: 'UNSUPPORTED_MODEL',
+      failureCategory: 'UNSUPPORTED_MODEL',
       message: `The requested Gemini model is unavailable or unsupported (${rawMsg.slice(0, 160)}).`,
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
+    };
+  }
+
+  if (isServiceOverloadError(err)) {
+    return {
+      status: 503,
+      providerStatus: providerStatus || 503,
+      code: 'SERVICE_OVERLOAD',
+      failureCategory: 'SERVICE_OVERLOAD',
+      message:
+        'Gemini API is temporarily overloaded (503 Service Unavailable). Please retry in a few moments.',
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
     };
   }
 
   if (
-    err?.status === 504 ||
+    providerStatus === 504 ||
+    err?.code === 'AI_TIMEOUT' ||
     lower.includes('timed out') ||
     lower.includes('etimedout') ||
     err?.name === 'AbortError'
   ) {
     return {
       status: 504,
+      providerStatus: providerStatus || 504,
       code: 'AI_TIMEOUT',
+      failureCategory: 'AI_TIMEOUT',
       message: `${actionContext} timed out waiting for Gemini. Please try again.`,
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
     };
   }
 
@@ -282,15 +655,21 @@ export function classifyGeminiError(err: any, actionContext = 'AI request'): Cla
   ) {
     return {
       status: 502,
+      providerStatus,
       code: 'NETWORK_ERROR',
+      failureCategory: 'NETWORK_ERROR',
       message: 'Unable to reach the Gemini API due to a network connectivity issue. Please retry.',
+      sanitizedProviderMessage: rawMsg.slice(0, 240),
     };
   }
 
   return {
     status: 502,
+    providerStatus,
     code: 'GEMINI_API_ERROR',
+    failureCategory: 'GEMINI_API_ERROR',
     message: `${actionContext} failed: ${rawMsg.slice(0, 220)}`,
+    sanitizedProviderMessage: rawMsg.slice(0, 240),
   };
 }
 
@@ -300,17 +679,39 @@ export function sendGeminiError(
   actionContext = 'AI request'
 ): Response {
   const classified = classifyGeminiError(err, actionContext);
+  logGeminiDiagnostic('error_response', {
+    action: actionContext,
+    httpStatus: classified.status,
+    code: classified.code,
+    category: classified.failureCategory,
+    providerStatus: classified.providerStatus,
+    detail: classified.sanitizedProviderMessage.slice(0, 140),
+  });
   return res.status(classified.status).json({
     error: classified.code,
     code: classified.code,
+    failureCategory: classified.failureCategory,
+    providerStatus: classified.providerStatus,
+    metadata: classified.metadata,
     message: classified.message,
   });
 }
 
-export function safeParseJsonResponse<T = any>(rawText: string | undefined): T {
+export function safeParseJsonResponse<T = any>(
+  rawTextOrResponse: string | any | undefined,
+  actionContext = 'Structured AI Response',
+  modelName = preferredWorkingModel || CANDIDATE_GEMINI_MODELS[0]
+): T {
+  const rawText =
+    typeof rawTextOrResponse === 'string'
+      ? rawTextOrResponse
+      : rawTextOrResponse && typeof rawTextOrResponse === 'object'
+        ? extractGeminiTextOrThrow(rawTextOrResponse, actionContext, modelName)
+        : '';
+
   const text = (rawText || '').trim();
   if (!text) {
-    throw new Error('Gemini returned an empty JSON response.');
+    throw buildEmptyResponseError({ candidateCount: 0 }, actionContext, modelName);
   }
 
   try {
@@ -328,96 +729,297 @@ export function safeParseJsonResponse<T = any>(rawText: string | undefined): T {
       if (match) {
         return JSON.parse(match[0]) as T;
       }
-      throw new Error('Gemini returned malformed JSON.');
+      const parseErr = new Error('Gemini returned malformed JSON.') as Error & {
+        status?: number;
+        code?: string;
+      };
+      parseErr.status = 502;
+      parseErr.code = 'BACKEND_PARSING_ERROR';
+      throw parseErr;
     }
   }
 }
 
-// Resilient candidate model execution that remembers the fastest working model and skips rate-limited models
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+// Resilient candidate model execution with bounded exponential backoff on 429/503 and immediate stop on auth/safety errors
 export async function callWithCandidateModels<T>(
   actionName: string,
-  operation: (modelName: string) => Promise<T>,
-  timeoutMs = 14000
+  operation: (modelName: string, signal?: AbortSignal) => Promise<T>,
+  timeoutMs = DEFAULT_GEMINI_TIMEOUT_MS,
+  externalSignal?: AbortSignal
 ): Promise<T> {
   let lastError: any = null;
   const models = getOrderedCandidateModels();
+  const maxTransientPasses = 2;
 
-  for (const modelName of models) {
-    try {
-      const result = await callGeminiWithTimeout(operation(modelName), timeoutMs);
-      if (result) {
-        markWorkingModel(modelName);
-        return result;
+  for (let pass = 0; pass < maxTransientPasses; pass++) {
+    if (pass > 0) {
+      const backoffMs = Math.min(2400, 650 * Math.pow(2, pass - 1) + Math.floor(Math.random() * 200));
+      await sleepWithAbort(backoffMs, externalSignal);
+    }
+
+    let sawRetryableThisPass = false;
+
+    for (const modelName of models) {
+      if (externalSignal?.aborted) {
+        throw Object.assign(new Error('Request cancelled'), { name: 'AbortError' });
       }
-    } catch (err: any) {
-      lastError = err;
-      if (isAuthOrKeyError(err)) {
-        // Invalid API key or permission error won't succeed on fallback models
-        throw err;
+      try {
+        logGeminiDiagnostic('request_started', {
+          action: actionName,
+          model: modelName,
+          pass: pass + 1,
+        });
+        const result = await callGeminiWithTimeout(
+          (signal) => operation(modelName, signal),
+          timeoutMs,
+          externalSignal
+        );
+        if (result) {
+          markWorkingModel(modelName);
+          return result;
+        }
+      } catch (err: any) {
+        lastError = err;
+        logGeminiDiagnostic('model_attempt_failed', {
+          action: actionName,
+          model: modelName,
+          pass: pass + 1,
+          error: sanitizeProviderMessage(err?.message || String(err)).slice(0, 120),
+        });
+        if (isAuthOrKeyError(err) || err?.code === 'SAFETY_FILTERED' || err?.name === 'AbortError') {
+          throw err;
+        }
+        if (isQuotaExhaustedError(err)) {
+          markModelRateLimited(modelName);
+        }
+        if (isTransientRetryableError(err)) {
+          sawRetryableThisPass = true;
+        }
       }
-      if (isQuotaExhaustedError(err)) {
-        markModelRateLimited(modelName);
-      }
+    }
+
+    if (!sawRetryableThisPass) {
+      break;
     }
   }
 
   throw lastError || new Error(`All candidate models failed for ${actionName}`);
 }
 
-export async function probeGeminiConnectivity(): Promise<{
+export interface GeminiDiagnosticReport {
   ok: boolean;
+  success: boolean;
+  connectivity: 'SUCCESS' | 'FAILED';
+  httpStatus: number;
+  apiKeyDetected: boolean;
   hasGeminiKey: boolean;
   keySource: string;
-  model?: string;
-  latencyMs?: number;
+  keyDiagnostics: ReturnType<typeof getGeminiKeyDiagnostics>;
+  model: string;
+  durationMs: number;
+  latencyMs: number;
+  candidateCount?: number;
+  finishReason?: string;
+  promptBlockReason?: string;
+  extractedLength?: number;
   responsePreview?: string;
+  exactMatch?: boolean;
   errorCode?: string;
+  failureCategory?: string;
+  providerStatus?: number;
+  quotaStatus: 'ok' | 'exhausted' | 'unavailable';
   message: string;
-}> {
+}
+
+export async function probeGeminiConnectivity(options?: {
+  model?: string;
+  expectedToken?: string;
+  timeoutMs?: number;
+}): Promise<GeminiDiagnosticReport> {
   const snapshot = getGeminiStatusSnapshot();
+  const expectedToken = options?.expectedToken || 'PAKLINGO_AI_OK';
+  const requestedModel = options?.model || snapshot.orderedModels[0] || CANDIDATE_GEMINI_MODELS[0];
+  const keyDiag = snapshot.keyDiagnostics;
+  const startedAt = Date.now();
+
+  if (!keyDiag.detected) {
+    return {
+      ok: false,
+      success: false,
+      connectivity: 'FAILED',
+      httpStatus: 503,
+      apiKeyDetected: false,
+      hasGeminiKey: false,
+      keySource: keyDiag.source,
+      keyDiagnostics: keyDiag,
+      model: requestedModel,
+      durationMs: 0,
+      latencyMs: 0,
+      errorCode: 'AI_UNAVAILABLE',
+      failureCategory: 'MISSING_ENV_VAR',
+      quotaStatus: 'unavailable',
+      message:
+        'GEMINI_API_KEY is missing from environment variables and .env.local/.env files.',
+    };
+  }
+
+  if (keyDiag.looksMalformed) {
+    return {
+      ok: false,
+      success: false,
+      connectivity: 'FAILED',
+      httpStatus: 400,
+      apiKeyDetected: true,
+      hasGeminiKey: true,
+      keySource: keyDiag.source,
+      keyDiagnostics: keyDiag,
+      model: requestedModel,
+      durationMs: 0,
+      latencyMs: 0,
+      errorCode: 'MALFORMED_API_KEY',
+      failureCategory: 'MALFORMED_API_KEY',
+      quotaStatus: 'unavailable',
+      message:
+        'GEMINI_API_KEY was found but appears malformed (invalid length, whitespace, or placeholder text).',
+    };
+  }
+
   const ai = getGemini();
   if (!ai) {
     return {
       ok: false,
+      success: false,
+      connectivity: 'FAILED',
+      httpStatus: 503,
+      apiKeyDetected: false,
       hasGeminiKey: false,
-      keySource: snapshot.keySource,
+      keySource: keyDiag.source,
+      keyDiagnostics: keyDiag,
+      model: requestedModel,
+      durationMs: 0,
+      latencyMs: 0,
       errorCode: 'AI_UNAVAILABLE',
-      message: 'GEMINI_API_KEY is not configured on the server.',
+      failureCategory: 'MISSING_ENV_VAR',
+      quotaStatus: 'unavailable',
+      message: 'Failed to initialize Gemini client.',
     };
   }
 
-  const startedAt = Date.now();
+  let usedModel = requestedModel;
   try {
-    let usedModel = snapshot.orderedModels[0] || CANDIDATE_GEMINI_MODELS[0];
-    const response = await callWithCandidateModels(
-      'AI Connectivity Probe',
-      (modelName) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: 'Reply with exactly: OK',
-        });
-      },
-      12000
-    );
-    const text = (response.text || '').trim();
+    const response = options?.model
+      ? await callGeminiWithTimeout(
+          (signal) =>
+            ai.models.generateContent({
+              model: requestedModel,
+              contents: `Reply with exactly: ${expectedToken}`,
+              config: getFastModelConfig(requestedModel, { abortSignal: signal }),
+            }),
+          options?.timeoutMs || 20000
+        )
+      : await callWithCandidateModels(
+          'Gemini Diagnostic Probe',
+          (modelName, signal) => {
+            usedModel = modelName;
+            return ai.models.generateContent({
+              model: modelName,
+              contents: `Reply with exactly: ${expectedToken}`,
+              config: getFastModelConfig(modelName, { abortSignal: signal }),
+            });
+          },
+          options?.timeoutMs || 20000
+        );
+
+    const durationMs = Date.now() - startedAt;
+    const meta = extractGeminiResponseMetadata(response);
+    const text = meta.text;
+    const exactMatch = text === expectedToken || text.includes(expectedToken);
+
+    if (!text) {
+      const emptyErr = buildEmptyResponseError(meta, 'Gemini diagnostic probe', usedModel);
+      return {
+        ok: false,
+        success: false,
+        connectivity: 'FAILED',
+        httpStatus: emptyErr.status,
+        apiKeyDetected: true,
+        hasGeminiKey: true,
+        keySource: keyDiag.source,
+        keyDiagnostics: keyDiag,
+        model: usedModel,
+        durationMs,
+        latencyMs: durationMs,
+        candidateCount: meta.candidateCount,
+        finishReason: meta.finishReason,
+        promptBlockReason: meta.promptBlockReason,
+        extractedLength: 0,
+        exactMatch: false,
+        errorCode: emptyErr.code,
+        failureCategory: emptyErr.code,
+        quotaStatus: 'ok',
+        message: emptyErr.message,
+      };
+    }
+
     return {
-      ok: Boolean(text),
+      ok: true,
+      success: true,
+      connectivity: 'SUCCESS',
+      httpStatus: 200,
+      apiKeyDetected: true,
       hasGeminiKey: true,
-      keySource: snapshot.keySource,
+      keySource: keyDiag.source,
+      keyDiagnostics: keyDiag,
       model: usedModel,
-      latencyMs: Date.now() - startedAt,
-      responsePreview: text.slice(0, 80),
-      message: text ? 'Gemini API connectivity verified.' : 'Gemini returned an empty response.',
+      durationMs,
+      latencyMs: durationMs,
+      candidateCount: meta.candidateCount,
+      finishReason: meta.finishReason,
+      promptBlockReason: meta.promptBlockReason,
+      extractedLength: text.length,
+      responsePreview: text.slice(0, 120),
+      exactMatch,
+      quotaStatus: 'ok',
+      message: exactMatch
+        ? `Gemini API verified (${expectedToken}).`
+        : 'Gemini API responded with non-empty text.',
     };
   } catch (err: any) {
-    const classified = classifyGeminiError(err, 'Gemini connectivity probe');
+    const durationMs = Date.now() - startedAt;
+    const classified = classifyGeminiError(err, 'Gemini diagnostic probe');
     return {
       ok: false,
+      success: false,
+      connectivity: 'FAILED',
+      httpStatus: classified.status,
+      apiKeyDetected: true,
       hasGeminiKey: true,
-      keySource: snapshot.keySource,
-      latencyMs: Date.now() - startedAt,
+      keySource: keyDiag.source,
+      keyDiagnostics: keyDiag,
+      model: usedModel,
+      durationMs,
+      latencyMs: durationMs,
       errorCode: classified.code,
+      failureCategory: classified.failureCategory,
+      providerStatus: classified.providerStatus,
+      quotaStatus: classified.code === 'QUOTA_EXHAUSTED' ? 'exhausted' : 'unavailable',
       message: classified.message,
     };
   }

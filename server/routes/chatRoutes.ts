@@ -11,6 +11,11 @@ import {
   classifyGeminiError,
   sendGeminiError,
   getFastModelConfig,
+  extractStreamChunk,
+  extractGeminiTextOrThrow,
+  extractGeminiResponseMetadata,
+  buildEmptyResponseError,
+  logGeminiDiagnostic,
   ServerLRUCache,
   deduplicateRequest,
 } from '../geminiService.js';
@@ -24,6 +29,7 @@ import {
   ALLOWED_DOCUMENT_MIMES,
   validateBase64Payload,
 } from '../utils/fileValidation.js';
+import { extractPdfFromBase64 } from '../utils/pdfExtractor.js';
 
 export const chatRouter = Router();
 
@@ -64,21 +70,34 @@ chatRouter.post('/api/chat', async (req: Request, res: Response) => {
   }
 
   const cleanBotGreeting = (text: string): string => {
-    if (!text) return '';
-    return text
+    const trimmed = (text || '').trim();
+    if (!trimmed) return '';
+    const stripped = trimmed
       .replace(/^(?:Hello!?|Hi!?|Greetings!?|السلام\s*علیکم!?|سلام!?)\s*(?:I\s*am|I'm|this\s*is|میں)\s*(?:your)?\s*PakLingo.*?(?:\n+|$)/i, '')
       .replace(/^(?:I\s*am|I'm|میں)\s*(?:your)?\s*PakLingo.*?(?:\n+|$)/i, '')
       .replace(/^As\s*(?:your)?\s*PakLingo.*?(?:\n+|$)/i, '')
       .replace(/^میں\s*آپ\s*کا\s*پاک\s*لنگو.*?(?:\n+|$)/i, '')
       .replace(/^السلام\s*علیکم!?\s*میں\s*پاک\s*لنگو.*?(?:\n+|$)/i, '')
       .trim();
+    // Never turn a valid single-line greeting response into an empty string
+    return stripped || trimmed;
   };
+
+  logGeminiDiagnostic('chat_request_received', {
+    stream: Boolean(stream),
+    language,
+    historyTurns: Array.isArray(history) ? history.length : 0,
+    attachmentCount: validAttachments.length,
+    hasText,
+  });
 
   const ai = getGemini();
   if (!ai) {
     return res.status(503).json({
       error: 'AI_UNAVAILABLE',
-      message: 'PakLingo AI service is not configured. Please ensure GEMINI_API_KEY is set.',
+      code: 'AI_UNAVAILABLE',
+      failureCategory: 'MISSING_ENV_VAR',
+      message: 'PakLingo AI service is not configured. Please ensure GEMINI_API_KEY is set in Settings > Secrets.',
     });
   }
 
@@ -116,7 +135,7 @@ ${isRegenerate ? '- The user requested a fresh regenerated response: provide a w
 
 LANGUAGE DIRECTIVE (STRICT):
 ${langDirective}
-Respond ENTIRELY in ${langName} (including all section headings, bullet points, and summaries).`;
+Respond ENTIRELY in ${langName} (including all section headings, bullet points, and summaries). Do NOT mix languages or insert parenthetical English translations inside Urdu/regional answers unless explicitly asked to translate.`;
 
   // Build conversation contents strictly from the active conversation's history
   // Normalize roles, merge consecutive same-role turns, and drop leading model turns
@@ -168,6 +187,14 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
           data: checked.cleanBase64,
         },
       });
+      if (checked.mimeType === 'application/pdf') {
+        const pdfExtracted = await extractPdfFromBase64(checked.cleanBase64);
+        if (pdfExtracted.text) {
+          currentUserParts.push({
+            text: `[Extracted PDF Text (${pdfExtracted.pageCount} pages) from ${att.name || 'document.pdf'}]\n"""\n${pdfExtracted.text.slice(0, 25000)}\n"""`,
+          });
+        }
+      }
     }
   }
 
@@ -219,120 +246,254 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
+    const streamAbortController = new AbortController();
+    let clientDisconnected = false;
+    const onClientClose = () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+        streamAbortController.abort();
+      }
+    };
+    res.on('close', onClientClose);
+
     const candidateModels = getOrderedCandidateModels();
     let streamedSuccessfully = false;
     let accumulatedText = '';
     let lastError: any = null;
+    let lastModelTried = candidateModels[0] || 'gemini-4-hydrogen';
+    let lastFinishReason: string | undefined;
+    let lastPromptBlockReason: string | undefined;
+    let lastCandidateCount = 0;
 
-    for (const modelName of candidateModels) {
-      try {
-        const streamResp = await callGeminiWithTimeout(
-          ai.models.generateContentStream({
+    try {
+      for (const modelName of candidateModels) {
+        if (clientDisconnected) break;
+        lastModelTried = modelName;
+        lastFinishReason = undefined;
+        lastPromptBlockReason = undefined;
+        lastCandidateCount = 0;
+
+        try {
+          logGeminiDiagnostic('chat_stream_started', { model: modelName });
+          const streamResp = await callGeminiWithTimeout(
+            (signal) =>
+              ai.models.generateContentStream({
+                model: modelName,
+                contents,
+                config: getFastModelConfig(modelName, {
+                  systemInstruction,
+                  temperature: isRegenerate ? 0.65 : 0.35,
+                  abortSignal: signal,
+                }),
+              }),
+            35000,
+            streamAbortController.signal
+          );
+
+          await callGeminiWithTimeout(
+            async () => {
+              for await (const chunk of streamResp) {
+                if (clientDisconnected) break;
+                const parsedChunk = extractStreamChunk(chunk);
+                if (parsedChunk.candidateCount > 0) {
+                  lastCandidateCount = Math.max(lastCandidateCount, parsedChunk.candidateCount);
+                }
+                if (parsedChunk.finishReason) {
+                  lastFinishReason = parsedChunk.finishReason;
+                }
+                if (parsedChunk.promptBlockReason) {
+                  lastPromptBlockReason = parsedChunk.promptBlockReason;
+                }
+                if (parsedChunk.text) {
+                  streamedSuccessfully = true;
+                  accumulatedText += parsedChunk.text;
+                  res.write(`data: ${JSON.stringify({ chunk: parsedChunk.text })}\n\n`);
+                }
+              }
+            },
+            35000,
+            streamAbortController.signal
+          );
+
+          if (clientDisconnected) {
+            return;
+          }
+
+          if (streamedSuccessfully && accumulatedText.trim()) {
+            const sanitized = cleanBotGreeting(accumulatedText);
+            logGeminiDiagnostic('chat_stream_completed', {
+              model: modelName,
+              candidateCount: lastCandidateCount || 1,
+              finishReason: lastFinishReason || 'STOP',
+              extractedLength: sanitized.length,
+              status: 'ok',
+            });
+            markWorkingModel(modelName);
+            if (canUseCache) {
+              chatResponseCache.set(cacheKey, sanitized);
+            }
+            res.write(`data: ${JSON.stringify({ done: true, reply: sanitized })}\n\n`);
+            return res.end();
+          }
+
+          lastError = buildEmptyResponseError(
+            {
+              candidateCount: lastCandidateCount,
+              finishReason: lastFinishReason,
+              promptBlockReason: lastPromptBlockReason,
+            },
+            'Multimodal AI Chat Stream',
+            modelName
+          );
+          logGeminiDiagnostic('chat_stream_empty', {
             model: modelName,
-            contents,
-            config: getFastModelConfig(modelName, {
-              systemInstruction,
-              temperature: isRegenerate ? 0.65 : 0.35,
-            }),
-          }),
-          20000
-        );
-
-        for await (const chunk of streamResp) {
-          const chunkText =
-            chunk.text ||
-            chunk?.candidates?.[0]?.content?.parts
-              ?.map((p: any) => p.text)
-              .filter(Boolean)
-              .join('') ||
-            '';
-          if (chunkText) {
-            streamedSuccessfully = true;
-            accumulatedText += chunkText;
-            res.write(`data: ${JSON.stringify({ chunk: chunkText })}\n\n`);
+            candidateCount: lastCandidateCount,
+            finishReason: lastFinishReason || 'none',
+            promptBlockReason: lastPromptBlockReason || 'none',
+          });
+          if (lastError.code === 'SAFETY_FILTERED') {
+            break;
           }
-        }
-
-        if (streamedSuccessfully && accumulatedText.trim()) {
-          const sanitized = cleanBotGreeting(accumulatedText) || accumulatedText.trim();
-          markWorkingModel(modelName);
-          if (canUseCache) {
-            chatResponseCache.set(cacheKey, sanitized);
+        } catch (err: any) {
+          if (clientDisconnected) return;
+          lastError = err;
+          if (isQuotaExhaustedError(err)) {
+            markModelRateLimited(modelName);
           }
-          res.write(`data: ${JSON.stringify({ done: true, reply: sanitized })}\n\n`);
-          return res.end();
-        }
-      } catch (err: any) {
-        lastError = err;
-        if (isQuotaExhaustedError(err)) {
-          markModelRateLimited(modelName);
-        }
-        if (streamedSuccessfully && accumulatedText.trim()) {
-          const sanitized = cleanBotGreeting(accumulatedText) || accumulatedText.trim();
-          res.write(`data: ${JSON.stringify({ done: true, reply: sanitized })}\n\n`);
-          return res.end();
-        }
-        if (isAuthOrKeyError(err)) {
-          break;
+          if (streamedSuccessfully && accumulatedText.trim()) {
+            const sanitized = cleanBotGreeting(accumulatedText);
+            const classified = classifyGeminiError(err, 'Multimodal AI Chat');
+            res.write(
+              `data: ${JSON.stringify({
+                partial: true,
+                reply: sanitized,
+                error: classified.message,
+                errorCode: classified.code,
+                message: classified.message,
+                done: true,
+              })}\n\n`
+            );
+            return res.end();
+          }
+          if (isAuthOrKeyError(err) || err?.code === 'SAFETY_FILTERED') {
+            break;
+          }
         }
       }
-    }
 
-    const classified = classifyGeminiError(lastError, 'Multimodal AI Chat');
-    console.error('Streaming Chat Error:', classified.code, classified.message);
-    res.write(
-      `data: ${JSON.stringify({
-        error: classified.message,
-        errorCode: classified.code,
-        message: classified.message,
-        done: true,
-      })}\n\n`
-    );
-    return res.end();
+      if (clientDisconnected) return;
+
+      // Non-streaming fallback if streaming produced no text and failure is not auth/safety
+      if (
+        !streamedSuccessfully &&
+        !isAuthOrKeyError(lastError) &&
+        lastError?.code !== 'SAFETY_FILTERED'
+      ) {
+        try {
+          logGeminiDiagnostic('chat_nonstream_fallback_started', {
+            previousError: lastError?.code || 'stream_failed',
+          });
+          let fallbackModel = lastModelTried;
+          const fallbackResp = await callWithCandidateModels(
+            'Multimodal AI Chat Fallback',
+            (modelName, signal) => {
+              fallbackModel = modelName;
+              return ai.models.generateContent({
+                model: modelName,
+                contents,
+                config: getFastModelConfig(modelName, {
+                  systemInstruction,
+                  temperature: isRegenerate ? 0.65 : 0.35,
+                  abortSignal: signal,
+                }),
+              });
+            },
+            35000,
+            streamAbortController.signal
+          );
+
+          const rawFallbackText = extractGeminiTextOrThrow(
+            fallbackResp,
+            'Multimodal AI Chat Fallback',
+            fallbackModel
+          );
+          const sanitizedFallback = cleanBotGreeting(rawFallbackText);
+          if (sanitizedFallback) {
+            if (canUseCache) {
+              chatResponseCache.set(cacheKey, sanitizedFallback);
+            }
+            res.write(
+              `data: ${JSON.stringify({
+                chunk: sanitizedFallback,
+                done: true,
+                reply: sanitizedFallback,
+                fallbackMode: 'non-streaming',
+              })}\n\n`
+            );
+            return res.end();
+          }
+        } catch (fallbackErr: any) {
+          if (clientDisconnected) return;
+          lastError = fallbackErr;
+        }
+      }
+
+      const classified = classifyGeminiError(
+        lastError || buildEmptyResponseError({ candidateCount: 0 }, 'Multimodal AI Chat', lastModelTried),
+        'Multimodal AI Chat'
+      );
+      logGeminiDiagnostic('chat_stream_error', {
+        httpStatus: classified.status,
+        code: classified.code,
+        category: classified.failureCategory,
+      });
+      res.write(
+        `data: ${JSON.stringify({
+          error: classified.message,
+          errorCode: classified.code,
+          failureCategory: classified.failureCategory,
+          message: classified.message,
+          done: true,
+        })}\n\n`
+      );
+      return res.end();
+    } finally {
+      res.off('close', onClientClose);
+    }
   }
 
-  // Standard JSON mode with in-flight deduplication and zero-thinking-latency config
+  // Standard JSON mode with in-flight deduplication and robust extraction
   try {
     const reply = await deduplicateRequest(
       inflightKey,
       async () => {
+        let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
         const response = await callWithCandidateModels(
           'Multimodal AI Chat',
-          (modelName) =>
-            ai.models.generateContent({
+          (modelName, signal) => {
+            usedModel = modelName;
+            return ai.models.generateContent({
               model: modelName,
               contents,
               config: getFastModelConfig(modelName, {
                 systemInstruction,
                 temperature: isRegenerate ? 0.65 : 0.35,
+                abortSignal: signal,
               }),
-            }),
-          16000
+            });
+          },
+          30000
         );
 
-        return (
-          response.text ||
-          response?.candidates?.[0]?.content?.parts
-            ?.map((p: any) => p.text)
-            .filter(Boolean)
-            .join('\n') ||
-          ''
-        );
+        return extractGeminiTextOrThrow(response, 'Multimodal AI Chat', usedModel);
       }
     );
 
-    if (reply) {
-      const sanitizedReply = cleanBotGreeting(reply);
-      if (canUseCache) {
-        chatResponseCache.set(cacheKey, sanitizedReply);
-      }
-      return res.json({ reply: sanitizedReply });
+    const sanitizedReply = cleanBotGreeting(reply);
+    if (canUseCache) {
+      chatResponseCache.set(cacheKey, sanitizedReply);
     }
-    return res.status(502).json({
-      error: 'EMPTY_RESPONSE',
-      code: 'EMPTY_RESPONSE',
-      message: 'AI returned an empty response. Please try again.',
-    });
+    return res.json({ reply: sanitizedReply });
   } catch (err: any) {
     console.error('Multimodal Chat Error:', err?.message || err);
     return sendGeminiError(res, err, 'Multimodal AI Chat');
@@ -409,38 +570,46 @@ Listen carefully to the user's audio recording and return ONLY the exact spoken 
   try {
     let response: any = null;
     try {
-      response = await ai.models.generateContent({
-        model: 'gemini-3.5-transcribe',
-        contents: audioContents,
-        config: {
-          systemInstruction,
-          temperature: 0.1,
-        },
-      });
-    } catch {
+      response = await callGeminiWithTimeout(
+        (signal) =>
+          ai.models.generateContent({
+            model: 'gemini-3.5-transcribe',
+            contents: audioContents,
+            config: {
+              systemInstruction,
+              temperature: 0.1,
+              abortSignal: signal,
+            },
+          }),
+        25000
+      );
+    } catch (transcribeErr: any) {
+      if (isAuthOrKeyError(transcribeErr)) {
+        throw transcribeErr;
+      }
       response = await callWithCandidateModels(
         'Audio Transcription',
-        (modelName) =>
+        (modelName, signal) =>
           ai.models.generateContent({
             model: modelName,
             contents: audioContents,
             config: getFastModelConfig(modelName, {
               systemInstruction,
               temperature: 0.1,
+              abortSignal: signal,
             }),
           }),
-        12000
+        25000
       );
     }
 
-    const transcript = (
-      response.text ||
-      response?.candidates?.[0]?.content?.parts
-        ?.map((p: any) => p.text)
-        .filter(Boolean)
-        .join(' ') ||
-      ''
-    ).trim();
+    const extracted = extractGeminiResponseMetadata(response);
+    logGeminiDiagnostic('transcribe_response_received', {
+      candidateCount: extracted.candidateCount,
+      finishReason: extracted.finishReason || 'none',
+      extractedLength: extracted.text.length,
+    });
+    const transcript = extracted.text;
 
     const detectedLang = resolveEffectiveLanguage(transcript, language);
     return res.json({ transcript, language: detectedLang });

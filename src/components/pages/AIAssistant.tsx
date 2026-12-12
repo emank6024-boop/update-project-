@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode, ChatMessage, ChatAttachment, ChatConversation } from '../../types';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 import { useLanguage } from '../../context/LanguageContext';
 import { useVoiceSettings, detectSpeechLanguage } from '../../context/VoiceSettingsContext';
 import { useAuth } from '../../context/AuthContext';
@@ -48,12 +48,18 @@ import {
   buildConversationFromFirestoreDoc,
 } from '../../lib/firestoreService';
 import { workspaceService, getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow, readSafeErrorFromResponse } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { getLanguageBCP47, isLanguageRTL } from '../../i18n';
 import { PakLingoMark } from '../PakLingoLogo';
 import { SmartVisualCard } from '../SmartVisualCard';
 import { EducationalYouTubeSection } from '../EducationalYouTubeSection';
 import { Bdi } from '../../utils/bidi';
+import {
+  validateMediaFile,
+  readFileWithProgress,
+  createCompressedThumbnailDataUrl,
+} from '../../utils/mediaUpload';
 
 interface AIAssistantProps {
   selectedLanguage: LanguageCode;
@@ -253,19 +259,6 @@ function isMessageContentRTL(text: string, fallbackLang: LanguageCode): boolean 
   return isLanguageRTL(fallbackLang);
 }
 
-const LANGUAGE_BADGE_LABELS: Record<string, string> = {
-  ur: 'اردو (Urdu)',
-  en: 'English',
-  roman_ur: 'Roman Urdu',
-  pa: 'پنجابی (Punjabi)',
-  sd: 'سنڌي (Sindhi)',
-  ps: 'پښتو (Pashto)',
-  bal: 'بلوچی (Balochi)',
-  skr: 'سرائیکی (Saraiki)',
-  hnd: 'ہندکو (Hindko)',
-  ks: 'کشمیری (Kashmiri)',
-  brh: 'براہوئی (Brahui)',
-};
 
 export const AIAssistant: React.FC<AIAssistantProps> = ({
   selectedLanguage,
@@ -481,6 +474,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   const [autoReadAloud, setAutoReadAloud] = useState(false);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   // Voice Recognition & Audio Recording State
   const [speechLang, setSpeechLang] = useState<LanguageCode>(selectedLanguage);
@@ -490,12 +485,17 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   const [listeningSeconds, setListeningSeconds] = useState(0);
   const [voiceStatusNote, setVoiceStatusNote] = useState<string | null>(null);
   const [voiceModeUsed, setVoiceModeUsed] = useState<'browser' | 'cloud-recorder' | null>(null);
+  const [audioLevels, setAudioLevels] = useState<number[]>(() => new Array(14).fill(0.18));
 
   const recognitionRef = useRef<any>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const listeningTimerRef = useRef<number | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const levelRafRef = useRef<number | null>(null);
+  const pulseIntervalRef = useRef<number | null>(null);
   const baseInputBeforeSpeechRef = useRef<string>('');
   const cancelRecordingRef = useRef<boolean>(false);
   const autoSendAfterVoiceRef = useRef<boolean>(false);
@@ -532,9 +532,31 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading, isListening]);
 
+  const stopAudioMeter = useCallback(() => {
+    if (levelRafRef.current) {
+      cancelAnimationFrame(levelRafRef.current);
+      levelRafRef.current = null;
+    }
+    if (pulseIntervalRef.current) {
+      window.clearInterval(pulseIntervalRef.current);
+      pulseIntervalRef.current = null;
+    }
+    if (audioContextRef.current) {
+      try {
+        audioContextRef.current.close();
+      } catch {
+        // ignore
+      }
+      audioContextRef.current = null;
+    }
+    analyserRef.current = null;
+    setAudioLevels(new Array(14).fill(0.18));
+  }, []);
+
   // Stop or cancel any active microphone session cleanly
   const stopListeningSession = useCallback((cancel = false) => {
     cancelRecordingRef.current = cancel;
+    stopAudioMeter();
 
     if (listeningTimerRef.current) {
       window.clearInterval(listeningTimerRef.current);
@@ -576,7 +598,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     setInterimTranscript('');
     setListeningSeconds(0);
     setVoiceModeUsed(null);
-  }, []);
+  }, [stopAudioMeter]);
 
   useEffect(() => {
     return () => {
@@ -590,7 +612,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
         setIsListening(false);
         setError(
-          'Microphone access is not supported in this browser environment. Please use a modern browser over HTTPS or type your question.'
+          t(
+            'voice.micUnsupported',
+            'Microphone access is not supported in this browser environment. Please use a modern browser over HTTPS or type your question.'
+          )
         );
         return;
       }
@@ -600,6 +625,40 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         mediaStreamRef.current = stream;
         audioChunksRef.current = [];
+
+        // Real-time AnalyserNode waveform metering
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            const audioCtx = new AudioCtx();
+            audioContextRef.current = audioCtx;
+            const source = audioCtx.createMediaStreamSource(stream);
+            const analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 64;
+            analyser.smoothingTimeConstant = 0.72;
+            source.connect(analyser);
+            analyserRef.current = analyser;
+
+            const freqData = new Uint8Array(analyser.frequencyBinCount);
+            const sampleLevels = () => {
+              if (!analyserRef.current) return;
+              analyserRef.current.getByteFrequencyData(freqData);
+              const bars: number[] = [];
+              const step = Math.max(1, Math.floor(freqData.length / 14));
+              for (let i = 0; i < 14; i++) {
+                const raw = freqData[Math.min(freqData.length - 1, i * step)] || 0;
+                bars.push(Math.max(0.16, Math.min(1, raw / 190)));
+              }
+              setAudioLevels(bars);
+              levelRafRef.current = requestAnimationFrame(sampleLevels);
+            };
+            levelRafRef.current = requestAnimationFrame(sampleLevels);
+          }
+        } catch {
+          // Graceful fallback to pulse bars if AudioContext is blocked
+        }
 
         const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
           ? 'audio/webm;codecs=opus'
@@ -632,6 +691,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         };
 
         recorder.onstop = async () => {
+          stopAudioMeter();
           if (listeningTimerRef.current) {
             window.clearInterval(listeningTimerRef.current);
             listeningTimerRef.current = null;
@@ -663,7 +723,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               reader.readAsDataURL(blob);
             });
 
-            const res = await fetch('/api/chat/transcribe', {
+            const res = await apiFetch('/api/chat/transcribe', {
               method: 'POST',
               headers: getAuthHeaders(),
               body: JSON.stringify({
@@ -673,10 +733,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               }),
             });
 
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              throw new Error(data.message || data.error || 'Could not transcribe audio.');
-            }
+            const data = await parseApiJsonOrThrow(
+              res,
+              '/api/chat/transcribe',
+              t('assistant.voiceError', 'Could not transcribe audio.')
+            );
 
             if (data.transcript && data.transcript.trim()) {
               const combinedText = `${baseInputBeforeSpeechRef.current}${data.transcript.trim()}`.trim();
@@ -693,12 +754,21 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             } else {
               autoSendAfterVoiceRef.current = false;
               setVoiceStatusNote(
-                'No clear speech was detected. Please speak closer to the microphone and try again.'
+                t(
+                  'voice.noSpeechDetected',
+                  'No clear speech was detected. Please speak closer to the microphone and try again.'
+                )
               );
             }
           } catch (err: any) {
             autoSendAfterVoiceRef.current = false;
-            setError(err.message || t('assistant.voiceError', 'Audio transcription failed. Please try again or type your message.'));
+            setError(
+              err.message ||
+                t(
+                  'assistant.voiceError',
+                  'Audio transcription failed. Please try again or type your message.'
+                )
+            );
           } finally {
             setIsTranscribingAudio(false);
           }
@@ -706,19 +776,27 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
         recorder.start(250);
       } catch (err: any) {
+        stopAudioMeter();
         setIsListening(false);
         if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
           setError(
-            t('assistant.micDenied', 'Microphone permission was denied. Please allow microphone access in your browser settings.')
+            t(
+              'assistant.micDenied',
+              'Microphone permission was denied. Please allow microphone access in your browser settings.'
+            )
           );
         } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
-          setError(t('assistant.micDenied', 'No microphone device was detected on your system.'));
+          setError(
+            t('voice.noMicFound', 'No microphone device was detected on your system.')
+          );
         } else {
-          setError(err?.message || t('assistant.voiceError', 'Unable to access microphone.'));
+          setError(
+            err?.message || t('assistant.voiceError', 'Unable to access microphone.')
+          );
         }
       }
     },
-    [t]
+    [t, stopAudioMeter]
   );
 
   // Start or Stop Voice Recognition
@@ -756,8 +834,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
     if (!SpeechRecognition || langOption.browserNativeSupport === 'cloud-fallback') {
       const honestNote = !SpeechRecognition
-        ? 'Your browser does not support native Web Speech API; recording audio for PakLingo AI Cloud Transcription. Press Stop when finished speaking.'
-        : `${langOption.label} (${langOption.nativeLabel}) is not natively supported by browser speech engines; recording audio for PakLingo AI Cloud Transcription. Press Stop when finished speaking.`;
+        ? t('voice.cloudFallbackBrowser', 'Your browser does not support native Web Speech API; recording audio for cloud transcription. Press Stop when finished speaking.')
+        : `${getLocalizedLanguageDisplay(speechLang, selectedLanguage)} — ${t('voice.cloudFallbackLang', 'Recording audio for cloud transcription. Press Stop when finished speaking.')}`;
       await startCloudAudioRecording(speechLang, honestNote);
       return;
     }
@@ -779,6 +857,12 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         listeningTimerRef.current = window.setInterval(() => {
           setListeningSeconds((prev) => prev + 1);
         }, 1000);
+        if (pulseIntervalRef.current) window.clearInterval(pulseIntervalRef.current);
+        pulseIntervalRef.current = window.setInterval(() => {
+          setAudioLevels((prev) =>
+            prev.map((_, idx) => 0.22 + ((Math.sin(Date.now() / 160 + idx * 0.7) + 1) / 2) * 0.65)
+          );
+        }, 160);
       };
 
       recognition.onresult = (event: any) => {
@@ -810,27 +894,44 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
           stopListeningSession(false);
           setError(
-            'Microphone permission was denied. Please grant microphone permission in your browser settings to use voice input.'
+            t(
+              'assistant.micDenied',
+              'Microphone permission was denied. Please grant microphone permission in your browser settings to use voice input.'
+            )
           );
         } else if (errCode === 'audio-capture') {
           stopListeningSession(false);
-          setError('No working microphone was found. Please check that your microphone is connected and not muted.');
+          setError(
+            t(
+              'voice.noMicFound',
+              'No working microphone was found. Please check that your microphone is connected and not muted.'
+            )
+          );
         } else if (errCode === 'language-not-supported') {
           stopListeningSession(false);
           startCloudAudioRecording(
             speechLang,
-            `Browser speech engine does not support ${langOption.label} directly; switched to PakLingo AI Cloud Audio Recording. Press Stop when done.`
+            `${getLocalizedLanguageDisplay(speechLang, selectedLanguage)} — ${t(
+              'voice.cloudFallbackLang',
+              'Recording audio for cloud transcription. Press Stop when finished speaking.'
+            )}`
           );
         } else if (errCode === 'no-speech') {
           stopListeningSession(false);
-          setVoiceStatusNote('No speech was detected. Click the microphone button when you are ready to speak.');
+          setVoiceStatusNote(
+            t(
+              'voice.noSpeechDetected',
+              'No speech was detected. Click the microphone button when you are ready to speak.'
+            )
+          );
         } else if (errCode !== 'aborted') {
           stopListeningSession(false);
-          setError(`Speech recognition error (${errCode || 'unknown'}). You can retry or type your message.`);
+          setError(t('assistant.voiceError', 'Speech recognition error. You can retry or type your message.'));
         }
       };
 
       recognition.onend = () => {
+        stopAudioMeter();
         if (listeningTimerRef.current) {
           window.clearInterval(listeningTimerRef.current);
           listeningTimerRef.current = null;
@@ -856,7 +957,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       stopListeningSession(false);
       await startCloudAudioRecording(
         speechLang,
-        'Using PakLingo AI Cloud Audio Transcription. Speak your question and press Stop when finished.'
+        t(
+          'voice.cloudFallbackLang',
+          'Recording audio for cloud transcription. Press Stop when finished speaking.'
+        )
       );
     }
   }, [
@@ -864,127 +968,79 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     isSpeaking,
     stopSpeaking,
     speechLang,
+    selectedLanguage,
     input,
     voiceModeUsed,
+    stopAudioMeter,
     stopListeningSession,
     startCloudAudioRecording,
+    t,
   ]);
+
+  const processUploadedFiles = useCallback(
+    async (fileList: FileList | null, validationMode: 'image' | 'document') => {
+      if (!fileList || fileList.length === 0) return;
+      setError(null);
+
+      const newItems: ChatAttachment[] = [];
+      const files = Array.from(fileList).slice(0, Math.max(1, 5 - attachments.length));
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          const check = validateMediaFile(file, validationMode, t);
+          if ('error' in check) {
+            setError(check.error);
+            continue;
+          }
+
+          if (check.isText) {
+            const textContent = await readFileWithProgress(file, 'text', setUploadProgress);
+            newItems.push({
+              id: `file_${Date.now()}_${i}`,
+              type: 'file',
+              name: file.name,
+              mimeType: check.normalizedMime,
+              size: file.size,
+              textContent,
+            });
+          } else {
+            const dataUrl = await readFileWithProgress(file, 'dataUrl', setUploadProgress);
+            const previewUrl = check.isImage
+              ? await createCompressedThumbnailDataUrl(dataUrl)
+              : undefined;
+            newItems.push({
+              id: `${check.isImage ? 'img' : 'file'}_${Date.now()}_${i}`,
+              type: check.isImage ? 'image' : 'file',
+              name: file.name,
+              mimeType: check.normalizedMime,
+              size: file.size,
+              dataBase64: dataUrl,
+              previewUrl,
+            });
+          }
+        }
+
+        if (newItems.length > 0) {
+          setAttachments((prev) => [...prev, ...newItems].slice(0, 5));
+        }
+      } catch {
+        setError(t('common.error', 'Could not read selected file.'));
+      } finally {
+        setTimeout(() => setUploadProgress(null), 300);
+      }
+    },
+    [attachments.length, t]
+  );
 
   // Image Attachment Handler
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    setError(null);
-
-    const newItems: ChatAttachment[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file.type.startsWith('image/')) {
-        setError(t('assistant.unsupportedImage', 'Please select a valid image file (PNG, JPG, WEBP, or GIF).'));
-        continue;
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        setError(t('assistant.imageTooLarge', 'Image size must be under 10 MB.'));
-        continue;
-      }
-
-      try {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = reject;
-          reader.readAsDataURL(file);
-        });
-
-        newItems.push({
-          id: `img_${Date.now()}_${i}`,
-          type: 'image',
-          name: file.name,
-          mimeType: file.type || 'image/jpeg',
-          size: file.size,
-          dataBase64: dataUrl,
-          previewUrl: dataUrl,
-        });
-      } catch {
-        setError(t('common.error', 'Could not read image.'));
-      }
-    }
-
-    if (newItems.length > 0) {
-      setAttachments((prev) => [...prev, ...newItems].slice(0, 5));
-    }
+    await processUploadedFiles(e.target.files, 'image');
     e.target.value = '';
   };
 
   // Document Attachment Handler
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    setError(null);
-
-    const newItems: ChatAttachment[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (file.size > 12 * 1024 * 1024) {
-        setError(t('library.sizeLimit', 'File exceeds the document size limit.'));
-        continue;
-      }
-
-      const isImage = file.type.startsWith('image/');
-      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-      const isTextLike =
-        file.type.startsWith('text/') || /\.(txt|md|csv|json|xml|log)$/i.test(file.name);
-
-      if (!isImage && !isPdf && !isTextLike) {
-        setError(
-          t('assistant.unsupportedFile', 'Supported files: PDF, TXT, CSV, MD, or images.')
-        );
-        continue;
-      }
-
-      try {
-        if (isTextLike) {
-          const textContent = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = reject;
-            reader.readAsText(file);
-          });
-
-          newItems.push({
-            id: `file_${Date.now()}_${i}`,
-            type: 'file',
-            name: file.name,
-            mimeType: file.type || 'text/plain',
-            size: file.size,
-            textContent,
-          });
-        } else {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result || ''));
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          });
-
-          newItems.push({
-            id: `file_${Date.now()}_${i}`,
-            type: isImage ? 'image' : 'file',
-            name: file.name,
-            mimeType: file.type || (isPdf ? 'application/pdf' : 'image/jpeg'),
-            size: file.size,
-            dataBase64: dataUrl,
-            previewUrl: isImage ? dataUrl : undefined,
-          });
-        }
-      } catch {
-        setError(t('common.error', 'Could not read file.'));
-      }
-    }
-
-    if (newItems.length > 0) {
-      setAttachments((prev) => [...prev, ...newItems].slice(0, 5));
-    }
+    await processUploadedFiles(e.target.files, 'document');
     e.target.value = '';
   };
 
@@ -1210,7 +1266,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       setIsLoading(true);
 
       try {
-        const response = await fetch('/api/chat', {
+        const response = await apiFetch('/api/chat', {
           method: 'POST',
           headers: getAuthHeaders(),
           signal: controller.signal,
@@ -1239,9 +1295,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         }
 
         if (!response.ok) {
-          const data = await response.json().catch(() => ({}));
-          throw new Error(
-            data.message || data.error || 'Failed to generate AI response. Please retry.'
+          throw await readSafeErrorFromResponse(
+            response,
+            `Failed to generate AI response (HTTP ${response.status}).`,
+            '/api/chat'
           );
         }
 
@@ -1253,35 +1310,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           const decoder = new TextDecoder();
           let buffer = '';
           let botBubbleInserted = false;
+          let streamPartialError: string | null = null;
 
-          while (true) {
-            const { value, done } = await reader.read();
-            if (
-              chatSessionNonceRef.current !== requestNonce ||
-              activeConversationIdRef.current !== convId
-            ) {
-              try {
-                await reader.cancel();
-              } catch {
-                // ignore
-              }
-              return;
-            }
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-
-            const events = buffer.split('\n\n');
-            buffer = events.pop() || '';
-
+          const processSseEvents = (events: string[]) => {
             for (const evt of events) {
               const line = evt.trim();
               if (!line.startsWith('data:')) continue;
               const jsonStr = line.replace(/^data:\s*/, '');
               try {
                 const parsed = JSON.parse(jsonStr);
-                if (parsed.error || parsed.errorCode) {
-                  throw new Error(parsed.message || parsed.error);
-                }
                 if (parsed.chunk) {
                   replyText += parsed.chunk;
                   if (!botBubbleInserted) {
@@ -1344,22 +1381,72 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                     });
                   }
                 }
+                if (parsed.error || parsed.errorCode) {
+                  const errMsg = parsed.message || parsed.error || 'AI stream error.';
+                  if (parsed.partial && replyText.trim()) {
+                    streamPartialError = errMsg;
+                  } else {
+                    throw new Error(errMsg);
+                  }
+                }
               } catch (parseErr: any) {
                 if (parseErr?.message && !parseErr.message.includes('JSON')) {
                   throw parseErr;
                 }
               }
             }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (
+              chatSessionNonceRef.current !== requestNonce ||
+              activeConversationIdRef.current !== convId
+            ) {
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore
+              }
+              return;
+            }
+            if (done) {
+              if (buffer.trim()) {
+                processSseEvents(buffer.replace(/\r\n/g, '\n').split('\n\n'));
+                buffer = '';
+              }
+              break;
+            }
+            buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+
+            const events = buffer.split('\n\n');
+            buffer = events.pop() || '';
+            processSseEvents(events);
+          }
+
+          if (streamPartialError) {
+            setError(streamPartialError);
+          } else if (!replyText.trim()) {
+            throw new Error(
+              t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.')
+            );
           }
         } else {
-          const data = await response.json().catch(() => ({}));
+          const data = await parseApiJsonOrThrow(response, '/api/chat');
           if (
             chatSessionNonceRef.current !== requestNonce ||
             activeConversationIdRef.current !== convId
           ) {
             return;
           }
-          replyText = data.reply || 'No response generated.';
+          if (!data.reply || !String(data.reply).trim()) {
+            throw new Error(
+              data.message ||
+                data.error ||
+                t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.')
+            );
+          }
+          replyText = String(data.reply);
           const botMsg: ChatMessage = {
             id: botMsgId,
             sender: 'assistant',
@@ -1535,7 +1622,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     setIsLoading(true);
 
     try {
-      const response = await fetch('/api/chat', {
+      const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers: getAuthHeaders(),
         signal: controller.signal,
@@ -1565,8 +1652,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       }
 
       if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.message || data.error || 'Failed to regenerate response.');
+        throw await readSafeErrorFromResponse(
+          response,
+          `Failed to regenerate response (HTTP ${response.status}).`,
+          '/api/chat'
+        );
       }
 
       const contentType = response.headers.get('content-type') || '';
@@ -1576,33 +1666,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let streamPartialError: string | null = null;
 
-        while (true) {
-          const { value, done } = await reader.read();
-          if (
-            chatSessionNonceRef.current !== requestNonce ||
-            activeConversationIdRef.current !== convId
-          ) {
-            try {
-              await reader.cancel();
-            } catch {
-              // ignore
-            }
-            return;
-          }
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const events = buffer.split('\n\n');
-          buffer = events.pop() || '';
-
+        const processRegenEvents = (events: string[]) => {
           for (const evt of events) {
             const line = evt.trim();
             if (!line.startsWith('data:')) continue;
             try {
               const parsed = JSON.parse(line.replace(/^data:\s*/, ''));
-              if (parsed.error || parsed.errorCode) {
-                throw new Error(parsed.message || parsed.error);
-              }
               if (parsed.chunk) {
                 updatedText += parsed.chunk;
                 const currentText = updatedText;
@@ -1632,22 +1703,71 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                   );
                 });
               }
+              if (parsed.error || parsed.errorCode) {
+                const errMsg = parsed.message || parsed.error || 'AI stream error.';
+                if (parsed.partial && updatedText.trim()) {
+                  streamPartialError = errMsg;
+                } else {
+                  throw new Error(errMsg);
+                }
+              }
             } catch (parseErr: any) {
               if (parseErr?.message && !parseErr.message.includes('JSON')) {
                 throw parseErr;
               }
             }
           }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (
+            chatSessionNonceRef.current !== requestNonce ||
+            activeConversationIdRef.current !== convId
+          ) {
+            try {
+              await reader.cancel();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          if (done) {
+            if (buffer.trim()) {
+              processRegenEvents(buffer.replace(/\r\n/g, '\n').split('\n\n'));
+              buffer = '';
+            }
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+          const events = buffer.split('\n\n');
+          buffer = events.pop() || '';
+          processRegenEvents(events);
+        }
+
+        if (streamPartialError) {
+          setError(streamPartialError);
+        } else if (!updatedText.trim()) {
+          throw new Error(
+            t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.')
+          );
         }
       } else {
-        const data = await response.json().catch(() => ({}));
+        const data = await parseApiJsonOrThrow(response, '/api/chat');
         if (
           chatSessionNonceRef.current !== requestNonce ||
           activeConversationIdRef.current !== convId
         ) {
           return;
         }
-        updatedText = data.reply || 'No response generated.';
+        if (!data.reply || !String(data.reply).trim()) {
+          throw new Error(
+            data.message ||
+              data.error ||
+              t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.')
+          );
+        }
+        updatedText = String(data.reply);
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
@@ -1778,7 +1898,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     const botMsgId = `bot_${convId}_${Date.now()}`;
 
     try {
-      const response = await fetch('/api/chat', {
+      const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers: getAuthHeaders(),
         signal: controller.signal,
@@ -1806,12 +1926,20 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         return;
       }
 
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.message || data.error || 'Failed to regenerate edited message.');
-      }
+      const data = await parseApiJsonOrThrow(
+        response,
+        '/api/chat',
+        `Failed to regenerate edited message (HTTP ${response.status}).`
+      );
 
-      const replyText = data.reply || 'No response generated.';
+      if (!data.reply || !String(data.reply).trim()) {
+        throw new Error(
+          data.message ||
+            data.error ||
+            t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.')
+        );
+      }
+      const replyText = String(data.reply);
       const botMsg: ChatMessage = {
         id: botMsgId,
         sender: 'assistant',
@@ -1937,30 +2065,27 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     {
       label: t('assistant.chipExplain', 'Explain a topic'),
       action: () => {
-        setInput('Explain ');
+        setInput(`${t('assistant.chipExplain', 'Explain a topic')}: `);
         setTimeout(() => textareaRef.current?.focus(), 20);
       },
     },
     {
       label: t('assistant.chipTranslate', 'Translate text'),
       action: () => {
-        setInput('Translate to Urdu: ');
+        setInput(`${t('assistant.chipTranslate', 'Translate text')}: `);
         setTimeout(() => textareaRef.current?.focus(), 20);
       },
     },
     {
       label: t('assistant.chipSolve', 'Solve a problem'),
       action: () => {
-        setInput('Solve step by step: ');
+        setInput(`${t('assistant.chipSolve', 'Solve a problem')}: `);
         setTimeout(() => textareaRef.current?.focus(), 20);
       },
     },
     {
       label: t('assistant.chipAnalyzeDoc', 'Analyze a document'),
       action: () => {
-        if (!input.trim()) {
-          setInput('Analyze this document and summarize the key points.');
-        }
         fileInputRef.current?.click();
       },
     },
@@ -1975,19 +2100,46 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
   const renderComposerCard = (centered: boolean) => (
     <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDraggingFile(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setIsDraggingFile(false);
+        processUploadedFiles(e.dataTransfer.files, 'document');
+      }}
       className={`w-full ${
         centered ? 'max-w-2xl mx-auto' : 'max-w-3xl mx-auto'
-      } rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm overflow-hidden transition-colors`}
+      } rounded-2xl border ${
+        isDraggingFile ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30 bg-[var(--accent-subtle)]/40' : 'border-[var(--border)] bg-[var(--surface)]'
+      } shadow-sm overflow-hidden transition-colors`}
     >
       {/* Active Listening Indicator Banner */}
       {isListening && (
         <div className="px-3.5 py-2.5 bg-rose-500/10 border-b border-rose-500/25 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping shrink-0" />
+            <div className="flex items-center gap-0.5 h-5 shrink-0" aria-hidden="true">
+              {audioLevels.map((lvl, idx) => (
+                <span
+                  key={idx}
+                  className="w-1 rounded-full bg-rose-600 dark:bg-rose-400 transition-all duration-75"
+                  style={{ height: `${Math.round(Math.max(0.16, Math.min(1, lvl)) * 18)}px` }}
+                />
+              ))}
+            </div>
             <div className="min-w-0">
               <div className="text-xs font-semibold text-rose-700 dark:text-rose-400 flex items-center gap-2">
                 <span>
-                  {t('assistant.listeningIn', 'Listening')} (<Bdi dir="auto">{activeSpeechOption.nativeLabel}</Bdi>)
+                  {t('assistant.listeningIn', 'Listening')} (<Bdi dir="auto">{getLocalizedLanguageDisplay(speechLang, selectedLanguage)}</Bdi>)
                 </span>
                 <Bdi dir="ltr" className="font-mono text-[11px] tabular-nums">
                   {Math.floor(listeningSeconds / 60)}:
@@ -2037,6 +2189,22 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         </div>
       )}
 
+      {/* Upload Progress Bar */}
+      {uploadProgress !== null && (
+        <div className="px-3.5 py-2 bg-[var(--surface-secondary)] border-b border-[var(--border)] space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-secondary)]">
+            <span>{t('media.readingFile', 'Preparing file...')}</span>
+            <Bdi dir="ltr">{uploadProgress}%</Bdi>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+            <div
+              className="h-full bg-[var(--accent)] transition-all duration-150"
+              style={{ width: `${uploadProgress}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Attachment Preview Tray */}
       {attachments.length > 0 && (
         <div className="px-3.5 py-2.5 bg-[var(--surface-secondary)] border-b border-[var(--border)] flex items-center gap-2.5 overflow-x-auto">
@@ -2045,12 +2213,24 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               key={att.id}
               className="relative flex items-center gap-2 p-1.5 pe-6 rounded-xl bg-[var(--surface)] border border-[var(--border)] shrink-0"
             >
-              {att.type === 'image' && att.previewUrl ? (
-                <img
-                  src={att.previewUrl}
-                  alt={att.name}
-                  className="w-9 h-9 rounded-lg object-cover border border-[var(--border)]"
-                />
+              {att.type === 'image' && (att.previewUrl || att.dataBase64) ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      url: (att.dataBase64 || att.previewUrl) as string,
+                      name: att.name,
+                    })
+                  }
+                  className="cursor-pointer rounded-lg overflow-hidden border border-[var(--border)] shrink-0"
+                  title={t('media.previewImage', 'Preview image')}
+                >
+                  <img
+                    src={att.previewUrl || att.dataBase64}
+                    alt={att.name}
+                    className="w-9 h-9 object-cover"
+                  />
+                </button>
               ) : (
                 <div className="w-9 h-9 rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center">
                   <FileText className="w-4 h-4" />
@@ -2104,11 +2284,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               handleSendMessage();
             }
           }}
-          placeholder={t(
-            'assistant.placeholder',
-            'Ask anything in {lang}...',
-            { lang: currentLanguage.nativeName }
-          )}
+          placeholder={t('assistant.placeholder', 'Ask anything...')}
           className="keep-custom w-full min-h-[42px] max-h-[160px] bg-transparent border-0 px-1 py-1 text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-none focus:ring-0 resize-none leading-relaxed text-start"
         />
 
@@ -2161,7 +2337,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             >
               {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
                 <option key={opt.code} value={opt.code}>
-                  {opt.nativeLabel} ({opt.label})
+                  {getLocalizedLanguageDisplay(opt.code, selectedLanguage)}
                 </option>
               ))}
             </select>
@@ -2226,7 +2402,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       <div className="px-3 sm:px-6 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
           <span className="font-medium text-[var(--text-primary)]">
-            {currentLanguage.flag} {currentLanguage.nativeName}
+            {currentLanguage.flag} {getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)}
           </span>
           {onSelectLanguage && (
             <select
@@ -2237,7 +2413,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             >
               {SUPPORTED_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
-                  {lang.nativeName} ({lang.name})
+                  {getLocalizedLanguageDisplay(lang.code, selectedLanguage)}
                 </option>
               ))}
             </select>
@@ -2381,8 +2557,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                   const canRegenerate = !isUser && idx > 0;
                   const msgIsRTL = isMessageContentRTL(m.text, selectedLanguage);
                   const detectedMsgLang = detectSpeechLanguage(m.text, selectedLanguage);
-                  const detectedLangLabel =
-                    LANGUAGE_BADGE_LABELS[detectedMsgLang] || detectedMsgLang.toUpperCase();
+                  const detectedLangLabel = getLocalizedLanguageDisplay(
+                    detectedMsgLang as LanguageCode,
+                    selectedLanguage
+                  );
                   const feedback = feedbackByMsgId[m.id] || null;
                   const isSavedToLib = Boolean(savedToLibraryIds[m.id]);
 

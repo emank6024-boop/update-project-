@@ -52,16 +52,80 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+interface RegisteredRouteInfo {
+  methods: string[];
+  path: string;
+}
+
+function normalizeRouterPrefix(regexp: RegExp | undefined): string {
+  if (!regexp) return '';
+  const src = regexp.source || '';
+  if (src === '^\\/?$' || src === '^\\/?(?=\\/|$)') return '';
+  const cleaned = src
+    .replace(/^\^/, '')
+    .replace(/\(\?=\\\/\|\$\)$/, '')
+    .replace(/\\\/\?\$$/, '')
+    .replace(/\\\//g, '/')
+    .replace(/\(\?:\(\[\^\\\/]\+\?\)\)/g, ':param');
+  return cleaned === '/' ? '' : cleaned;
+}
+
+function collectRegisteredRoutes(target: any, prefix = ''): RegisteredRouteInfo[] {
+  const stack = target?._router?.stack || target?.stack || [];
+  const discovered: RegisteredRouteInfo[] = [];
+
+  for (const layer of stack) {
+    if (layer?.route) {
+      const rawPath = layer.route.path;
+      const paths = Array.isArray(rawPath) ? rawPath : [rawPath];
+      const methods = Object.entries(layer.route.methods || {})
+        .filter(([, enabled]) => Boolean(enabled))
+        .map(([m]) => m.toUpperCase());
+
+      for (const p of paths) {
+        if (p === '*') continue;
+        const fullPath = `${prefix}${p === '/' && prefix ? '' : p}`.replace(/\/+/g, '/');
+        discovered.push({ methods, path: fullPath || '/' });
+      }
+    } else if (layer?.name === 'router' && layer?.handle?.stack) {
+      const mountPrefix = `${prefix}${normalizeRouterPrefix(layer.regexp)}`;
+      discovered.push(...collectRegisteredRoutes(layer.handle, mountPrefix));
+    }
+  }
+
+  return discovered.filter((r) => r.path.startsWith('/api'));
+}
+
 // Health check endpoint (no secrets exposed)
 app.get('/api/health', (_req, res) => {
   const aiStatus = getGeminiStatusSnapshot();
+  const routes = collectRegisteredRoutes(app);
   res.json({
     status: 'ok',
+    backendAvailable: true,
+    geminiKeyDetected: aiStatus.hasGeminiKey ? 'YES' : 'NO',
     hasGeminiKey: aiStatus.hasGeminiKey,
     keySource: aiStatus.keySource,
+    selectedModel: aiStatus.preferredModel,
     models: aiStatus.candidateModels,
     preferredModel: aiStatus.preferredModel,
     rateLimitedModels: aiStatus.rateLimitedModels,
+    registeredRouteCount: routes.length,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Diagnostic endpoint listing all live registered backend API routes
+app.get('/api/diagnostics/routes', (_req, res) => {
+  const aiStatus = getGeminiStatusSnapshot();
+  const routes = collectRegisteredRoutes(app);
+  res.json({
+    status: 'ok',
+    backendAvailable: true,
+    geminiKeyDetected: aiStatus.hasGeminiKey ? 'YES' : 'NO',
+    selectedModel: aiStatus.preferredModel,
+    totalRoutes: routes.length,
+    routes,
     timestamp: new Date().toISOString(),
   });
 });
@@ -69,8 +133,34 @@ app.get('/api/health', (_req, res) => {
 // Live AI connectivity diagnostic endpoint (executes a real Gemini probe)
 app.get('/api/health/ai', async (_req, res) => {
   const probe = await probeGeminiConnectivity();
-  return res.status(probe.ok ? 200 : probe.hasGeminiKey ? 502 : 503).json({
+  return res.status(probe.httpStatus).json({
     ...probe,
+    backendAvailable: true,
+    geminiKeyDetected: probe.apiKeyDetected ? 'YES' : 'NO',
+    selectedModel: probe.model,
+    testStatus: probe.connectivity,
+    sanitizedError: probe.ok ? null : probe.message,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Explicit Gemini connection diagnostic test (verifies key, model, latency & PAKLINGO_AI_OK response)
+app.post('/api/diagnostics/gemini', async (req, res) => {
+  const requestedModel = typeof req.body?.model === 'string' && req.body.model.trim()
+    ? req.body.model.trim()
+    : undefined;
+  const probe = await probeGeminiConnectivity({
+    model: requestedModel,
+    expectedToken: 'PAKLINGO_AI_OK',
+    timeoutMs: 20000,
+  });
+  return res.status(probe.httpStatus).json({
+    ...probe,
+    backendAvailable: true,
+    geminiKeyDetected: probe.apiKeyDetected ? 'YES' : 'NO',
+    selectedModel: probe.model,
+    testStatus: probe.connectivity,
+    sanitizedError: probe.ok ? null : probe.message,
     timestamp: new Date().toISOString(),
   });
 });
@@ -93,6 +183,17 @@ app.use(documentRouter);
 app.use(imageRouter);
 app.use(resourceRouter);
 
+// Explicit JSON 404 guard so unmatched /api/* requests NEVER fall through to Vite/SPA HTML fallback
+app.use('/api', (req, res) => {
+  return res.status(404).json({
+    error: 'API_ROUTE_NOT_FOUND',
+    code: 'API_ROUTE_NOT_FOUND',
+    method: req.method,
+    path: (req.originalUrl || req.url || '').split('?')[0],
+    message: `API route ${req.method} ${(req.originalUrl || req.url || '').split('?')[0]} is not registered on this server.`,
+  });
+});
+
 app.use(safeApiErrorHandler);
 
 async function startServer() {
@@ -106,7 +207,16 @@ async function startServer() {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      if (req.path.startsWith('/api')) {
+        return res.status(404).json({
+          error: 'API_ROUTE_NOT_FOUND',
+          code: 'API_ROUTE_NOT_FOUND',
+          method: req.method,
+          path: req.path,
+          message: `API route ${req.method} ${req.path} is not registered on this server.`,
+        });
+      }
+      return res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 

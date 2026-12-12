@@ -26,7 +26,7 @@ import { useTheme, ACCENT_PRESETS } from '../../context/ThemeContext';
 import { signInWithGooglePopup } from '../../lib/firebase';
 import { AnimatedBackground } from './AnimatedBackground';
 import { PakLingoLogo } from '../PakLingoLogo';
-import { SUPPORTED_LANGUAGES } from '../../data/languages';
+import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 import { Bdi } from '../../utils/bidi';
 
 // Official multi-color Google G icon
@@ -446,7 +446,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               >
                 {SUPPORTED_LANGUAGES.map((lang) => (
                   <option key={lang.code} value={lang.code}>
-                    {lang.nativeName} ({lang.name})
+                    {getLocalizedLanguageDisplay(lang.code, currentLanguage)}
                   </option>
                 ))}
               </select>

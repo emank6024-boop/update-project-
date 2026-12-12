@@ -1,5 +1,12 @@
 import { Router, Request, Response } from 'express';
-import { getGemini, callWithCandidateModels, getFastModelConfig, sendGeminiError } from '../geminiService.js';
+import {
+  getGemini,
+  callWithCandidateModels,
+  getOrderedCandidateModels,
+  getFastModelConfig,
+  extractGeminiTextOrThrow,
+  sendGeminiError,
+} from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
@@ -52,29 +59,25 @@ ${getLegalLanguageInstruction(language)}`;
   const prompt = `Category: ${category || 'General Law'}\nProvince/Jurisdiction: ${province || 'All Pakistan / Provincial'}\nCitizen Question: "${question}"\n${context ? `Additional Context Provided by Citizen: "${context}"` : ''}`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Ask',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      16000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const legalResponse = response.text || '';
-    if (legalResponse) {
-      return res.json({
-        legalResponse,
-        guidance: legalResponse,
-        answer: legalResponse,
-        text: legalResponse,
-      });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for your legal question. Please retry.',
+    const legalResponse = extractGeminiTextOrThrow(response, 'Legal question', usedModel);
+    return res.json({
+      legalResponse,
+      guidance: legalResponse,
+      answer: legalResponse,
+      text: legalResponse,
     });
   } catch (err: any) {
     console.error('Legal Ask Error:', err?.message || err);
@@ -137,25 +140,21 @@ ${getLegalLanguageInstruction(language)}`;
       contents = `Document Type: ${documentType || 'General Legal Document'}\nDocument Text to Explain:\n"""\n${documentText}\n"""`;
     }
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Document Explanation',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      25000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      26000
     );
-    const explanation = response.text || '';
-    if (explanation) {
-      return res.json({ explanation });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for legal document analysis. Please retry.',
-    });
+    const explanation = extractGeminiTextOrThrow(response, 'Legal document explanation', usedModel);
+    return res.json({ explanation });
   } catch (err: any) {
     console.error('Legal Document Explanation Error:', err?.message || err);
     return sendGeminiError(res, err, 'Legal document explanation');
@@ -215,25 +214,21 @@ ${getLegalLanguageInstruction(language)}`;
       contents = `Contract Type: ${contractType || 'General Agreement'}\nContract Text:\n"""\n${contractText}\n"""`;
     }
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Contract Explanation',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      25000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      26000
     );
-    const contractExplanation = response.text || '';
-    if (contractExplanation) {
-      return res.json({ contractExplanation });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for contract review. Please retry.',
-    });
+    const contractExplanation = extractGeminiTextOrThrow(response, 'Contract review', usedModel);
+    return res.json({ contractExplanation });
   } catch (err: any) {
     console.error('Contract Explanation Error:', err?.message || err);
     return sendGeminiError(res, err, 'Contract review');
@@ -281,25 +276,21 @@ ${getLegalLanguageInstruction(language)}`;
   const prompt = `Property Type: ${propertyType || 'Residential / Commercial / Agricultural'}\nProvince: ${province || 'Punjab / Sindh / KP / ICT / Balochistan'}\nQuestion / Details:\n"""\n${query || documentText}\n"""`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Property Guidance',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const propertyGuidance = response.text || '';
-    if (propertyGuidance) {
-      return res.json({ propertyGuidance });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for property guidance. Please retry.',
-    });
+    const propertyGuidance = extractGeminiTextOrThrow(response, 'Property guidance', usedModel);
+    return res.json({ propertyGuidance });
   } catch (err: any) {
     console.error('Property Guidance Error:', err?.message || err);
     return sendGeminiError(res, err, 'Property guidance');
@@ -360,25 +351,21 @@ ${getLegalLanguageInstruction(language)}`;
       contents = `Court Type: ${courtType || 'Civil / Family / Criminal / High Court'}\nNotice Text:\n"""\n${noticeText}\n"""`;
     }
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Court Notice',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      25000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      26000
     );
-    const noticeExplanation = response.text || '';
-    if (noticeExplanation) {
-      return res.json({ noticeExplanation });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for court notice analysis. Please retry.',
-    });
+    const noticeExplanation = extractGeminiTextOrThrow(response, 'Court notice explanation', usedModel);
+    return res.json({ noticeExplanation });
   } catch (err: any) {
     console.error('Court Notice Error:', err?.message || err);
     return sendGeminiError(res, err, 'Court notice explanation');
@@ -421,25 +408,21 @@ ${getLegalLanguageInstruction(language)}`;
   const prompt = `Rights Category: ${category || 'Fundamental Rights'}\nSpecific Question / Topic: "${topic || 'General Rights Overview'}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Rights',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      22000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      24000
     );
-    const rightsInfo = response.text || '';
-    if (rightsInfo) {
-      return res.json({ rightsInfo });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for legal rights lookup. Please retry.',
-    });
+    const rightsInfo = extractGeminiTextOrThrow(response, 'Legal rights lookup', usedModel);
+    return res.json({ rightsInfo });
   } catch (err: any) {
     console.error('Legal Rights Error:', err?.message || err);
     return sendGeminiError(res, err, 'Legal rights lookup');
@@ -479,25 +462,21 @@ ${getLegalLanguageInstruction(language)}`;
   const prompt = `Term to Explain: "${term}"\nCategory: ${category || 'General Legal / Revenue Term'}`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Term Definition',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      20000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const definition = response.text || '';
-    if (definition) {
-      return res.json({ definition });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for legal term lookup. Please retry.',
-    });
+    const definition = extractGeminiTextOrThrow(response, 'Legal term explanation', usedModel);
+    return res.json({ definition });
   } catch (err: any) {
     console.error('Legal Term Error:', err?.message || err);
     return sendGeminiError(res, err, 'Legal term explanation');
@@ -532,25 +511,21 @@ ${getLegalLanguageInstruction(language)}`;
   const prompt = `Citizen Legal Question: "${query}"`;
 
   try {
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Legal Query',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction }),
-        }),
-      20000
+          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+        });
+      },
+      22000
     );
-    const legalResponse = response.text || '';
-    if (legalResponse) {
-      return res.json({ legalResponse });
-    }
-    return res.status(502).json({
-      error: 'EMPTY_AI_RESPONSE',
-      code: 'EMPTY_AI_RESPONSE',
-      message: 'Gemini returned an empty response for legal query. Please retry.',
-    });
+    const legalResponse = extractGeminiTextOrThrow(response, 'Legal query', usedModel);
+    return res.json({ legalResponse });
   } catch (err: any) {
     console.error('Legal Query Error:', err?.message || err);
     return sendGeminiError(res, err, 'Legal query');

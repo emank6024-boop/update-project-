@@ -2,11 +2,13 @@ import { Router, Request, Response } from 'express';
 import {
   getGemini,
   callWithCandidateModels,
+  getOrderedCandidateModels,
   getFastModelConfig,
   callGeminiWithTimeout,
   CANDIDATE_GEMINI_MODELS,
   isQuotaExhaustedError,
   isAuthOrKeyError,
+  extractGeminiResponseMetadata,
   safeParseJsonResponse,
   sendGeminiError,
 } from '../geminiService.js';
@@ -51,21 +53,23 @@ ${getGlobalLanguageDirective(language)}`;
       for (const modelName of CANDIDATE_GEMINI_MODELS) {
         try {
           const searchResp = await callGeminiWithTimeout(
-            ai.models.generateContent({
-              model: modelName,
-              contents: `Verify this claim or URL using authoritative Pakistani sources (gov.pk, nadra.gov.pk, sbp.org.pk, bisp.gov.pk, pta.gov.pk, reputable news):
+            (signal) =>
+              ai.models.generateContent({
+                model: modelName,
+                contents: `Verify this claim or URL using authoritative Pakistani sources (gov.pk, nadra.gov.pk, sbp.org.pk, bisp.gov.pk, pta.gov.pk, reputable news):
 Claim: "${inputClaim}"
 URL: "${url || 'None'}"
 Summarize verified facts and cite official statuses.`,
-              config: {
-                tools: [{ googleSearch: {} }],
-              },
-            }),
-            14000
+                config: getFastModelConfig(modelName, {
+                  tools: [{ googleSearch: {} }],
+                  abortSignal: signal,
+                }),
+              }),
+            16000
           );
 
           const candidate = searchResp?.candidates?.[0];
-          groundedNotes = candidate?.content?.parts?.map((p: any) => p.text).filter(Boolean).join('\n') || '';
+          groundedNotes = extractGeminiResponseMetadata(searchResp).text;
           const chunks = (candidate?.groundingMetadata as any)?.groundingChunks || [];
           const seen = new Set<string>();
           for (const ch of chunks) {
@@ -120,21 +124,25 @@ OUTPUT FORMAT (Respond with valid JSON only):
         ]
       : `Evaluate this viral message/claim:\nClaim/Text: "${inputClaim}"\nURL: "${url || 'None'}"${groundedNotes ? `\n\nLive Web Grounding Notes:\n${groundedNotes}` : ''}`;
 
+    let usedModel = getOrderedCandidateModels()[0] || CANDIDATE_GEMINI_MODELS[0];
     const response = await callWithCandidateModels(
       'Fact Check',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents: analysisContents,
           config: getFastModelConfig(modelName, {
             systemInstruction: jsonInstruction,
             responseMimeType: 'application/json',
+            abortSignal: signal,
           }),
-        }),
-      20000
+        });
+      },
+      24000
     );
 
-    const parsed = safeParseJsonResponse<any>(response.text);
+    const parsed = safeParseJsonResponse<any>(response, 'Fact Check Verification', usedModel);
     const rawConf = typeof parsed.confidence === 'number' ? parsed.confidence : 70;
     const isTrue = parsed.verdict === 'VERIFIED_TRUE';
     const credibilityScore =

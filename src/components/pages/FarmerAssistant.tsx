@@ -30,8 +30,10 @@ import {
   FeatureHistoryItem,
 } from '../../lib/firestoreService';
 import { getAuthHeaders } from '../../lib/workspaceService';
+import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
+import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 
 interface FarmerAssistantProps {
   selectedLanguage: LanguageCode;
@@ -79,12 +81,12 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
     } catch {}
   }, []);
 
-  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
-  const [uploadedMimeType, setUploadedMimeType] = useState<string>('image/jpeg');
-  const [uploadedFileName, setUploadedFileName] = useState<string>('');
+  const [uploadedItems, setUploadedItems] = useState<UploadedMediaItem[]>([]);
+  const activeUpload = uploadedItems[0] || null;
+  const uploadedImage = activeUpload?.dataBase64 || null;
+  const uploadedMimeType = activeUpload?.mimeType || 'image/jpeg';
+  const uploadedFileName = activeUpload?.name || '';
   const [isEnlargeOpen, setIsEnlargeOpen] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const crops = [
     { label: t('farmer.wheat', 'Wheat (Gandum)'), value: 'wheat' },
@@ -94,38 +96,6 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
     { label: t('farmer.sugarcane', 'Sugarcane (Kamad)'), value: 'sugarcane' },
     { label: t('farmer.maize', 'Maize (Makai)'), value: 'maize' },
   ];
-
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      setError(t('farmer.invalidImage', 'Please select a valid image file (JPG, PNG, WebP).'));
-      return;
-    }
-
-    if (file.size > 15 * 1024 * 1024) {
-      setError(t('farmer.imageTooLarge', 'Image is too large. Please select a photo under 15MB.'));
-      return;
-    }
-
-    setError(null);
-    setUploadedFileName(file.name);
-    setUploadedMimeType(file.type || 'image/jpeg');
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setUploadedImage(event.target?.result as string);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleRemoveImage = () => {
-    setUploadedImage(null);
-    setUploadedFileName('');
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    if (cameraInputRef.current) cameraInputRef.current.value = '';
-  };
 
   const extractResponseText = (data: any) =>
     data?.analysis ||
@@ -215,13 +185,16 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
       setIsLoading(true);
       setError(null);
       try {
-        const res = await fetch(endpoint, {
+        const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
           body: JSON.stringify(body),
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || data.error || t('common.error', 'Failed to consult farmer advisory.'));
+        const data = await parseApiJsonOrThrow(
+          res,
+          endpoint,
+          t('common.error', 'Failed to consult farmer advisory.')
+        );
         setResult(data);
         const ans = extractResponseText(data);
         recordFarmerResult(titleLabel, q || `${crop} ${activeTab}`, ans);
@@ -243,7 +216,7 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/farmer/disease-analysis', {
+      const res = await apiFetch('/api/farmer/disease-analysis', {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -255,8 +228,11 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
           language: selectedLanguage,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || t('farmer.analysisFailed', 'Could not complete crop disease analysis.'));
+      const data = await parseApiJsonOrThrow(
+        res,
+        '/api/farmer/disease-analysis',
+        t('farmer.analysisFailed', 'Could not complete crop disease analysis.')
+      );
       setResult(data);
       const ans = extractResponseText(data);
       recordFarmerResult(`${crop.toUpperCase()} Scan`, query.trim() || `${crop} photo disease diagnosis`, ans);
@@ -581,83 +557,18 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
             </p>
           </div>
 
-          <input ref={fileInputRef} type="file" accept="image/*" onChange={handleImageSelect} className="hidden" />
-          <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleImageSelect} className="hidden" />
-
-          {!uploadedImage ? (
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-[var(--border)] hover:border-emerald-500/50 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center gap-3 text-center cursor-pointer transition-colors bg-[var(--surface-secondary)]/50 group"
-            >
-              <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 group-hover:scale-105 transition-transform">
-                <Upload className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs font-bold text-[var(--text-primary)]">
-                  {t('farmer.clickUpload', 'Click to upload crop or plant photo')}
-                </p>
-                <p className="text-[10px] text-[var(--text-secondary)] mt-1">
-                  <Bdi dir="ltr">PNG, JPG, JPEG, WebP</Bdi> ({t('farmer.maxSizeHint', 'Max 15MB')})
-                </p>
-              </div>
-              <div className="flex items-center gap-2 mt-1">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    cameraInputRef.current?.click();
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>{t('farmer.takePhoto', 'Take Photo (Camera)')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    fileInputRef.current?.click();
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-[var(--text-primary)] border border-[var(--border)] text-[11px] font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <FileImage className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-                  <span>{t('farmer.chooseFile', 'Choose File')}</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] flex flex-wrap sm:flex-nowrap items-center gap-4">
-              <div
-                className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-lg overflow-hidden bg-black/5 shrink-0 border border-[var(--border)] cursor-pointer group"
-                onClick={() => setIsEnlargeOpen(true)}
-                title={t('farmer.clickEnlarge', 'Click to enlarge')}
-              >
-                <img src={uploadedImage} alt={t('farmer.uploadedPhotoTitle', 'Uploaded Crop Photo')} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white">
-                  <Maximize2 className="w-4 h-4" />
-                </div>
-              </div>
-              <div className="flex-1 min-w-[200px] space-y-1">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                  <Bdi dir="ltr" className="text-xs font-bold text-[var(--text-primary)] truncate max-w-[200px]">
-                    {uploadedFileName || 'crop-photo.jpg'}
-                  </Bdi>
-                </div>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  {t('farmer.selectedCrop', 'Selected Crop:')} {crops.find((c) => c.value === crop)?.label || crop}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleRemoveImage}
-                className="px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 text-[11px] font-semibold flex items-center gap-1 cursor-pointer border border-rose-500/20"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>{t('farmer.removePhoto', 'Remove')}</span>
-              </button>
-            </div>
-          )}
+          <MediaAttachmentZone
+            mode="image"
+            items={uploadedItems}
+            onAddItems={(items) => setUploadedItems(items.slice(0, 1))}
+            onRemoveItem={() => setUploadedItems([])}
+            multiple={false}
+            allowCamera={true}
+            title={t('farmer.clickUpload', 'Click or drag & drop to upload crop photo')}
+            hint={t('media.hintImage10MB', 'Supports JPG, PNG, WebP up to 10 MB')}
+            error={null}
+            onError={setError}
+          />
 
           <div className="flex flex-wrap items-center gap-2">
             <input

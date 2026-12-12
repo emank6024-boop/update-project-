@@ -2,12 +2,14 @@ import { Router, Request, Response } from 'express';
 import {
   getGemini,
   callWithCandidateModels,
+  getOrderedCandidateModels,
   getFastModelConfig,
   safeParseJsonResponse,
   sendGeminiError,
 } from '../geminiService.js';
-import { getLanguageName } from '../languageDirectives.js';
+import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
 import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
+import { extractPdfFromBase64 } from '../utils/pdfExtractor.js';
 
 export const documentRouter = Router();
 
@@ -29,72 +31,96 @@ documentRouter.post('/api/documents/process', async (req: Request, res: Response
     validatedFile = { cleanBase64: check.cleanBase64, mimeType: check.mimeType };
   }
 
+  let pdfExtraction: { text: string; pageCount: number; charCount: number } = {
+    text: '',
+    pageCount: 0,
+    charCount: 0,
+  };
+  if (validatedFile?.mimeType === 'application/pdf') {
+    pdfExtraction = await extractPdfFromBase64(validatedFile.cleanBase64);
+  }
+
   const ai = getGemini();
   if (!ai) {
     return res.status(503).json({
       error: 'AI_UNAVAILABLE',
       message: 'Document analysis requires GEMINI_API_KEY to be configured.',
+      ...(pdfExtraction.pageCount > 0 ? { pageCount: pdfExtraction.pageCount, extractedCharCount: pdfExtraction.charCount } : {}),
     });
   }
 
   const targetLangName = getLanguageName(targetLang);
+  const langDirective = getGlobalLanguageDirective(targetLang);
 
-  const systemInstruction = `You are the PakLingo Bilingual Document Intelligence & Civic OCR Engine for Pakistan.
+  const systemInstruction = `You are the PakLingo Document Intelligence & Civic OCR Engine for Pakistan.
 Your mission is to read, transcribe, analyze, and interpret Pakistani institutional documents (NADRA CNIC/NICOP, BISP cards, WAPDA/LESCO/K-Electric utility bills, SNGPL gas bills, land revenue Fard-e-Malkiyat, domicile certificates, court affidavits, stamp papers, academic certificates, and hospital slips).
 
 CRITICAL ACCURACY RULES:
-1. Extract text with high optical fidelity in both English and Urdu/Nastaliq/regional scripts.
+1. Extract text with high optical fidelity in its original script(s) into "extractedText".
 2. If parts of a scan or PDF are blurry or unreadable, explicitly report that in extractedText/summary instead of guessing.
 3. Structure the document type, reference numbers, parties involved, dates, and amounts clearly ONLY when visible.
-4. Translate summary and key points cleanly into ${targetLangName}.
+4. Write "documentType", "summary", keyField labels, "translatedSummary", and "translatedText" STRICTLY in ${targetLangName} without mixing English and Urdu unnecessarily.
+${langDirective}
 
 OUTPUT FORMAT:
 Respond with valid JSON only:
 {
-  "documentType": "Identified official document category",
+  "documentType": "Identified document category in ${targetLangName}",
   "extractedText": "Complete, faithfully extracted text preserving line breaks.",
-  "summary": "Structured markdown summary of key obligations, dates, and amounts in ${targetLangName}.",
+  "summary": "Structured markdown summary of key obligations, dates, and amounts strictly in ${targetLangName}.",
   "keyFields": [
-    { "label": "Field Label", "value": "Observed Value" }
+    { "label": "Field Label in ${targetLangName}", "value": "Observed Value" }
   ],
-  "translatedSummary": "Executive summary in ${targetLangName}.",
-  "translatedText": "Full translation of the extracted text into ${targetLangName}."
+  "translatedSummary": "Executive summary strictly in ${targetLangName}.",
+  "translatedText": "Full translation of the extracted text strictly into ${targetLangName}."
 }`;
 
   try {
     let contents: any;
     if (validatedFile) {
-      contents = [
+      const promptParts: any[] = [
         {
           inlineData: {
             mimeType: validatedFile.mimeType,
             data: validatedFile.cleanBase64,
           },
         },
-        {
-          text: `Perform full OCR transcription, structural analysis, and civic summary for this uploaded document (${validatedFile.mimeType}). Target language: ${targetLangName}.`,
-        },
       ];
+
+      if (pdfExtraction.text) {
+        promptParts.push({
+          text: `Pre-extracted PDF text (${pdfExtraction.pageCount} pages):\n"""\n${pdfExtraction.text.slice(0, 30000)}\n"""\nUse both the attached PDF visual file and the pre-extracted text above to produce complete structured OCR and summary strictly in ${targetLangName}.`,
+        });
+      } else {
+        promptParts.push({
+          text: `Perform full OCR transcription, structural analysis, and civic summary for this uploaded document (${validatedFile.mimeType}). Write summary and translations strictly in ${targetLangName}.`,
+        });
+      }
+      contents = promptParts;
     } else {
-      contents = `Analyze and extract key information from this document text:\n"""\n${String(documentText).slice(0, 30000)}\n"""\nTask requested: ${task}. Target language: ${targetLangName}.`;
+      contents = `Analyze and extract key information from this document text:\n"""\n${String(documentText).slice(0, 30000)}\n"""\nTask requested: ${task}. Write summary and translations strictly in ${targetLangName}.`;
     }
 
+    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
     const response = await callWithCandidateModels(
       'Document Intelligence',
-      (modelName) =>
-        ai.models.generateContent({
+      (modelName, signal) => {
+        usedModel = modelName;
+        return ai.models.generateContent({
           model: modelName,
           contents,
           config: getFastModelConfig(modelName, {
             systemInstruction,
             responseMimeType: 'application/json',
+            abortSignal: signal,
           }),
-        }),
-      25000
+        });
+      },
+      26000
     );
 
-    const parsed = safeParseJsonResponse<any>(response.text);
-    const extractedText = parsed.extractedText || documentText || '';
+    const parsed = safeParseJsonResponse<any>(response, 'Document Intelligence', usedModel);
+    const extractedText = parsed.extractedText || pdfExtraction.text || documentText || '';
     const summary = parsed.summary || '';
     const translatedText = parsed.translatedText || parsed.translatedSummary || parsed.summary || '';
 
@@ -103,6 +129,8 @@ Respond with valid JSON only:
       extractedText,
       summary,
       translatedText,
+      pageCount: pdfExtraction.pageCount || undefined,
+      extractedCharCount: pdfExtraction.charCount || extractedText.length,
       result: task === 'translate' ? translatedText : task === 'summarize' ? summary : extractedText,
     });
   } catch (err: any) {
