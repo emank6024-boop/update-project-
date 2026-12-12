@@ -31,18 +31,42 @@ export class ApiClientError extends Error {
 }
 
 export function getApiBaseUrl(): string {
-  const configured = (import.meta.env?.VITE_API_BASE_URL || '').trim();
-  return configured.replace(/\/+$/, '');
+  const raw = (import.meta.env?.VITE_API_BASE_URL || '').trim();
+  const unquoted = raw.replace(/^['"]|['"]$/g, '').trim();
+  if (!unquoted || unquoted === '/' || unquoted === '/api' || unquoted === '/api/') {
+    return '';
+  }
+  if (unquoted.startsWith('/')) {
+    return unquoted.replace(/\/+$/, '').replace(/\/api$/i, '');
+  }
+  try {
+    const parsed = new URL(unquoted);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '').replace(/\/api$/i, '');
+    }
+  } catch {
+    // Ignore invalid non-URL VITE_API_BASE_URL values and fall back to same-origin /api routing
+  }
+  if (typeof console !== 'undefined') {
+    console.warn('[PakLingo API] Ignoring invalid VITE_API_BASE_URL; falling back to same-origin /api routing.');
+  }
+  return '';
 }
 
 export function buildApiUrl(endpoint: string): string {
   if (/^https?:\/\//i.test(endpoint)) {
     return endpoint;
   }
-  const normalizedPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  const normalizedPath = (endpoint.startsWith('/') ? endpoint : `/${endpoint}`).replace(
+    /^\/api\/api(?=\/|$)/i,
+    '/api'
+  );
   const baseUrl = getApiBaseUrl();
   if (!baseUrl) {
     return normalizedPath;
+  }
+  if (/\/api$/i.test(baseUrl) && /^\/api(?:\/|$)/i.test(normalizedPath)) {
+    return `${baseUrl.replace(/\/api$/i, '')}${normalizedPath}`;
   }
   return `${baseUrl}${normalizedPath}`;
 }

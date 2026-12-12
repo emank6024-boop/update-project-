@@ -8,11 +8,11 @@ let geminiClientKey = '';
 let ttsGeminiClient: GoogleGenAI | null = null;
 let ttsGeminiClientKey = '';
 
-const DEFAULT_TIMEOUT_ENV = Number(process.env.GEMINI_TIMEOUT_MS || 30000);
+const DEFAULT_TIMEOUT_ENV = Number(process.env.GEMINI_TIMEOUT_MS || 60000);
 export const DEFAULT_GEMINI_TIMEOUT_MS =
-  Number.isFinite(DEFAULT_TIMEOUT_ENV) && DEFAULT_TIMEOUT_ENV >= 5000
+  Number.isFinite(DEFAULT_TIMEOUT_ENV) && DEFAULT_TIMEOUT_ENV >= 60000
     ? DEFAULT_TIMEOUT_ENV
-    : 30000;
+    : 60000;
 
 export function resolveTimeoutMs(requestedMs?: number, enforceExact = false): number {
   if (enforceExact && typeof requestedMs === 'number' && requestedMs > 0) {
@@ -797,17 +797,17 @@ export async function callWithCandidateModels<T>(
         }
       } catch (err: any) {
         lastError = err;
-        logGeminiDiagnostic('model_attempt_failed', {
+        logGeminiDiagnostic('model_attempt_fallback', {
           action: actionName,
           model: modelName,
           pass: pass + 1,
-          error: sanitizeProviderMessage(err?.message || String(err)).slice(0, 120),
+          reason: sanitizeProviderMessage(err?.code || err?.message || String(err)).slice(0, 120),
         });
         if (isAuthOrKeyError(err) || err?.code === 'SAFETY_FILTERED' || err?.name === 'AbortError') {
           throw err;
         }
-        if (isQuotaExhaustedError(err)) {
-          markModelRateLimited(modelName);
+        if (isQuotaExhaustedError(err) || err?.code === 'AI_TIMEOUT') {
+          markModelRateLimited(modelName, err?.code === 'AI_TIMEOUT' ? 60 * 1000 : 5 * 60 * 1000);
         }
         if (isTransientRetryableError(err)) {
           sawRetryableThisPass = true;

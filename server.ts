@@ -34,6 +34,12 @@ const PORT = 3000;
 
 app.set('trust proxy', 1);
 app.use(securityHeadersMiddleware);
+app.use(
+  '/mediapipe/wasm',
+  express.static(path.join(process.cwd(), 'node_modules/@mediapipe/tasks-vision/wasm'), {
+    maxAge: '7d',
+  })
+);
 app.use('/api', apiCorsMiddleware);
 app.use('/api', apiRateLimiter);
 app.use(express.json({ limit: '25mb' }));

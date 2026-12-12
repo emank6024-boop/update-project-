@@ -26,14 +26,19 @@ import {
 import { getFirestore, Firestore } from 'firebase/firestore';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
+function cleanEnvStr(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^['"]|['"]$/g, '').trim();
+}
+
 // Standard Firebase Web SDK configuration using credentials provisioned by Google AI Studio
 export const firebaseConfig = {
-  apiKey: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_API_KEY) || firebaseConfigJson.apiKey,
-  authDomain: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN) || firebaseConfigJson.authDomain || 'paklingo-ai-d11a9.firebaseapp.com',
-  projectId: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_PROJECT_ID) || firebaseConfigJson.projectId || 'paklingo-ai-d11a9',
-  storageBucket: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET) || firebaseConfigJson.storageBucket || 'paklingo-ai-d11a9.firebasestorage.app',
-  messagingSenderId: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID) || firebaseConfigJson.messagingSenderId,
-  appId: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_APP_ID) || firebaseConfigJson.appId,
+  apiKey: (typeof import.meta !== 'undefined' && cleanEnvStr(import.meta.env?.VITE_FIREBASE_API_KEY)) || firebaseConfigJson.apiKey,
+  authDomain: (typeof import.meta !== 'undefined' && cleanEnvStr(import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN)) || firebaseConfigJson.authDomain || 'paklingo-ai-d11a9.firebaseapp.com',
+  projectId: (typeof import.meta !== 'undefined' && cleanEnvStr(import.meta.env?.VITE_FIREBASE_PROJECT_ID)) || firebaseConfigJson.projectId || 'paklingo-ai-d11a9',
+  storageBucket: (typeof import.meta !== 'undefined' && cleanEnvStr(import.meta.env?.VITE_FIREBASE_STORAGE_BUCKET)) || firebaseConfigJson.storageBucket || 'paklingo-ai-d11a9.firebasestorage.app',
+  messagingSenderId: (typeof import.meta !== 'undefined' && cleanEnvStr(import.meta.env?.VITE_FIREBASE_MESSAGING_SENDER_ID)) || firebaseConfigJson.messagingSenderId,
+  appId: (typeof import.meta !== 'undefined' && cleanEnvStr(import.meta.env?.VITE_FIREBASE_APP_ID)) || firebaseConfigJson.appId,
   measurementId: firebaseConfigJson.measurementId || undefined,
 };
 

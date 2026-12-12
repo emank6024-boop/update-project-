@@ -286,7 +286,7 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
                   abortSignal: signal,
                 }),
               }),
-            35000,
+            60000,
             streamAbortController.signal
           );
 
@@ -311,7 +311,7 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
                 }
               }
             },
-            35000,
+            60000,
             streamAbortController.signal
           );
 
@@ -408,7 +408,7 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
                 }),
               });
             },
-            35000,
+            60000,
             streamAbortController.signal
           );
 
@@ -482,7 +482,7 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
               }),
             });
           },
-          30000
+          60000
         );
 
         return extractGeminiTextOrThrow(response, 'Multimodal AI Chat', usedModel);
