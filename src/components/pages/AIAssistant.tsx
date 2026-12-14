@@ -1,22 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Send,
-  Bot,
-  User,
   Volume2,
   VolumeX,
-  Pause,
-  Play,
   Square,
   Copy,
   Check,
   RefreshCw,
-  RotateCcw,
   CornerUpRight,
   AlertCircle,
   Mic,
   MicOff,
-  Radio,
   Image as ImageIcon,
   Paperclip,
   FileText,
@@ -31,6 +24,7 @@ import {
   BookmarkPlus,
   ArrowUp,
   Pencil,
+  Layers,
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode, ChatMessage, ChatAttachment, ChatConversation } from '../../types';
@@ -40,20 +34,24 @@ import { useVoiceSettings, detectSpeechLanguage } from '../../context/VoiceSetti
 import { useAuth } from '../../context/AuthContext';
 import {
   saveUserConversation,
-  getUserConversations,
+  saveConversationMessageToFirestore,
+  saveAssetToFirestore,
   createUniqueConversationId,
   loadLocalChatConversations,
   saveLocalChatConversation,
   getLocalChatConversationById,
   buildConversationFromFirestoreDoc,
+  getUserConversations,
 } from '../../lib/firestoreService';
 import { workspaceService, getAuthHeaders } from '../../lib/workspaceService';
 import { apiFetch, parseApiJsonOrThrow, readSafeErrorFromResponse } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { getLanguageBCP47, isLanguageRTL } from '../../i18n';
-import { PakLingoMark } from '../PakLingoLogo';
+import { PakLingoLogo, PakLingoMark } from '../PakLingoLogo';
 import { SmartVisualCard } from '../SmartVisualCard';
 import { EducationalYouTubeSection } from '../EducationalYouTubeSection';
+import { AudioControlBar } from '../AudioControlBar';
+import { WorkspaceAnimatedBackground } from '../WorkspaceAnimatedBackground';
 import { Bdi } from '../../utils/bidi';
 import {
   validateMediaFile,
@@ -273,15 +271,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   onActiveConversationChange,
   onSavedToLibrary,
 }) => {
-  const { isRTL, t, currentLanguage } = useLanguage();
+  const { isRTL, t } = useLanguage();
   const {
     speak,
-    pauseSpeaking,
-    resumeSpeaking,
     stopSpeaking,
     isSpeaking,
     isPaused,
     isLoadingAudio,
+    activeSourceId,
     voiceNotice,
     clearVoiceNotice,
   } = useVoiceSettings();
@@ -461,6 +458,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [referenceImages, setReferenceImages] = useState<ChatAttachment[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
@@ -503,6 +501,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   const handleSendMessageRef = useRef<(overrideText?: string) => void>(() => {});
 
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const refImageInputRef = useRef<HTMLInputElement>(null);
+  const replaceImageInputRef = useRef<HTMLInputElement>(null);
+  const replaceTargetRef = useRef<{ list: 'attachment' | 'reference'; id: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -978,23 +979,42 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   ]);
 
   const processUploadedFiles = useCallback(
-    async (fileList: FileList | null, validationMode: 'image' | 'document') => {
+    async (
+      fileList: FileList | null,
+      validationMode: 'image' | 'document',
+      target: 'attachment' | 'reference' = 'attachment'
+    ) => {
       if (!fileList || fileList.length === 0) return;
       setError(null);
 
+      const currentCount = target === 'reference' ? referenceImages.length : attachments.length;
+      const maxCount = target === 'reference' ? 4 : 5;
+      if (currentCount >= maxCount) {
+        setError(
+          target === 'reference'
+            ? t('assistant.maxReferenceImages', 'You can keep up to 4 active reference images at once.')
+            : t('assistant.maxAttachments', 'You can attach up to 5 files per message.')
+        );
+        return;
+      }
+
       const newItems: ChatAttachment[] = [];
-      const files = Array.from(fileList).slice(0, Math.max(1, 5 - attachments.length));
+      const files = Array.from(fileList).slice(0, Math.max(1, maxCount - currentCount));
       try {
         for (let i = 0; i < files.length; i++) {
           const file = files[i];
           const check = validateMediaFile(file, validationMode, t);
-          if ('error' in check) {
+          if (check.ok === false) {
             setError(check.error);
             continue;
           }
 
           if (check.isText) {
             const textContent = await readFileWithProgress(file, 'text', setUploadProgress);
+            if (!textContent.trim()) {
+              setError(t('media.emptyFile', 'The selected file is empty.'));
+              continue;
+            }
             newItems.push({
               id: `file_${Date.now()}_${i}`,
               type: 'file',
@@ -1005,11 +1025,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             });
           } else {
             const dataUrl = await readFileWithProgress(file, 'dataUrl', setUploadProgress);
+            if (!dataUrl || !dataUrl.includes(',')) {
+              setError(t('media.readError', 'Could not read selected file cleanly.'));
+              continue;
+            }
             const previewUrl = check.isImage
               ? await createCompressedThumbnailDataUrl(dataUrl)
               : undefined;
             newItems.push({
-              id: `${check.isImage ? 'img' : 'file'}_${Date.now()}_${i}`,
+              id: `${target === 'reference' ? 'ref' : check.isImage ? 'img' : 'file'}_${Date.now()}_${i}`,
               type: check.isImage ? 'image' : 'file',
               name: file.name,
               mimeType: check.normalizedMime,
@@ -1021,7 +1045,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         }
 
         if (newItems.length > 0) {
-          setAttachments((prev) => [...prev, ...newItems].slice(0, 5));
+          if (target === 'reference') {
+            setReferenceImages((prev) => [...prev, ...newItems].slice(0, 4));
+          } else {
+            setAttachments((prev) => [...prev, ...newItems].slice(0, 5));
+          }
         }
       } catch {
         setError(t('common.error', 'Could not read selected file.'));
@@ -1029,23 +1057,89 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         setTimeout(() => setUploadProgress(null), 300);
       }
     },
-    [attachments.length, t]
+    [attachments.length, referenceImages.length, t]
   );
 
   // Image Attachment Handler
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    await processUploadedFiles(e.target.files, 'image');
+    await processUploadedFiles(e.target.files, 'image', 'attachment');
     e.target.value = '';
+  };
+
+  // Persistent Reference Image Handler
+  const handleReferenceImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    await processUploadedFiles(e.target.files, 'image', 'reference');
+    e.target.value = '';
+  };
+
+  // Replace single image in attachments or referenceImages
+  const handleReplaceImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetInfo = replaceTargetRef.current;
+    e.target.value = '';
+    replaceTargetRef.current = null;
+    if (!file || !targetInfo) return;
+
+    const check = validateMediaFile(file, 'image', t);
+    if (check.ok === false) {
+      setError(check.error);
+      return;
+    }
+
+    try {
+      const dataUrl = await readFileWithProgress(file, 'dataUrl', setUploadProgress);
+      if (!dataUrl || !dataUrl.includes(',')) {
+        setError(t('media.readError', 'Could not read replacement image cleanly.'));
+        return;
+      }
+      const previewUrl = await createCompressedThumbnailDataUrl(dataUrl);
+      const updatedItem: ChatAttachment = {
+        id: targetInfo.id,
+        type: 'image',
+        name: file.name,
+        mimeType: check.normalizedMime,
+        size: file.size,
+        dataBase64: dataUrl,
+        previewUrl,
+      };
+      if (targetInfo.list === 'reference') {
+        setReferenceImages((prev) => prev.map((item) => (item.id === targetInfo.id ? updatedItem : item)));
+      } else {
+        setAttachments((prev) => prev.map((item) => (item.id === targetInfo.id ? updatedItem : item)));
+      }
+    } catch {
+      setError(t('common.error', 'Could not read replacement image.'));
+    } finally {
+      setTimeout(() => setUploadProgress(null), 250);
+    }
+  };
+
+  const triggerReplaceImage = (list: 'attachment' | 'reference', id: string) => {
+    replaceTargetRef.current = { list, id };
+    replaceImageInputRef.current?.click();
+  };
+
+  const pinAttachmentAsReference = (att: ChatAttachment) => {
+    if (att.type !== 'image' || !att.dataBase64) return;
+    setReferenceImages((prev) => {
+      if (prev.some((r) => r.id === att.id) || prev.length >= 4) return prev;
+      return [...prev, att];
+    });
+    setAttachments((prev) => prev.filter((a) => a.id !== att.id));
   };
 
   // Document Attachment Handler
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    await processUploadedFiles(e.target.files, 'document');
+    await processUploadedFiles(e.target.files, 'document', 'attachment');
     e.target.value = '';
   };
 
   const removeAttachment = (id: string) => {
     setAttachments((prev) => prev.filter((a) => a.id !== id));
+  };
+
+  const removeReferenceImage = (id: string) => {
+    setReferenceImages((prev) => prev.filter((a) => a.id !== id));
   };
 
   // Immediately abort any ongoing AI response stream, voice recording, or audio playback
@@ -1101,12 +1195,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
     setInput('');
     setAttachments([]);
+    setReferenceImages([]);
     setError(null);
     setVoiceStatusNote(null);
     setInterimTranscript('');
     setLightboxImage(null);
 
     if (imageInputRef.current) imageInputRef.current.value = '';
+    if (refImageInputRef.current) refImageInputRef.current.value = '';
+    if (replaceImageInputRef.current) replaceImageInputRef.current.value = '';
     if (fileInputRef.current) fileInputRef.current.value = '';
 
     onActiveConversationChange?.(null);
@@ -1133,7 +1230,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
   }, [input]);
 
   // Switch to an existing saved conversation by ID without overwriting other conversations
@@ -1158,12 +1255,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       setMessages(loadedMessages);
       setInput('');
       setAttachments([]);
+      setReferenceImages([]);
       setError(null);
       setVoiceStatusNote(null);
       setInterimTranscript('');
       setLightboxImage(null);
 
       if (imageInputRef.current) imageInputRef.current.value = '';
+      if (refImageInputRef.current) refImageInputRef.current.value = '';
+      if (replaceImageInputRef.current) replaceImageInputRef.current.value = '';
       if (fileInputRef.current) fileInputRef.current.value = '';
 
       onActiveConversationChange?.({ id: target.id, title: target.title });
@@ -1206,7 +1306,22 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       const activeAttachments =
         overrideAttachments !== undefined ? overrideAttachments : attachments;
 
-      if ((!queryText && activeAttachments.length === 0) || isBusy) return;
+      if ((!queryText && activeAttachments.length === 0 && referenceImages.length === 0) || isBusy) return;
+
+      // Never pretend an uploaded image can be analyzed if its base64 payload wasn't loaded cleanly
+      const corruptAttachment = [...activeAttachments, ...referenceImages].find(
+        (att) => att.type === 'image' && (!att.dataBase64 || !att.dataBase64.includes(','))
+      );
+      if (corruptAttachment) {
+        setError(
+          t(
+            'media.corruptImageError',
+            'Image "{name}" could not be read cleanly. Please replace or re-upload it.',
+            { name: corruptAttachment.name }
+          )
+        );
+        return;
+      }
 
       const convId = activeConversationIdRef.current;
       const requestNonce = ++chatSessionNonceRef.current;
@@ -1226,8 +1341,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
       const displayQuery =
         queryText ||
-        (activeAttachments.some((a) => a.type === 'image')
-          ? t('assistant.analyzeImagePrompt', 'Please analyze this image and explain its details.')
+        (activeAttachments.some((a) => a.type === 'image') || referenceImages.length > 0
+          ? t('assistant.analyzeImagePrompt', 'Please analyze the attached/reference image(s) and explain key details.')
           : t(
               'assistant.analyzeFilePrompt',
               'Please analyze this attached document and summarize key details.'
@@ -1284,6 +1399,13 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               dataBase64: att.dataBase64,
               textContent: att.textContent,
             })),
+            referenceImages: referenceImages.map((refImg) => ({
+              id: refImg.id,
+              type: refImg.type,
+              name: refImg.name,
+              mimeType: refImg.mimeType,
+              dataBase64: refImg.dataBase64,
+            })),
           }),
         });
 
@@ -1317,81 +1439,80 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               const line = evt.trim();
               if (!line.startsWith('data:')) continue;
               const jsonStr = line.replace(/^data:\s*/, '');
+              let parsed: any;
               try {
-                const parsed = JSON.parse(jsonStr);
-                if (parsed.chunk) {
-                  replyText += parsed.chunk;
-                  if (!botBubbleInserted) {
-                    botBubbleInserted = true;
-                    const botMsg: ChatMessage = {
-                      id: botMsgId,
-                      sender: 'assistant',
-                      text: replyText,
-                      timestamp: new Date().toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }),
-                      isGrounded: true,
-                      replyToUserMsgId: userMsgId,
-                      conversationId: convId,
-                    };
-                    setMessages((prev) => {
-                      if (activeConversationIdRef.current !== convId) return prev;
-                      return [...prev, botMsg];
-                    });
-                  } else {
-                    const currentText = replyText;
-                    setMessages((prev) => {
-                      if (activeConversationIdRef.current !== convId) return prev;
-                      return prev.map((m) =>
-                        m.id === botMsgId ? { ...m, text: currentText } : m
-                      );
-                    });
-                  }
+                parsed = JSON.parse(jsonStr);
+              } catch {
+                continue;
+              }
+              if (parsed.chunk) {
+                replyText += parsed.chunk;
+                if (!botBubbleInserted) {
+                  botBubbleInserted = true;
+                  const botMsg: ChatMessage = {
+                    id: botMsgId,
+                    sender: 'assistant',
+                    text: replyText,
+                    timestamp: new Date().toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                    isGrounded: true,
+                    replyToUserMsgId: userMsgId,
+                    conversationId: convId,
+                  };
+                  setMessages((prev) => {
+                    if (activeConversationIdRef.current !== convId) return prev;
+                    return [...prev, botMsg];
+                  });
+                } else {
+                  const currentText = replyText;
+                  setMessages((prev) => {
+                    if (activeConversationIdRef.current !== convId) return prev;
+                    return prev.map((m) =>
+                      m.id === botMsgId ? { ...m, text: currentText } : m
+                    );
+                  });
                 }
-                if (parsed.done && parsed.reply) {
-                  replyText = parsed.reply;
-                  const finalText = replyText;
-                  if (!botBubbleInserted) {
-                    botBubbleInserted = true;
-                    setMessages((prev) => {
-                      if (activeConversationIdRef.current !== convId) return prev;
-                      return [
-                        ...prev,
-                        {
-                          id: botMsgId,
-                          sender: 'assistant',
-                          text: finalText,
-                          timestamp: new Date().toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          }),
-                          isGrounded: true,
-                          replyToUserMsgId: userMsgId,
-                          conversationId: convId,
-                        },
-                      ];
-                    });
-                  } else {
-                    setMessages((prev) => {
-                      if (activeConversationIdRef.current !== convId) return prev;
-                      return prev.map((m) =>
-                        m.id === botMsgId ? { ...m, text: finalText } : m
-                      );
-                    });
-                  }
+              }
+              if (parsed.done && parsed.reply) {
+                replyText = parsed.reply;
+                const finalText = replyText;
+                if (!botBubbleInserted) {
+                  botBubbleInserted = true;
+                  setMessages((prev) => {
+                    if (activeConversationIdRef.current !== convId) return prev;
+                    return [
+                      ...prev,
+                      {
+                        id: botMsgId,
+                        sender: 'assistant',
+                        text: finalText,
+                        timestamp: new Date().toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }),
+                        isGrounded: true,
+                        replyToUserMsgId: userMsgId,
+                        conversationId: convId,
+                      },
+                    ];
+                  });
+                } else {
+                  setMessages((prev) => {
+                    if (activeConversationIdRef.current !== convId) return prev;
+                    return prev.map((m) =>
+                      m.id === botMsgId ? { ...m, text: finalText } : m
+                    );
+                  });
                 }
-                if (parsed.error || parsed.errorCode) {
-                  const errMsg = parsed.message || parsed.error || 'AI stream error.';
-                  if (parsed.partial && replyText.trim()) {
-                    streamPartialError = errMsg;
-                  } else {
-                    throw new Error(errMsg);
-                  }
-                }
-              } catch (parseErr: any) {
-                if (parseErr?.message && !parseErr.message.includes('JSON')) {
-                  throw parseErr;
+              }
+              if (parsed.error || parsed.errorCode) {
+                const errMsg = parsed.message || parsed.error || 'AI stream error.';
+                if (parsed.partial && replyText.trim()) {
+                  streamPartialError = errMsg;
+                } else {
+                  throw new Error(errMsg);
                 }
               }
             }
@@ -1507,26 +1628,49 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           if (autoReadAloud && replyText) {
             setSpeakingMessageId(botMsgId);
             const replyLang = detectSpeechLanguage(replyText, selectedLanguage);
-            speak(replyText, replyLang);
+            speak(replyText, replyLang, `chat-msg-${botMsgId}`);
           }
         }
 
         if (user?.id && replyText) {
           const firstUserTitle =
             nextMessagesWithUser.find((m) => m.sender === 'user')?.text || displayQuery;
+          const turnTimestamp = new Date().toISOString();
           saveUserConversation(
             {
               userId: user.id,
               title: firstUserTitle.slice(0, 68),
               subtitle: replyText.slice(0, 110),
               category:
-                activeAttachments.length > 0 ? 'Multimodal AI Assistant' : 'AI Assistant',
+                activeAttachments.length > 0 || referenceImages.length > 0
+                  ? 'Multimodal AI Assistant'
+                  : 'AI Assistant',
               language: selectedLanguage,
               module: 'assistant',
               targetPage: 'chat',
             },
             convId
-          ).catch((e) => console.warn('Could not save conversation:', e));
+          )
+            .then((savedId) => {
+              if (!savedId) return;
+              return Promise.all([
+                saveConversationMessageToFirestore(user.id, savedId, {
+                  id: userMsgId,
+                  sender: 'user',
+                  text: displayQuery,
+                  language: selectedLanguage,
+                  timestamp: turnTimestamp,
+                }),
+                saveConversationMessageToFirestore(user.id, savedId, {
+                  id: botMsgId,
+                  sender: 'assistant',
+                  text: replyText,
+                  language: selectedLanguage,
+                  timestamp: turnTimestamp,
+                }),
+              ]);
+            })
+            .catch((e) => console.warn('Could not save conversation:', e));
         }
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
@@ -1551,6 +1695,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       stopListeningSession,
       input,
       attachments,
+      referenceImages,
       isBusy,
       t,
       messages,
@@ -1641,6 +1786,13 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             dataBase64: att.dataBase64,
             textContent: att.textContent,
           })),
+          referenceImages: referenceImages.map((refImg) => ({
+            id: refImg.id,
+            type: refImg.type,
+            name: refImg.name,
+            mimeType: refImg.mimeType,
+            dataBase64: refImg.dataBase64,
+          })),
         }),
       });
 
@@ -1672,48 +1824,47 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           for (const evt of events) {
             const line = evt.trim();
             if (!line.startsWith('data:')) continue;
+            let parsed: any;
             try {
-              const parsed = JSON.parse(line.replace(/^data:\s*/, ''));
-              if (parsed.chunk) {
-                updatedText += parsed.chunk;
-                const currentText = updatedText;
-                setMessages((prev) => {
-                  if (activeConversationIdRef.current !== convId) return prev;
-                  return prev.map((m) =>
-                    m.id === assistantMsgId
-                      ? {
-                          ...m,
-                          text: currentText,
-                          timestamp: new Date().toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          }),
-                        }
-                      : m
-                  );
-                });
-              }
-              if (parsed.done && parsed.reply) {
-                updatedText = parsed.reply;
-                const finalText = updatedText;
-                setMessages((prev) => {
-                  if (activeConversationIdRef.current !== convId) return prev;
-                  return prev.map((m) =>
-                    m.id === assistantMsgId ? { ...m, text: finalText } : m
-                  );
-                });
-              }
-              if (parsed.error || parsed.errorCode) {
-                const errMsg = parsed.message || parsed.error || 'AI stream error.';
-                if (parsed.partial && updatedText.trim()) {
-                  streamPartialError = errMsg;
-                } else {
-                  throw new Error(errMsg);
-                }
-              }
-            } catch (parseErr: any) {
-              if (parseErr?.message && !parseErr.message.includes('JSON')) {
-                throw parseErr;
+              parsed = JSON.parse(line.replace(/^data:\s*/, ''));
+            } catch {
+              continue;
+            }
+            if (parsed.chunk) {
+              updatedText += parsed.chunk;
+              const currentText = updatedText;
+              setMessages((prev) => {
+                if (activeConversationIdRef.current !== convId) return prev;
+                return prev.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        text: currentText,
+                        timestamp: new Date().toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }),
+                      }
+                    : m
+                );
+              });
+            }
+            if (parsed.done && parsed.reply) {
+              updatedText = parsed.reply;
+              const finalText = updatedText;
+              setMessages((prev) => {
+                if (activeConversationIdRef.current !== convId) return prev;
+                return prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, text: finalText } : m
+                );
+              });
+            }
+            if (parsed.error || parsed.errorCode) {
+              const errMsg = parsed.message || parsed.error || 'AI stream error.';
+              if (parsed.partial && updatedText.trim()) {
+                streamPartialError = errMsg;
+              } else {
+                throw new Error(errMsg);
               }
             }
           }
@@ -1916,6 +2067,13 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             dataBase64: att.dataBase64,
             textContent: att.textContent,
           })),
+          referenceImages: referenceImages.map((refImg) => ({
+            id: refImg.id,
+            type: refImg.type,
+            name: refImg.name,
+            mimeType: refImg.mimeType,
+            dataBase64: refImg.dataBase64,
+          })),
         }),
       });
 
@@ -1995,31 +2153,6 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     onClearInitialPrompt?.();
   }, [initialPrompt, initialAttachments, handleSendMessage, onClearInitialPrompt]);
 
-  // Audio Playback Handlers per Assistant Message
-  const handleListenMessage = async (msg: ChatMessage) => {
-    setSpeakingMessageId(msg.id);
-    const detectedLang = detectSpeechLanguage(msg.text, selectedLanguage);
-    const started = await speak(msg.text, detectedLang);
-    if (!started) {
-      setSpeakingMessageId(null);
-    }
-  };
-
-  const handleReplayMessage = async (msg: ChatMessage) => {
-    stopSpeaking();
-    setSpeakingMessageId(msg.id);
-    const detectedLang = detectSpeechLanguage(msg.text, selectedLanguage);
-    const started = await speak(msg.text, detectedLang);
-    if (!started) {
-      setSpeakingMessageId(null);
-    }
-  };
-
-  const handleStopMessageAudio = () => {
-    stopSpeaking();
-    setSpeakingMessageId(null);
-  };
-
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
@@ -2041,7 +2174,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       .trim()
       .slice(0, 80);
     try {
-      await workspaceService.saveLibraryItem(
+      const savedItem = await workspaceService.saveLibraryItem(
         {
           title: title || 'Saved AI Response',
           itemType: 'ai-response',
@@ -2051,54 +2184,62 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         },
         user?.id
       );
+      if (user?.id) {
+        saveAssetToFirestore(user.id, {
+          id: savedItem?.id || `resp_${msg.id}`,
+          title: title || 'Saved AI Response',
+          itemType: 'ai-response',
+          content: msg.text,
+          language: selectedLanguage,
+          subject: 'AI Assistant',
+        }).catch(() => {});
+      }
       setSavedToLibraryIds((prev) => ({ ...prev, [msg.id]: true }));
       onSavedToLibrary?.();
     } catch (err: any) {
-      setError(err?.message || 'Could not save response to Library.');
+      setError(err?.message || t('common.error', 'Could not save response to Library.'));
     }
   };
 
-  const suggestionChips: Array<{
-    label: string;
+  const starterCards: Array<{
+    title: string;
+    subtitle: string;
     action: () => void;
   }> = [
     {
-      label: t('assistant.chipExplain', 'Explain a topic'),
+      title: t('assistant.chipExplain', 'Explain a topic'),
+      subtitle: t('assistant.chipExplainDesc', 'Clear concepts in Urdu, English or regional languages'),
       action: () => {
         setInput(`${t('assistant.chipExplain', 'Explain a topic')}: `);
         setTimeout(() => textareaRef.current?.focus(), 20);
       },
     },
     {
-      label: t('assistant.chipTranslate', 'Translate text'),
+      title: t('assistant.chipTranslate', 'Translate text'),
+      subtitle: t('assistant.chipTranslateDesc', 'Natural translation across Pakistani languages'),
       action: () => {
         setInput(`${t('assistant.chipTranslate', 'Translate text')}: `);
         setTimeout(() => textareaRef.current?.focus(), 20);
       },
     },
     {
-      label: t('assistant.chipSolve', 'Solve a problem'),
+      title: t('assistant.chipSolve', 'Solve a problem'),
+      subtitle: t('assistant.chipSolveDesc', 'Step-by-step math, science, or civic guidance'),
       action: () => {
         setInput(`${t('assistant.chipSolve', 'Solve a problem')}: `);
         setTimeout(() => textareaRef.current?.focus(), 20);
       },
     },
     {
-      label: t('assistant.chipAnalyzeDoc', 'Analyze a document'),
+      title: t('assistant.chipAnalyzeDoc', 'Analyze a document'),
+      subtitle: t('assistant.chipAnalyzeDocDesc', 'Upload PDF, text, or reference images to query'),
       action: () => {
         fileInputRef.current?.click();
       },
     },
-    {
-      label: t('assistant.chipAskQuestion', 'Ask a question'),
-      action: () => {
-        setInput('');
-        setTimeout(() => textareaRef.current?.focus(), 20);
-      },
-    },
   ];
 
-  const renderComposerCard = (centered: boolean) => (
+  const renderComposerCard = () => (
     <div
       onDragOver={(e) => {
         e.preventDefault();
@@ -2114,17 +2255,17 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         e.preventDefault();
         e.stopPropagation();
         setIsDraggingFile(false);
-        processUploadedFiles(e.dataTransfer.files, 'document');
+        processUploadedFiles(e.dataTransfer.files, 'document', 'attachment');
       }}
-      className={`w-full ${
-        centered ? 'max-w-2xl mx-auto' : 'max-w-3xl mx-auto'
-      } rounded-2xl border ${
-        isDraggingFile ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30 bg-[var(--accent-subtle)]/40' : 'border-[var(--border)] bg-[var(--surface)]'
+      className={`w-full max-w-3xl mx-auto rounded-2xl border ${
+        isDraggingFile
+          ? 'border-[var(--accent)] ring-2 ring-[var(--accent)]/30 bg-[var(--accent-subtle)]/40'
+          : 'border-[var(--border)] bg-[var(--surface)]'
       } shadow-sm overflow-hidden transition-colors`}
     >
       {/* Active Listening Indicator Banner */}
       {isListening && (
-        <div className="px-3.5 py-2.5 bg-rose-500/10 border-b border-rose-500/25 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-3 py-2 bg-rose-500/10 border-b border-rose-500/25 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping shrink-0" />
             <div className="flex items-center gap-0.5 h-5 shrink-0" aria-hidden="true">
@@ -2191,7 +2332,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
       {/* Upload Progress Bar */}
       {uploadProgress !== null && (
-        <div className="px-3.5 py-2 bg-[var(--surface-secondary)] border-b border-[var(--border)] space-y-1">
+        <div className="px-3 py-1.5 bg-[var(--surface-secondary)] border-b border-[var(--border)] space-y-1">
           <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-secondary)]">
             <span>{t('media.readingFile', 'Preparing file...')}</span>
             <Bdi dir="ltr">{uploadProgress}%</Bdi>
@@ -2205,13 +2346,92 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         </div>
       )}
 
-      {/* Attachment Preview Tray */}
+      {/* Active Persistent Reference Images Bar */}
+      {referenceImages.length > 0 && (
+        <div className="px-3 py-2 bg-emerald-500/8 border-b border-emerald-500/20 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
+              <Layers className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {t('assistant.activeReferenceImages', 'Active Reference Images ({count}/4)', {
+                  count: referenceImages.length,
+                })}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setReferenceImages([])}
+              className="text-[11px] font-medium text-[var(--text-secondary)] hover:text-rose-600 cursor-pointer"
+            >
+              {t('common.clear', 'Clear')}
+            </button>
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+            {referenceImages.map((refImg) => (
+              <div
+                key={refImg.id}
+                className="relative flex items-center gap-2 p-1.5 pe-14 rounded-xl bg-[var(--surface)] border border-emerald-500/30 shrink-0"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      url: (refImg.dataBase64 || refImg.previewUrl) as string,
+                      name: refImg.name,
+                    })
+                  }
+                  className="cursor-pointer rounded-lg overflow-hidden border border-[var(--border)] shrink-0"
+                  title={t('media.previewImage', 'Preview image')}
+                >
+                  <img
+                    src={refImg.previewUrl || refImg.dataBase64}
+                    alt={refImg.name}
+                    className="w-8 h-8 object-cover"
+                  />
+                </button>
+                <div className="max-w-[110px]">
+                  <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate" dir="ltr">
+                    {refImg.name}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-secondary)]">
+                    <Bdi dir="ltr">{formatFileSize(refImg.size)}</Bdi>
+                  </p>
+                </div>
+                <div className="absolute top-1 end-1 flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => triggerReplaceImage('reference', refImg.id)}
+                    className="p-1 rounded-md hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    title={t('assistant.replaceImage', 'Replace image')}
+                    aria-label={t('assistant.replaceImage', 'Replace image')}
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeReferenceImage(refImg.id)}
+                    className="p-1 rounded-md hover:bg-rose-600 hover:text-white text-[var(--text-secondary)] cursor-pointer"
+                    title={t('assistant.removeAttachment', 'Remove reference image')}
+                    aria-label={t('assistant.removeAttachment', 'Remove reference image')}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Current Turn Attachment Preview Tray */}
       {attachments.length > 0 && (
-        <div className="px-3.5 py-2.5 bg-[var(--surface-secondary)] border-b border-[var(--border)] flex items-center gap-2.5 overflow-x-auto">
+        <div className="px-3 py-2 bg-[var(--surface-secondary)] border-b border-[var(--border)] flex items-center gap-2 overflow-x-auto">
           {attachments.map((att) => (
             <div
               key={att.id}
-              className="relative flex items-center gap-2 p-1.5 pe-6 rounded-xl bg-[var(--surface)] border border-[var(--border)] shrink-0"
+              className={`relative flex items-center gap-2 p-1.5 ${
+                att.type === 'image' ? 'pe-20' : 'pe-7'
+              } rounded-xl bg-[var(--surface)] border border-[var(--border)] shrink-0`}
             >
               {att.type === 'image' && (att.previewUrl || att.dataBase64) ? (
                 <button
@@ -2228,15 +2448,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                   <img
                     src={att.previewUrl || att.dataBase64}
                     alt={att.name}
-                    className="w-9 h-9 object-cover"
+                    className="w-8 h-8 object-cover"
                   />
                 </button>
               ) : (
-                <div className="w-9 h-9 rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center">
+                <div className="w-8 h-8 rounded-lg bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center">
                   <FileText className="w-4 h-4" />
                 </div>
               )}
-              <div className="max-w-[130px]">
+              <div className="max-w-[120px]">
                 <p className="text-[11px] font-semibold text-[var(--text-primary)] truncate" dir="ltr">
                   {att.name}
                 </p>
@@ -2244,31 +2464,55 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                   <Bdi dir="ltr">{formatFileSize(att.size)}</Bdi>
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => removeAttachment(att.id)}
-                className="absolute top-1 end-1 p-0.5 rounded-full hover:bg-rose-600 hover:text-white text-[var(--text-secondary)] cursor-pointer"
-                aria-label={t('assistant.removeAttachment', 'Remove attachment')}
-              >
-                <X className="w-3 h-3" />
-              </button>
+              <div className="absolute top-1 end-1 flex items-center gap-0.5">
+                {att.type === 'image' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => pinAttachmentAsReference(att)}
+                      className="p-1 rounded-md hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                      title={t('assistant.keepAsReference', 'Keep as Reference Image')}
+                      aria-label={t('assistant.keepAsReference', 'Keep as Reference Image')}
+                    >
+                      <Layers className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => triggerReplaceImage('attachment', att.id)}
+                      className="p-1 rounded-md hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      title={t('assistant.replaceImage', 'Replace image')}
+                      aria-label={t('assistant.replaceImage', 'Replace image')}
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeAttachment(att.id)}
+                  className="p-1 rounded-md hover:bg-rose-600 hover:text-white text-[var(--text-secondary)] cursor-pointer"
+                  aria-label={t('assistant.removeAttachment', 'Remove attachment')}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Textarea Form */}
+      {/* Compact Auto-Expanding Composer Form */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           handleSendMessage();
         }}
-        className="p-3 space-y-2.5"
+        className="px-3 py-2 space-y-1.5"
       >
         <textarea
           ref={textareaRef}
           dir="auto"
-          rows={centered ? 2 : 1}
+          rows={1}
           value={
             isListening && interimTranscript
               ? `${input}${input ? ' ' : ''}${interimTranscript}`
@@ -2279,25 +2523,25 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             if (interimTranscript) setInterimTranscript('');
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               handleSendMessage();
             }
           }}
-          placeholder={t('assistant.placeholder', 'Ask anything...')}
-          className="keep-custom w-full min-h-[42px] max-h-[160px] bg-transparent border-0 px-1 py-1 text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-none focus:ring-0 resize-none leading-relaxed text-start"
+          placeholder={t('assistant.placeholder', 'Ask anything in Urdu, English, or regional languages...')}
+          className="keep-custom w-full min-h-[38px] max-h-[150px] bg-transparent border-0 px-1 py-1 text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-none focus:ring-0 resize-none leading-snug text-start"
         />
 
-        {/* Composer Bottom Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        {/* Compact Single-Row Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isBusy}
-              title={t('assistant.uploadFile', 'Attach Document')}
+              title={t('assistant.uploadFile', 'Attach Document (PDF, TXT, CSV, MD)')}
               aria-label={t('assistant.uploadFile', 'Attach document')}
-              className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
             >
               <Paperclip className="w-4 h-4" />
             </button>
@@ -2306,11 +2550,28 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               type="button"
               onClick={() => imageInputRef.current?.click()}
               disabled={isBusy}
-              title={t('assistant.uploadImage', 'Attach Image')}
-              aria-label={t('assistant.uploadImage', 'Attach image')}
-              className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
+              title={t('assistant.uploadImage', 'Upload Image (JPG, PNG, WebP)')}
+              aria-label={t('assistant.uploadImage', 'Upload image')}
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] transition-colors cursor-pointer disabled:opacity-40"
             >
               <ImageIcon className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => refImageInputRef.current?.click()}
+              disabled={isBusy || referenceImages.length >= 4}
+              title={t('assistant.addReferenceImage', 'Add Persistent Reference Image')}
+              aria-label={t('assistant.addReferenceImage', 'Add Reference Image')}
+              className={`px-2 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 ${
+                referenceImages.length > 0
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('assistant.referenceBtn', 'Reference')}</span>
+              {referenceImages.length > 0 && <span className="font-mono">{referenceImages.length}</span>}
             </button>
 
             <button
@@ -2319,7 +2580,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               disabled={isBusy || isTranscribingAudio}
               title={isListening ? t('voice.stopSpeaking', 'Stop Microphone') : t('assistant.listenControl', 'Voice Input')}
               aria-label={isListening ? t('voice.stopSpeaking', 'Stop Microphone') : t('assistant.listenControl', 'Voice Input')}
-              className={`p-2 rounded-lg transition-colors cursor-pointer disabled:opacity-40 ${
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-40 ${
                 isListening
                   ? 'bg-rose-600 text-white'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
@@ -2330,10 +2591,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
             <select
               value={speechLang}
-              onChange={(e) => setSpeechLang(e.target.value as LanguageCode)}
-              aria-label={t('assistant.speechInputLabel', 'Voice input language')}
+              onChange={(e) => {
+                const next = e.target.value as LanguageCode;
+                setSpeechLang(next);
+                onSelectLanguage?.(next);
+              }}
+              aria-label={t('assistant.speechInputLabel', 'Language selector')}
               title={activeSpeechOption.supportNote}
-              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer max-w-[140px] truncate"
+              className="px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer max-w-[130px] truncate"
             >
               {SPEECH_LANGUAGE_OPTIONS.map((opt) => (
                 <option key={opt.code} value={opt.code}>
@@ -2343,7 +2608,31 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             </select>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAutoReadAloud((prev) => !prev)}
+              className={`p-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                autoReadAloud
+                  ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]'
+                  : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+              }`}
+              title={t('voiceSettings.autoPlayLabel', 'Automatically read new AI responses aloud')}
+              aria-label={t('voiceSettings.autoPlayLabel', 'Automatically read new AI responses aloud')}
+            >
+              {autoReadAloud ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsFullscreen((prev) => !prev)}
+              className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              title={isFullscreen ? t('assistant.exitFullScreen', 'Exit Full-Screen') : t('assistant.fullScreen', 'Full-Screen Chat')}
+              aria-label={isFullscreen ? t('assistant.exitFullScreen', 'Exit Full-Screen') : t('assistant.fullScreen', 'Full-Screen Chat')}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+
             {isBusy ? (
               <button
                 type="button"
@@ -2357,7 +2646,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             ) : (
               <button
                 type="submit"
-                disabled={(!input.trim() && attachments.length === 0) || isTranscribingAudio}
+                disabled={
+                  (!input.trim() && attachments.length === 0 && referenceImages.length === 0) ||
+                  isTranscribingAudio
+                }
                 aria-label={t('common.send', 'Send Message')}
                 title={t('common.send', 'Send Message')}
                 className="h-8 w-8 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] disabled:opacity-40 text-[var(--button-primary-text)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
@@ -2373,12 +2665,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
   return (
     <div
-      className={`relative flex flex-col w-full h-full min-h-0 bg-[var(--background)] transition-colors ${
+      className={`relative flex flex-col w-full h-full min-h-0 bg-[var(--background)] transition-colors overflow-hidden ${
         isFullscreen ? 'fixed inset-0 z-50 h-dvh' : ''
       }`}
       dir={isRTL ? 'rtl' : 'ltr'}
     >
-      {/* Hidden File Inputs for Image & Document Uploads */}
+      <WorkspaceAnimatedBackground />
+
+      {/* Hidden File Inputs for Images, Reference Images, Image Replacement & Documents */}
       <input
         ref={imageInputRef}
         type="file"
@@ -2387,6 +2681,23 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         onChange={handleImageUpload}
         className="hidden"
         aria-label={t('assistant.uploadImage', 'Upload image attachment')}
+      />
+      <input
+        ref={refImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        onChange={handleReferenceImageUpload}
+        className="hidden"
+        aria-label={t('assistant.addReferenceImage', 'Upload reference image')}
+      />
+      <input
+        ref={replaceImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleReplaceImageUpload}
+        className="hidden"
+        aria-label={t('assistant.replaceImage', 'Replace image')}
       />
       <input
         ref={fileInputRef}
@@ -2398,75 +2709,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         aria-label={t('assistant.uploadFile', 'Upload document attachment')}
       />
 
-      {/* Subtle Secondary Chat Controls Bar */}
-      <div className="px-3 sm:px-6 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--background)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-          <span className="font-medium text-[var(--text-primary)]">
-            {currentLanguage.flag} {getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)}
-          </span>
-          {onSelectLanguage && (
-            <select
-              value={selectedLanguage}
-              onChange={(e) => onSelectLanguage(e.target.value as LanguageCode)}
-              aria-label={t('nav.selectLanguage', 'Select AI response language')}
-              className="px-2 py-0.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer"
-            >
-              {SUPPORTED_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {getLocalizedLanguageDisplay(lang.code, selectedLanguage)}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {(isSpeaking || isPaused) && (
-            <button
-              type="button"
-              onClick={handleStopMessageAudio}
-              className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Square className="w-3 h-3 fill-current" />
-              <span>{t('voice.stopSpeaking', 'Stop Speaking')}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setAutoReadAloud((prev) => !prev)}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer ${
-              autoReadAloud
-                ? 'bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]'
-                : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-            title={t('voiceSettings.autoPlayLabel', 'Automatically read new AI responses aloud')}
-          >
-            {autoReadAloud ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">
-              {autoReadAloud ? t('assistant.autoReadOn', 'Auto-Read ON') : t('assistant.autoReadOff', 'Auto-Read')}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsFullscreen((prev) => !prev)}
-            className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            title={isFullscreen ? t('assistant.exitFullScreen', 'Exit Full-Screen') : t('assistant.fullScreen', 'Full-Screen Chat')}
-            aria-label={isFullscreen ? t('assistant.exitFullScreen', 'Exit Full-Screen') : t('assistant.fullScreen', 'Full-Screen Chat')}
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
-            )}
-          </button>
-        </div>
-      </div>
-
       {/* Voice Notice Banner */}
       {(voiceNotice || voiceStatusNote) && (
-        <div className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/25 text-amber-900 dark:text-amber-200 text-xs flex items-center justify-between gap-2 shrink-0">
+        <div className="relative z-10 px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/25 text-amber-900 dark:text-amber-200 text-xs flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
             <span>{voiceStatusNote || voiceNotice}</span>
@@ -2485,18 +2730,22 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
         </div>
       )}
 
-      {/* NEW CHAT CENTERED WELCOME SCREEN vs ACTIVE CONVERSATION STREAM */}
+      {/* Main Conversation Canvas (Welcome Hero or Message Stream) */}
       {!hasUserMessages && !isLoading ? (
-        <div className="flex-1 overflow-y-auto px-4 py-8 flex flex-col items-center justify-center">
-          <div className="w-full max-w-2xl mx-auto flex flex-col items-center text-center space-y-5">
-            <PakLingoMark size="lg" />
+        <div className="relative z-10 flex-1 overflow-y-auto px-4 sm:px-6 py-4 flex flex-col items-center justify-center min-h-0">
+          <div className="w-full max-w-3xl mx-auto flex flex-col items-center text-center space-y-4">
+            <PakLingoLogo
+              size="lg"
+              showTagline={true}
+              taglineText={t('brand.tagline', "AI for Pakistan's Languages")}
+            />
 
-            <div className="space-y-1.5">
-              <h2 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight text-balance">
+            <div className="space-y-1 max-w-xl">
+              <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight text-balance">
                 {t('welcome.title', 'Your AI. Your Language. Your World.')}
               </h2>
-              <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
-                {t('welcome.subtitle', 'Explore knowledge, communicate freely and solve everyday challenges with PakLingo AI.')}
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                {t('welcome.subtitle', 'Explore knowledge, analyze documents & reference images, and converse in any Pakistani language.')}
               </p>
             </div>
 
@@ -2518,40 +2767,39 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
             )}
 
             {isTranscribingAudio && (
-              <div className="w-full p-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-2">
+              <div className="w-full p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-2">
                 <RefreshCw className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
                 <span>{t('assistant.transcribing', 'Transcribing your audio...')}</span>
               </div>
             )}
 
-            {renderComposerCard(true)}
-
-            {/* 5 Suggestion Chips */}
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              {suggestionChips.map((chip) => (
+            {/* Compact 2x2 Starter Cards */}
+            <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-start">
+              {starterCards.map((card) => (
                 <button
-                  key={chip.label}
+                  key={card.title}
                   type="button"
-                  onClick={chip.action}
-                  className="px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] hover:border-[var(--accent-border)] text-xs font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
+                  onClick={card.action}
+                  className="p-3 rounded-xl border border-[var(--border)] bg-[var(--surface)]/95 hover:bg-[var(--surface-hover)] hover:border-[var(--accent-border)] transition-colors cursor-pointer text-start space-y-0.5"
                 >
-                  {chip.label}
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">{card.title}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)] line-clamp-1">{card.subtitle}</div>
                 </button>
               ))}
             </div>
           </div>
         </div>
       ) : (
-        <>
-          {/* Scrollable Message Stream */}
-          <div className="flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-6">
-            <div className="max-w-3xl mx-auto w-full space-y-6">
-              {messages
-                .filter((m) => m.id !== 'welcome' && !m.id.startsWith('welcome_'))
-                .map((m, idx, visibleMessages) => {
+        <div className="relative z-10 flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-4 min-h-0">
+          <div className="max-w-3xl mx-auto w-full space-y-5">
+            {messages
+              .filter((m) => m.id !== 'welcome' && !m.id.startsWith('welcome_'))
+              .map((m, idx, visibleMessages) => {
                   const isUser = m.sender === 'user';
+                  const msgSourceId = `chat-msg-${m.id}`;
                   const isThisMessageActive =
-                    speakingMessageId === m.id && (isSpeaking || isPaused || isLoadingAudio);
+                    (speakingMessageId === m.id || activeSourceId === msgSourceId) &&
+                    (isSpeaking || isPaused || isLoadingAudio);
                   const isThisMessageRegenerating = regeneratingId === m.id;
                   const isThisMessageResending = resendingId === m.id;
                   const canRegenerate = !isUser && idx > 0;
@@ -2758,173 +3006,139 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                           )}
                         </div>
 
-                        {/* AI Response Actions */}
-                        <div className="flex flex-wrap items-center gap-1 pt-1 text-[11px] text-[var(--text-secondary)]">
-                          <button
-                            type="button"
-                            onClick={() => handleCopy(m.text, m.id)}
-                            className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            title={t('assistant.copyResponse', 'Copy response')}
-                          >
-                            {copiedId === m.id ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 keep-emerald" />
-                                <span>{t('common.copied', 'Copied')}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>{t('common.copy', 'Copy')}</span>
-                              </>
-                            )}
-                          </button>
-
-                          {canRegenerate && (
+                        {/* AI Response Actions + Unified Voice Audio Player */}
+                        <div className="space-y-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--text-secondary)]">
                             <button
                               type="button"
-                              onClick={() => handleRegenerateResponse(m.id)}
-                              disabled={isBusy}
-                              className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
-                              title={t('assistant.regenerate', 'Regenerate response')}
+                              onClick={() => handleCopy(m.text, m.id)}
+                              className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              title={t('assistant.copyResponse', 'Copy response')}
                             >
-                              <RefreshCw
-                                className={`w-3.5 h-3.5 ${
-                                  isThisMessageRegenerating ? 'animate-spin' : ''
-                                }`}
-                              />
+                              {copiedId === m.id ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 keep-emerald" />
+                                  <span>{t('common.copied', 'Copied')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>{t('common.copy', 'Copy')}</span>
+                                </>
+                              )}
+                            </button>
+
+                            {canRegenerate && (
+                              <button
+                                type="button"
+                                onClick={() => handleRegenerateResponse(m.id)}
+                                disabled={isBusy}
+                                className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40"
+                                title={t('assistant.regenerate', 'Regenerate response')}
+                              >
+                                <RefreshCw
+                                  className={`w-3.5 h-3.5 ${
+                                    isThisMessageRegenerating ? 'animate-spin' : ''
+                                  }`}
+                                />
+                                <span>
+                                  {isThisMessageRegenerating
+                                    ? t('assistant.regenerating', 'Regenerating...')
+                                    : t('assistant.regenerate', 'Regenerate')}
+                                </span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFeedbackByMsgId((prev) => ({
+                                  ...prev,
+                                  [m.id]: prev[m.id] === 'up' ? null : 'up',
+                                }))
+                              }
+                              className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
+                                feedback === 'up'
+                                  ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 keep-emerald'
+                                  : 'hover:text-[var(--text-primary)]'
+                              }`}
+                              title={t('assistant.helpful', 'Helpful')}
+                              aria-label={t('assistant.helpful', 'Mark response helpful')}
+                            >
+                              <ThumbsUp className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFeedbackByMsgId((prev) => ({
+                                  ...prev,
+                                  [m.id]: prev[m.id] === 'down' ? null : 'down',
+                                }))
+                              }
+                              className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
+                                feedback === 'down'
+                                  ? 'text-rose-700 dark:text-rose-400 bg-rose-500/10'
+                                  : 'hover:text-[var(--text-primary)]'
+                              }`}
+                              title={t('assistant.notHelpful', 'Not helpful')}
+                              aria-label={t('assistant.notHelpful', 'Mark response not helpful')}
+                            >
+                              <ThumbsDown className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleSaveResponseToLibrary(m, idx)}
+                              disabled={isSavedToLib}
+                              className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
+                              title={isSavedToLib ? t('assistant.saved', 'Saved to Library') : t('assistant.saveToLibrary', 'Save to Library')}
+                            >
+                              {isSavedToLib ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 keep-emerald" />
+                                  <span>{t('assistant.saved', 'Saved')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <BookmarkPlus className="w-3.5 h-3.5" />
+                                  <span>{t('assistant.saveToLibrary', 'Save')}</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setVisibleVisuals((prev) => ({
+                                  ...prev,
+                                  [m.id]: !prev[m.id],
+                                }))
+                              }
+                              className={`px-2 py-1 rounded-md inline-flex items-center gap-1 transition-colors cursor-pointer ${
+                                visibleVisuals[m.id]
+                                  ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium'
+                                  : 'hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
                               <span>
-                                {isThisMessageRegenerating
-                                  ? t('assistant.regenerating', 'Regenerating...')
-                                  : t('assistant.regenerate', 'Regenerate')}
+                                {visibleVisuals[m.id]
+                                  ? t('common.close', 'Hide Visual')
+                                  : t('visual.diagramTitle', 'Visual')}
                               </span>
                             </button>
-                          )}
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFeedbackByMsgId((prev) => ({
-                                ...prev,
-                                [m.id]: prev[m.id] === 'up' ? null : 'up',
-                              }))
-                            }
-                            className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
-                              feedback === 'up'
-                                ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 keep-emerald'
-                                : 'hover:text-[var(--text-primary)]'
-                            }`}
-                            title={t('assistant.helpful', 'Helpful')}
-                            aria-label={t('assistant.helpful', 'Mark response helpful')}
-                          >
-                            <ThumbsUp className="w-3.5 h-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFeedbackByMsgId((prev) => ({
-                                ...prev,
-                                [m.id]: prev[m.id] === 'down' ? null : 'down',
-                              }))
-                            }
-                            className={`p-1.5 rounded-md hover:bg-[var(--surface-hover)] transition-colors cursor-pointer ${
-                              feedback === 'down'
-                                ? 'text-rose-700 dark:text-rose-400 bg-rose-500/10'
-                                : 'hover:text-[var(--text-primary)]'
-                            }`}
-                            title={t('assistant.notHelpful', 'Not helpful')}
-                            aria-label={t('assistant.notHelpful', 'Mark response not helpful')}
-                          >
-                            <ThumbsDown className="w-3.5 h-3.5" />
-                          </button>
-
-                          {!isThisMessageActive ? (
-                            <button
-                              type="button"
-                              onClick={() => handleListenMessage(m)}
-                              className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                              title={t('assistant.speakMessage', 'Listen to response')}
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                              <span>{t('translator.listen', 'Listen')}</span>
-                            </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => (isPaused ? resumeSpeaking() : pauseSpeaking())}
-                                disabled={isLoadingAudio}
-                                className="px-2 py-1 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-text)] inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                {isPaused ? (
-                                  <Play className="w-3.5 h-3.5 rtl:rotate-180" />
-                                ) : (
-                                  <Pause className="w-3.5 h-3.5" />
-                                )}
-                                <span>{isPaused ? t('assistant.resumeSpeaking', 'Resume') : t('assistant.pauseSpeaking', 'Pause')}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleStopMessageAudio}
-                                className="px-2 py-1 rounded-md bg-rose-600 text-white inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <Square className="w-3 h-3 fill-current" />
-                                <span>{t('voice.stopBtn', 'Stop')}</span>
-                              </button>
-                            </>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleReplayMessage(m)}
-                            className="p-1.5 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                            title={t('voice.replayBtn', 'Replay audio')}
-                            aria-label={t('voice.replayBtn', 'Replay audio')}
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleSaveResponseToLibrary(m, idx)}
-                            disabled={isSavedToLib}
-                            className="px-2 py-1 rounded-md hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-65"
-                            title={isSavedToLib ? t('assistant.saved', 'Saved to Library') : t('assistant.saveToLibrary', 'Save to Library')}
-                          >
-                            {isSavedToLib ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 keep-emerald" />
-                                <span>{t('assistant.saved', 'Saved')}</span>
-                              </>
-                            ) : (
-                              <>
-                                <BookmarkPlus className="w-3.5 h-3.5" />
-                                <span>{t('assistant.saveToLibrary', 'Save')}</span>
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setVisibleVisuals((prev) => ({
-                                ...prev,
-                                [m.id]: !prev[m.id],
-                              }))
-                            }
-                            className={`px-2 py-1 rounded-md inline-flex items-center gap-1 transition-colors cursor-pointer ${
-                              visibleVisuals[m.id]
-                                ? 'bg-[var(--accent-subtle)] text-[var(--accent-text)] font-medium'
-                                : 'hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
-                            }`}
-                          >
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>
-                              {visibleVisuals[m.id]
-                                ? t('common.close', 'Hide Visual')
-                                : t('visual.diagramTitle', 'Visual')}
-                            </span>
-                          </button>
+                            <AudioControlBar
+                              text={m.text}
+                              language={selectedLanguage}
+                              compact={true}
+                              sourceId={msgSourceId}
+                              alwaysShowPlayer={
+                                speakingMessageId === m.id || activeSourceId === msgSourceId
+                              }
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2977,13 +3191,12 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               <div ref={messagesEndRef} />
             </div>
           </div>
-
-          {/* Fixed Bottom Auto-Expanding Composer */}
-          <div className="shrink-0 border-t border-[var(--border)] bg-[var(--background)] px-3 sm:px-6 py-3">
-            {renderComposerCard(false)}
-          </div>
-        </>
       )}
+
+      {/* Fixed-Bottom Wide & Compact Composer (Always Accessible on Desktop, Tablet & Mobile) */}
+      <div className="relative z-10 shrink-0 border-t border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm px-3 sm:px-6 py-2.5">
+        {renderComposerCard()}
+      </div>
 
       {/* Lightbox Modal for Viewing Uploaded Images */}
       {lightboxImage && (

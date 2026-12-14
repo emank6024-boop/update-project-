@@ -149,7 +149,7 @@ export const OCRDocumentIntelligence: React.FC<OCRDocumentIntelligenceProps> = (
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('ocr.title', 'Document OCR & Form Intelligence')}
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] font-bold">
+            <span className="text-[10px] px-2 py-0.5 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-text)] font-bold">
               {currentLanguage.nativeName}
             </span>
           </div>

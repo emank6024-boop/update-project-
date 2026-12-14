@@ -11,11 +11,15 @@ import {
   extractGeminiResponseMetadata,
   safeParseJsonResponse,
   sendGeminiError,
+  ServerLRUCache,
+  deduplicateRequest,
 } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { ALLOWED_IMAGE_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
 export const factCheckRouter = Router();
+
+const factCheckCache = new ServerLRUCache<any>(250, 60 * 60 * 1000);
 
 factCheckRouter.post('/api/fact-check', async (req: Request, res: Response) => {
   const { text, claim, url, imageBase64, mimeType, language = 'en' } = req.body || {};
@@ -38,60 +42,68 @@ factCheckRouter.post('/api/fact-check', async (req: Request, res: Response) => {
     return res.status(503).json({ error: 'AI_UNAVAILABLE', message: 'Fact-checking requires GEMINI_API_KEY.' });
   }
 
+  const cacheKey = !validatedImage
+    ? `fc_${language}_${(url || '').trim().toLowerCase()}_${inputClaim.toLowerCase().slice(0, 300)}`
+    : null;
+  if (cacheKey) {
+    const cached = factCheckCache.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache-Status', 'HIT');
+      return res.json({ ...cached, cached: true });
+    }
+  }
+
   const systemInstruction = `You are a Senior Fact-Checking & Misinformation Analyst for Pakistan.
 Evaluate viral messages, claims, WhatsApp forwards, public holiday rumours, banking notices, and scheme circulars rigorously.
 NEVER fabricate facts, official press releases, or verification confidence scores. If live verification cannot confirm a claim, label it UNSUBSTANTIATED_RUMOR and explain what could not be confirmed.
 
 ${getGlobalLanguageDirective(language)}`;
 
-  try {
-    // Pass 1: Attempt Google Search grounding (text/URL claims) to gather live web sources
+  const runFactCheck = async () => {
+    // Pass 1: Fast Google Search grounding on top model only (9s budget)
     const sources: Array<{ title: string; uri: string; domain?: string }> = [];
     let groundedNotes = '';
 
     if (!validatedImage) {
-      for (const modelName of CANDIDATE_GEMINI_MODELS) {
-        try {
-          const searchResp = await callGeminiWithTimeout(
-            (signal) =>
-              ai.models.generateContent({
-                model: modelName,
-                contents: `Verify this claim or URL using authoritative Pakistani sources (gov.pk, nadra.gov.pk, sbp.org.pk, bisp.gov.pk, pta.gov.pk, reputable news):
+      const topModel = getOrderedCandidateModels()[0] || CANDIDATE_GEMINI_MODELS[0];
+      try {
+        const searchResp = await callGeminiWithTimeout(
+          (signal) =>
+            ai.models.generateContent({
+              model: topModel,
+              contents: `Verify this claim or URL using authoritative Pakistani sources (gov.pk, nadra.gov.pk, sbp.org.pk, bisp.gov.pk, pta.gov.pk, reputable news):
 Claim: "${inputClaim}"
 URL: "${url || 'None'}"
 Summarize verified facts and cite official statuses.`,
-                config: getFastModelConfig(modelName, {
-                  tools: [{ googleSearch: {} }],
-                  abortSignal: signal,
-                }),
+              config: getFastModelConfig(topModel, {
+                tools: [{ googleSearch: {} }],
+                abortSignal: signal,
               }),
-            16000
-          );
+            }),
+          9000
+        );
 
-          const candidate = searchResp?.candidates?.[0];
-          groundedNotes = extractGeminiResponseMetadata(searchResp).text;
-          const chunks = (candidate?.groundingMetadata as any)?.groundingChunks || [];
-          const seen = new Set<string>();
-          for (const ch of chunks) {
-            const uri = ch?.web?.uri;
-            if (uri && !seen.has(uri)) {
-              seen.add(uri);
-              let domain = '';
-              try {
-                domain = new URL(uri).hostname.replace(/^www\./, '');
-              } catch {}
-              sources.push({
-                title: ch?.web?.title || domain || 'Web Source',
-                uri,
-                domain,
-              });
-            }
+        const candidate = searchResp?.candidates?.[0];
+        groundedNotes = extractGeminiResponseMetadata(searchResp).text;
+        const chunks = (candidate?.groundingMetadata as any)?.groundingChunks || [];
+        const seen = new Set<string>();
+        for (const ch of chunks) {
+          const uri = ch?.web?.uri;
+          if (uri && !seen.has(uri)) {
+            seen.add(uri);
+            let domain = '';
+            try {
+              domain = new URL(uri).hostname.replace(/^www\./, '');
+            } catch {}
+            sources.push({
+              title: ch?.web?.title || domain || 'Web Source',
+              uri,
+              domain,
+            });
           }
-          if (groundedNotes) break;
-        } catch (err: any) {
-          if (isAuthOrKeyError(err)) throw err;
-          if (isQuotaExhaustedError(err)) break;
         }
+      } catch (err: any) {
+        if (isAuthOrKeyError(err)) throw err;
       }
     }
 
@@ -139,7 +151,7 @@ OUTPUT FORMAT (Respond with valid JSON only):
           }),
         });
       },
-      24000
+      22000
     );
 
     const parsed = safeParseJsonResponse<any>(response, 'Fact Check Verification', usedModel);
@@ -162,7 +174,7 @@ OUTPUT FORMAT (Respond with valid JSON only):
       .filter(Boolean)
       .join('');
 
-    return res.json({
+    return {
       ...parsed,
       sources,
       explanation: fullExplanation || parsed.summary || '',
@@ -178,7 +190,19 @@ OUTPUT FORMAT (Respond with valid JSON only):
         parsed.verificationAdvice ||
         parsed.recommendedAction ||
         'Verify with official authorities before sharing.',
-    });
+    };
+  };
+
+  try {
+    const resultPayload = cacheKey
+      ? await deduplicateRequest(cacheKey, runFactCheck)
+      : await runFactCheck();
+
+    if (cacheKey) {
+      factCheckCache.set(cacheKey, resultPayload);
+    }
+    res.setHeader('X-Cache-Status', 'MISS');
+    return res.json(resultPayload);
   } catch (err: any) {
     console.error('Fact Check Error:', err?.message || err);
     return sendGeminiError(res, err, 'Fact Check Verification');

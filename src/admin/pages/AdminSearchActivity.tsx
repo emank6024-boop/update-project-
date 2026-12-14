@@ -3,7 +3,7 @@
  * Global multi-entity search, live activity stream, and immutable administrator audit trail.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Search,
   Activity,
@@ -13,11 +13,20 @@ import {
   FileText,
   RefreshCw,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import { AdminAPI } from '../api';
 import { AdminAuditLog, AppUserRecord, ConversationRecord, TranslationRecord, DocumentRecord } from '../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { Bdi } from '../../utils/bidi';
+import {
+  useDebouncedValue,
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface AdminSearchActivityProps {
   initialQuery?: string;
@@ -33,6 +42,7 @@ export const AdminSearchActivity: React.FC<AdminSearchActivityProps> = ({
   const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<'search' | 'audit'>('search');
   const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const debouncedQuery = useDebouncedValue(searchQuery, 280);
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<{
     query: string;
@@ -47,20 +57,42 @@ export const AdminSearchActivity: React.FC<AdminSearchActivityProps> = ({
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
   const [isLoadingAudit, setIsLoadingAudit] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal, abortCurrent } = useAbortableRequest();
 
-  const handleRunSearch = async (queryText: string) => {
-    if (!queryText.trim()) return;
+  const handleRunSearch = useCallback(async (queryText: string) => {
+    const trimmed = queryText.trim();
+    if (!trimmed) {
+      abortCurrent();
+      setSearchResults(null);
+      setIsSearching(false);
+      return;
+    }
+
+    const cacheKey = buildSearchCacheKey(trimmed);
+    const cached = getCachedSearchResult<typeof searchResults>('admin-global-search', cacheKey, 'admin');
+    if (cached) {
+      setSearchResults(cached);
+      setIsSearching(false);
+      return;
+    }
+
+    const { signal, isCurrent } = nextSignal();
     setIsSearching(true);
     setError(null);
     try {
-      const res = await AdminAPI.globalSearch(queryText.trim());
+      const res = await AdminAPI.globalSearch(trimmed, signal);
+      if (!isCurrent()) return;
       setSearchResults(res);
+      setCachedSearchResult('admin-global-search', cacheKey, res, 30_000, 'admin');
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err.message || t('admin.errorSearchFailed', 'Search execution failed.'));
     } finally {
-      setIsSearching(false);
+      if (isCurrent()) {
+        setIsSearching(false);
+      }
     }
-  };
+  }, [abortCurrent, nextSignal, t]);
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +116,13 @@ export const AdminSearchActivity: React.FC<AdminSearchActivityProps> = ({
       setSearchQuery(initialQuery);
       handleRunSearch(initialQuery);
     }
-  }, [initialQuery]);
+  }, [initialQuery, handleRunSearch]);
+
+  useEffect(() => {
+    if (activeTab === 'search' && debouncedQuery.trim()) {
+      handleRunSearch(debouncedQuery);
+    }
+  }, [debouncedQuery, activeTab, handleRunSearch]);
 
   useEffect(() => {
     if (activeTab === 'audit') {
@@ -145,21 +183,48 @@ export const AdminSearchActivity: React.FC<AdminSearchActivityProps> = ({
             <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)] mb-2">
               {t('admin.crossEntitySearch', 'Cross-Entity Search')}
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 absolute start-3.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] pointer-events-none" />
                 <input
                   type="text"
                   dir="auto"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSearchQuery(val);
+                    if (!val.trim()) {
+                      abortCurrent();
+                      setSearchResults(null);
+                    }
+                  }}
                   placeholder={t('admin.crossEntityPlaceholder', 'Enter user name, email, keyword, NADRA, crop, FIR, medical term...')}
-                  className="w-full ps-10 pe-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className="w-full ps-10 pe-16 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
+                <div className="absolute end-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                  {isSearching && (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+                  )}
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        abortCurrent();
+                        setSearchQuery('');
+                        setSearchResults(null);
+                        setError(null);
+                      }}
+                      aria-label={t('common.clearSearch', 'Clear search')}
+                      className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
               <button
                 type="submit"
-                disabled={isSearching || !searchQuery.trim()}
+                disabled={!searchQuery.trim()}
                 className="px-5 py-2.5 rounded-xl font-semibold text-xs bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] hover:opacity-95 transition-all cursor-pointer shadow-xs disabled:opacity-50 shrink-0"
               >
                 {isSearching ? t('admin.searching', 'Searching...') : t('admin.executeSearch', 'Execute Search')}
@@ -194,11 +259,19 @@ export const AdminSearchActivity: React.FC<AdminSearchActivityProps> = ({
           {/* Search Results Display */}
           {searchResults && (
             <div className="space-y-5">
-              <div className="text-xs text-[var(--text-secondary)] font-medium">
-                {t('admin.foundMatchesFor', 'Found {count} matches for "{query}"', {
-                  count: searchResults.totalMatches,
-                  query: searchResults.query,
-                })}
+              <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] font-medium">
+                <span>
+                  {t('admin.foundMatchesFor', 'Found {count} matches for "{query}"', {
+                    count: searchResults.totalMatches,
+                    query: searchResults.query,
+                  })}
+                </span>
+                {isSearching && (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--accent)]">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>{t('admin.searching', 'Updating...')}</span>
+                  </span>
+                )}
               </div>
 
               {/* Matching Users */}

@@ -298,7 +298,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             </select>
 
             {/* Quick Search in Top Bar */}
-            <form onSubmit={handleSearchSubmit} className="relative w-56 lg:w-72 hidden sm:block">
+            <form onSubmit={handleSearchSubmit} className="relative w-44 sm:w-56 lg:w-72">
               <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] pointer-events-none" />
               <input
                 type="text"
@@ -306,8 +306,18 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t('admin.quickSearchPlaceholder', 'Quick search users, queries, docs...')}
-                className="w-full ps-9 pe-4 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                className="w-full ps-9 pe-8 py-1.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label={t('common.clearSearch', 'Clear search')}
+                  className="absolute end-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </form>
           </div>
         </header>

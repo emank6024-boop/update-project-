@@ -6,11 +6,15 @@ import {
   getFastModelConfig,
   extractGeminiTextOrThrow,
   sendGeminiError,
+  ServerLRUCache,
+  deduplicateRequest,
 } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
 export const medicalRouter = Router();
+
+const medicalQueryCache = new ServerLRUCache<any>(250, 60 * 60 * 1000);
 
 // Helper for Medical Language Prompting
 export function getMedicalLanguageInstruction(lang?: string): string {
@@ -47,24 +51,35 @@ CRITICAL MEDICAL EDUCATION MANDATES:
 "Notice: Educational information — not a diagnosis or a substitute for a healthcare professional."
 ${getMedicalLanguageInstruction(language)}`;
 
+  const cacheKey = `med_ask_${language}_${targetQuestion.toLowerCase().slice(0, 240)}`;
+  const cached = medicalQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Health Question: "${targetQuestion}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Medical Ask Question',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      22000
-    );
-    const answer = extractGeminiTextOrThrow(response, 'Medical health question', usedModel);
-    return res.json({ answer, text: answer, guidance: answer });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Medical Ask Question',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        22000
+      );
+      const answer = extractGeminiTextOrThrow(response, 'Medical health question', usedModel);
+      return { answer, text: answer, guidance: answer };
+    });
+    medicalQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Medical Ask Error:', err?.message || err);
     return sendGeminiError(res, err, 'Medical health question');
@@ -100,24 +115,35 @@ CRITICAL SAFETY & EDUCATIONAL MANDATES:
 "Notice: Educational information — not a diagnosis or a substitute for a healthcare professional."
 ${getMedicalLanguageInstruction(language)}`;
 
+  const cacheKey = `med_sym_${language}_${symptoms.trim().toLowerCase().slice(0, 240)}`;
+  const cached = medicalQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Reported Symptoms: "${symptoms}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Medical Explain Symptoms',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      24000
-    );
-    const result = extractGeminiTextOrThrow(response, 'Symptom analysis', usedModel);
-    return res.json({ result, triageResult: result, guidance: result, text: result, explanation: result });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Medical Explain Symptoms',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        24000
+      );
+      const result = extractGeminiTextOrThrow(response, 'Symptom analysis', usedModel);
+      return { result, triageResult: result, guidance: result, text: result, explanation: result };
+    });
+    medicalQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Medical Symptoms Error:', err?.message || err);
     return sendGeminiError(res, err, 'Symptom analysis');
@@ -201,24 +227,35 @@ CRITICAL PHARMACEUTICAL SAFETY MANDATES:
 "Notice: Educational information — not a diagnosis or a substitute for a healthcare professional."
 ${getMedicalLanguageInstruction(language)}`;
 
+  const cacheKey = `med_info_${language}_${medicineName.trim().toLowerCase().slice(0, 200)}`;
+  const cached = medicalQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Medicine Name or Brand: "${medicineName}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Medical Medicine Info',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      24000
-    );
-    const info = extractGeminiTextOrThrow(response, 'Medicine information lookup', usedModel);
-    return res.json({ info, text: info });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Medical Medicine Info',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        24000
+      );
+      const info = extractGeminiTextOrThrow(response, 'Medicine information lookup', usedModel);
+      return { info, text: info };
+    });
+    medicalQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Medicine Info Error:', err?.message || err);
     return sendGeminiError(res, err, 'Medicine information lookup');
@@ -321,24 +358,35 @@ Provide general educational information about healthy habits, prevention, and ro
 "Notice: Educational information — not a diagnosis or a substitute for a healthcare professional."
 ${getMedicalLanguageInstruction(language)}`;
 
+  const cacheKey = `med_prev_${language}_${String(topic || '').toLowerCase()}_${String(question || '').toLowerCase().slice(0, 180)}`;
+  const cached = medicalQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Preventive Health Topic: "${topic || 'General Preventive Health in Pakistan'}"\nUser Question / Focus: "${question || 'Key healthy habits and preventive steps'}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Medical Preventive Health',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      24000
-    );
-    const guidance = extractGeminiTextOrThrow(response, 'Preventive health guidance', usedModel);
-    return res.json({ guidance });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Medical Preventive Health',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        24000
+      );
+      const guidance = extractGeminiTextOrThrow(response, 'Preventive health guidance', usedModel);
+      return { guidance };
+    });
+    medicalQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Preventive Health Error:', err?.message || err);
     return sendGeminiError(res, err, 'Preventive health guidance');

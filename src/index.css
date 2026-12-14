@@ -907,10 +907,12 @@ html[data-theme="dark"] .dark\:text-rose-400 { color: #fb7185 !important; }
 */
 .katex-display {
   display: block;
-  margin: 1rem 0 !important;
+  max-width: 100%;
+  margin: 0.875rem 0 !important;
   padding: 0.75rem 1rem !important;
   overflow-x: auto !important;
   overflow-y: hidden !important;
+  -webkit-overflow-scrolling: touch;
   text-align: center;
   direction: ltr !important;
   unicode-bidi: isolate;
@@ -921,7 +923,7 @@ html[data-theme="dark"] .dark\:text-rose-400 { color: #fb7185 !important; }
 }
 
 .katex {
-  font-size: 1.08em;
+  font-size: clamp(0.95rem, 2.2vw, 1.08em);
   text-rendering: auto;
   direction: ltr !important;
   unicode-bidi: isolate;
@@ -929,6 +931,7 @@ html[data-theme="dark"] .dark\:text-rose-400 { color: #fb7185 !important; }
 }
 
 .katex-html {
+  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
 }

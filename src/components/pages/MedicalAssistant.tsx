@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
@@ -26,6 +27,13 @@ import { getAuthHeaders } from '../../lib/workspaceService';
 import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
+import {
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface MedicalAssistantProps {
   selectedLanguage: LanguageCode;
@@ -34,6 +42,7 @@ interface MedicalAssistantProps {
 type MedicalTab = 'ask' | 'symptoms' | 'report' | 'medicine' | 'preventive';
 
 export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLanguage }) => {
+  const { user } = useAuth();
   const { isRTL, t, currentLanguage } = useLanguage();
   const [activeTab, setActiveTab] = useState<MedicalTab>('ask');
   const [query, setQuery] = useState('');
@@ -46,6 +55,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal, abortCurrent } = useAbortableRequest();
 
   const tabs: Array<{ id: MedicalTab; label: string; icon: React.ComponentType<any> }> = [
     { id: 'ask', label: t('medical.tabAsk', 'Health Q&A'), icon: HeartPulse },
@@ -58,7 +68,6 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
   const handleSubmit = useCallback(
     async (textOverride?: string) => {
       const q = (textOverride !== undefined ? textOverride : query).trim();
-      if (isLoading) return;
 
       if (activeTab === 'report') {
         if (!q && !uploadedFileData) {
@@ -69,8 +78,24 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
         return;
       }
 
-      setIsLoading(true);
       setError(null);
+
+      // Never cache private lab reports, prescriptions, or personal symptoms triage
+      const isPublicInfoTab = activeTab === 'ask' || activeTab === 'medicine' || activeTab === 'preventive';
+      const cacheKey = isPublicInfoTab
+        ? buildSearchCacheKey({ tab: activeTab, q: q || 'default', language: selectedLanguage })
+        : '';
+
+      if (isPublicInfoTab && cacheKey) {
+        const cached = getCachedSearchResult<any>('medical_public_info', cacheKey, user?.id);
+        if (cached) {
+          setResult(cached);
+          return;
+        }
+      }
+
+      const { signal, isCurrent } = nextSignal();
+      setIsLoading(true);
 
       try {
         let endpoint = '/api/medical/ask';
@@ -114,6 +139,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
         const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
+          signal,
           body: JSON.stringify(body),
         });
 
@@ -122,6 +148,11 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
           endpoint,
           t('common.error', 'Medical inquiry failed.')
         );
+        if (!isCurrent()) return;
+
+        if (isPublicInfoTab && cacheKey) {
+          setCachedSearchResult('medical_public_info', cacheKey, data, 180_000, user?.id);
+        }
         setResult(data);
         Telemetry.trackEvent('medical_query', {
           feature: 'medical-assistant',
@@ -129,12 +160,15 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
           summary: `${activeTab}: ${(q || uploadedFileName || 'Preventive').slice(0, 80)}`,
         });
       } catch (err: any) {
+        if (isAbortError(err) || !isCurrent()) return;
         setError(err.message || t('common.error', 'Error consulting health guide.'));
       } finally {
-        setIsLoading(false);
+        if (isCurrent()) {
+          setIsLoading(false);
+        }
       }
     },
-    [activeTab, isLoading, query, reportType, selectedLanguage, t, uploadedFileData, uploadedFileName, uploadedMimeType]
+    [activeTab, nextSignal, query, reportType, selectedLanguage, t, uploadedFileData, uploadedFileName, uploadedMimeType, user?.id]
   );
 
   const {
@@ -212,7 +246,7 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('medical.title', 'Health Guidance & First-Aid Triage')}
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] font-bold">
+            <span className="text-[10px] px-2 py-0.5 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-text)] font-bold">
               {currentLanguage.nativeName}
             </span>
           </div>
@@ -254,6 +288,8 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
               key={tabItem.id}
               type="button"
               onClick={() => {
+                abortCurrent();
+                setIsLoading(false);
                 setActiveTab(tabItem.id);
                 setError(null);
                 setResult(null);
@@ -328,15 +364,28 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            dir="auto"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
-            placeholder={placeholders[activeTab]}
-            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
-          />
+          <div className="relative flex-1 min-w-[200px]">
+            <input
+              type="text"
+              dir="auto"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+              placeholder={placeholders[activeTab]}
+              aria-label={placeholders[activeTab]}
+              className="w-full ps-4 pe-9 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label={t('common.clear', 'Clear search')}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={toggleListening}
@@ -369,10 +418,9 @@ export const MedicalAssistant: React.FC<MedicalAssistantProps> = ({ selectedLang
             type="button"
             onClick={() => handleSubmit()}
             disabled={
-              isLoading ||
-              (activeTab === 'report'
+              activeTab === 'report'
                 ? !query.trim() && !uploadedFileData
-                : activeTab !== 'preventive' && !query.trim())
+                : activeTab !== 'preventive' && !query.trim()
             }
             className="px-5 py-2.5 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] disabled:opacity-40 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
           >

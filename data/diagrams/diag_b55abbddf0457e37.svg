@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 580" width="100%" height="100%">
+        
+    <defs>
+      <filter id="cardShadow" x="-10%" y="-10%" width="125%" height="125%">
+        <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0f172a" flood-opacity="0.07" />
+      </filter>
+      <filter id="elementShadow" x="-15%" y="-15%" width="130%" height="130%">
+        <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0f172a" flood-opacity="0.12" />
+      </filter>
+      <linearGradient id="whiteCardGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ffffff" />
+        <stop offset="100%" stop-color="#f8fafc" />
+      </linearGradient>
+    </defs>
+  
+        <defs>
+          <marker id="arrowBlue" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+            <polygon points="0 0, 7 3.5, 0 7" fill="#2563eb" />
+          </marker>
+          <marker id="arrowRed" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+            <polygon points="0 0, 7 3.5, 0 7" fill="#dc2626" />
+          </marker>
+        </defs>
+        <rect width="840" height="580" fill="#ffffff" rx="16" />
+        <rect width="840" height="580" fill="none" stroke="#e2e8f0" stroke-width="2" rx="16" />
+
+        <!-- Top Header (Clean non-overlapping badge + subtitle) -->
+        <g transform="translate(35, 22)">
+          <rect width="295" height="32" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
+          <text x="147.5" y="20" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#1d4ed8">
+            MATHEMATICS • MATRICES &amp; DETERMINANTS
+          </text>
+          <text x="346" y="21" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">
+            2×2 Matrix Structure, |A| = ad − bc, Inverse &amp; Cramer’s Rule
+          </text>
+        </g>
+
+        <!-- Left Card: Matrix Structure, Rows/Columns & Determinant -->
+        <g transform="translate(35, 72)" filter="url(#cardShadow)">
+          <rect width="375" height="404" rx="12" fill="#fafafa" stroke="#3b82f6" stroke-width="1.5" />
+          <text x="18" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#1d4ed8">
+            1. Matrix Rows, Columns &amp; Determinant |A|
+          </text>
+
+          <!-- 2x2 Matrix Visual Diagram with Row/Col labels & Diagonal Arrows -->
+          <g transform="translate(18, 44)">
+            <rect width="339" height="148" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2" />
+
+            <!-- Column Headers -->
+            <text x="148" y="20" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#0369a1">Col 1 (C₁)</text>
+            <text x="238" y="20" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#0369a1">Col 2 (C₂)</text>
+
+            <!-- Matrix Name -->
+            <text x="24" y="80" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#0f172a">A =</text>
+
+            <!-- Matrix Brackets -->
+            <path d="M 96,34 L 82,34 L 82,118 L 96,118" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
+            <path d="M 284,34 L 298,34 L 298,118 L 284,118" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
+
+            <!-- Diagonal Arrows for Determinant -->
+            <line x1="160" y1="62" x2="224" y2="92" stroke="#2563eb" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#arrowBlue)" />
+            <line x1="224" y1="62" x2="160" y2="92" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#arrowRed)" />
+
+            <!-- Matrix Entries -->
+            <circle cx="148" cy="56" r="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+            <text x="148" y="62" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#1d4ed8">a</text>
+
+            <circle cx="238" cy="56" r="16" fill="#fef2f2" stroke="#fca5a5" stroke-width="1" />
+            <text x="238" y="62" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#dc2626">b</text>
+
+            <circle cx="148" cy="98" r="16" fill="#fef2f2" stroke="#fca5a5" stroke-width="1" />
+            <text x="148" y="104" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#dc2626">c</text>
+
+            <circle cx="238" cy="98" r="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+            <text x="238" y="104" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#1d4ed8">d</text>
+
+            <!-- Row Labels -->
+            <text x="306" y="60" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#475569">← R₁</text>
+            <text x="306" y="102" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#475569">← R₂</text>
+
+            <!-- Diagonal Legend -->
+            <text x="170" y="137" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#0f172a">
+              <tspan fill="#1d4ed8">Main Diagonal (a·d)</tspan>  −  <tspan fill="#dc2626">Secondary Diagonal (b·c)</tspan>
+            </text>
+          </g>
+
+          <!-- Determinant Formula + Numerical Example -->
+          <g transform="translate(18, 204)">
+            <rect width="339" height="96" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+            <text x="14" y="22" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8">
+              Determinant Formula &amp; Worked Example:
+            </text>
+            <text x="14" y="48" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
+              |A| = (a × d) − (b × c)
+            </text>
+            <text x="14" y="70" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="#1e40af">
+              Example: A = [3  2 ; 1  4]  ⇒  |A| = (3)(4) − (2)(1)
+            </text>
+            <text x="14" y="87" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#15803d">
+              |A| = 12 − 2 = 10 ≠ 0  (Non-Singular)
+            </text>
+          </g>
+
+          <!-- Singular vs Non-Singular Box (NO markdown asterisks) -->
+          <g transform="translate(18, 312)">
+            <rect width="339" height="78" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+            <text x="12" y="20" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">
+              Singular vs. Non-Singular Matrix:
+            </text>
+            <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10.5" fill="#dc2626" font-weight="600">
+              • |A| = 0  → Singular Matrix (No Inverse A⁻¹ exists)
+            </text>
+            <text x="12" y="64" font-family="system-ui, sans-serif" font-size="10.5" fill="#15803d" font-weight="600">
+              • |A| ≠ 0  → Non-Singular Matrix (Unique Inverse A⁻¹)
+            </text>
+          </g>
+        </g>
+
+        <!-- Right Card: Cramer's Rule & Inversion Method -->
+        <g transform="translate(430, 72)" filter="url(#cardShadow)">
+          <rect width="375" height="404" rx="12" fill="#fafafa" stroke="#16a34a" stroke-width="1.5" />
+          <text x="18" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#15803d">
+            2. Solving Systems: Cramer’s Rule &amp; Inverse
+          </text>
+
+          <g transform="translate(18, 44)">
+            <rect width="339" height="72" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1" />
+            <text x="12" y="22" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#166534">
+              System:  ax + by = m   &amp;   cx + dy = n
+            </text>
+            <text x="12" y="43" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
+              A = [a  b ; c  d],   A<tspan baseline-shift="sub" font-size="8">x</tspan> = [m  b ; n  d],   A<tspan baseline-shift="sub" font-size="8">y</tspan> = [a  m ; c  n]
+            </text>
+            <text x="12" y="61" font-family="system-ui, sans-serif" font-size="9.8" fill="#475569">
+              Replace column 1 by [m, n] for Aₓ; column 2 for Aᵧ
+            </text>
+          </g>
+
+          <g transform="translate(18, 128)">
+            <rect width="339" height="118" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+            <text x="14" y="22" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#15803d">
+              Cramer’s Rule Solution (for |A| ≠ 0):
+            </text>
+            <text x="18" y="54" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
+              x = |A<tspan baseline-shift="sub" font-size="11">x</tspan>| / |A| = (md − bn) / (ad − bc)
+            </text>
+            <text x="18" y="86" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
+              y = |A<tspan baseline-shift="sub" font-size="11">y</tspan>| / |A| = (an − mc) / (ad − bc)
+            </text>
+            <text x="14" y="108" font-family="system-ui, sans-serif" font-size="9.8" fill="#475569">
+              Check: Substitute (x, y) back into ax + by = m.
+            </text>
+          </g>
+
+          <g transform="translate(18, 258)">
+            <rect width="339" height="132" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+            <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8">
+              Matrix Inversion Method:
+            </text>
+            <text x="12" y="46" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#0f172a">
+              A·X = B   ⇒   X = A⁻¹ · B
+            </text>
+            <text x="12" y="70" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#1e40af">
+              A⁻¹ = (1 / |A|) · Adj(A)
+            </text>
+            <text x="12" y="94" font-family="system-ui, sans-serif" font-size="10.2" fill="#334155">
+              Adj(A) = [d  −b ; −c  a]
+            </text>
+            <text x="12" y="114" font-family="system-ui, sans-serif" font-size="9.5" fill="#475569">
+              Swap diagonal (a ↔ d) and negate off-diagonal (−b, −c).
+            </text>
+          </g>
+        </g>
+
+        <!-- Bottom Bar -->
+        <g transform="translate(35, 492)" filter="url(#cardShadow)">
+          <rect width="770" height="62" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
+          <text x="18" y="24" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8">
+            ✦ FBISE &amp; BISE Board Exam Key Point (Class 9 Math, Unit 1):
+          </text>
+          <text x="18" y="44" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
+            Always verify |A| ≠ 0 first; write the final answer clearly as Solution Set {(x, y)}.
+          </text>
+        </g>
+      </svg>

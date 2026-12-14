@@ -175,7 +175,7 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
                   <button
                     type="button"
                     onClick={() => handleCopyFormula(textContent)}
-                    className="absolute top-2.5 end-2.5 px-2 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] text-[11px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs border border-[var(--border)]"
+                    className="absolute top-2.5 end-2.5 px-2 py-1 rounded-lg bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] text-[11px] font-medium flex items-center gap-1 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs border border-[var(--border)]"
                     title={t('math.copyFormula', 'Copy formula')}
                   >
                     {copiedFormula === textContent ? (
@@ -206,7 +206,7 @@ export const FormattedMarkdown: React.FC<FormattedMarkdownProps> = ({
                   <button
                     type="button"
                     onClick={() => handleCopyFormula(textContent)}
-                    className="absolute top-2.5 end-2.5 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs"
+                    className="absolute top-2.5 end-2.5 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium flex items-center gap-1 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer shadow-xs"
                     title={t('math.copyFormula', 'Copy code or formula')}
                   >
                     {copiedFormula === textContent ? (

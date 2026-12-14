@@ -7,7 +7,11 @@ import {
   safeParseJsonResponse,
   sendGeminiError,
 } from '../geminiService.js';
-import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
+import {
+  getGlobalLanguageDirective,
+  getLanguageName,
+  MATH_FORMATTING_DIRECTIVE,
+} from '../languageDirectives.js';
 import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 import { extractPdfFromBase64 } from '../utils/pdfExtractor.js';
 
@@ -60,6 +64,7 @@ CRITICAL ACCURACY RULES:
 2. If parts of a scan or PDF are blurry or unreadable, explicitly report that in extractedText/summary instead of guessing.
 3. Structure the document type, reference numbers, parties involved, dates, and amounts clearly ONLY when visible.
 4. Write "documentType", "summary", keyField labels, "translatedSummary", and "translatedText" STRICTLY in ${targetLangName} without mixing English and Urdu unnecessarily.
+${MATH_FORMATTING_DIRECTIVE}
 ${langDirective}
 
 OUTPUT FORMAT:

@@ -1,7 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { Play, ExternalLink, Video, Loader2 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
 import { apiFetch, parseApiJsonOrThrow } from '../lib/apiClient';
+import {
+  buildSearchCacheKey,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  dedupeClientPromise,
+  isAbortError,
+} from '../utils/useOptimizedSearch';
 
 export interface YouTubeVideoItem {
   id: string;
@@ -32,12 +40,15 @@ export const EducationalYouTubeSection: React.FC<EducationalYouTubeSectionProps>
   onVideosLoaded,
 }) => {
   const { t, isRTL } = useLanguage();
+  const { user } = useAuth();
   const [videos, setVideos] = useState<YouTubeVideoItem[]>(initialVideos || []);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!topic || !topic.trim()) {
+    const cleanTopic = (topic || '').trim();
+    const cleanSubject = (subject || '').trim();
+    if (!cleanTopic) {
       setVideos([]);
       return;
     }
@@ -47,27 +58,52 @@ export const EducationalYouTubeSection: React.FC<EducationalYouTubeSectionProps>
       return;
     }
 
+    const cacheKey = buildSearchCacheKey({ topic: cleanTopic, subject: cleanSubject });
+    const cached = getCachedSearchResult<YouTubeVideoItem[]>('youtube_resources', cacheKey, user?.id);
+    if (cached && cached.length > 0) {
+      setVideos(cached);
+      setLoading(false);
+      setError(null);
+      onVideosLoaded?.(cached);
+      return;
+    }
+
     let isMounted = true;
+    const controller = new AbortController();
+
     const fetchVideos = async () => {
       setLoading(true);
       setError(null);
       try {
-        const queryParams = new URLSearchParams({
-          topic: topic.trim(),
-          subject: (subject || '').trim(),
-        });
-        const res = await apiFetch(`/api/resources/youtube?${queryParams.toString()}`);
-        const data = await parseApiJsonOrThrow(res, '/api/resources/youtube', 'Could not load videos');
+        const list = await dedupeClientPromise<YouTubeVideoItem[]>(
+          'youtube_resources',
+          cacheKey,
+          async () => {
+            const queryParams = new URLSearchParams({
+              topic: cleanTopic,
+              subject: cleanSubject,
+            });
+            const res = await apiFetch(`/api/resources/youtube?${queryParams.toString()}`, {
+              signal: controller.signal,
+            });
+            const data = await parseApiJsonOrThrow(res, '/api/resources/youtube', 'Could not load videos');
+            const items = data && Array.isArray(data.videos) ? data.videos : [];
+            if (items.length > 0) {
+              setCachedSearchResult('youtube_resources', cacheKey, items, 10 * 60_000, user?.id);
+            }
+            return items;
+          },
+          user?.id
+        );
+
         if (isMounted) {
-          if (data && Array.isArray(data.videos) && data.videos.length > 0) {
-            setVideos(data.videos);
-            onVideosLoaded?.(data.videos);
-          } else {
-            setVideos([]);
+          setVideos(list);
+          if (list.length > 0) {
+            onVideosLoaded?.(list);
           }
         }
       } catch (err: any) {
-        if (isMounted) {
+        if (isMounted && !isAbortError(err)) {
           setError(err.message || 'Failed to fetch educational videos');
         }
       } finally {
@@ -79,8 +115,9 @@ export const EducationalYouTubeSection: React.FC<EducationalYouTubeSectionProps>
 
     return () => {
       isMounted = false;
+      controller.abort();
     };
-  }, [topic, subject, initialVideos]);
+  }, [topic, subject, initialVideos, user?.id]);
 
   if (!topic || (!loading && videos.length === 0)) {
     return null;

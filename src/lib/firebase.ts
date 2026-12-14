@@ -24,6 +24,7 @@ import {
   AuthCredential,
 } from 'firebase/auth';
 import { getFirestore, Firestore } from 'firebase/firestore';
+import { getStorage, FirebaseStorage } from 'firebase/storage';
 import firebaseConfigJson from '../../firebase-applet-config.json';
 
 function cleanEnvStr(val: unknown): string {
@@ -60,6 +61,7 @@ setPersistence(auth, browserLocalPersistence).catch((err) => {
 export const db: Firestore = firebaseConfigJson.firestoreDatabaseId
   ? getFirestore(app, firebaseConfigJson.firestoreDatabaseId)
   : getFirestore(app);
+export const storage: FirebaseStorage = getStorage(app);
 
 // Test connection on boot per Firebase skill guidelines
 async function testConnection() {

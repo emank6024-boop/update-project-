@@ -14,11 +14,20 @@ import {
   CheckCircle2,
   AlertCircle,
   FileCheck,
+  X,
 } from 'lucide-react';
 import { AdminAPI } from '../api';
 import { DocumentRecord, Pagination } from '../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { Bdi } from '../../utils/bidi';
+import {
+  useDebouncedValue,
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface AdminDocumentsProps {
   onSelectUserDetail?: (userId: string) => void;
@@ -30,29 +39,62 @@ export const AdminDocuments: React.FC<AdminDocumentsProps> = ({ onSelectUserDeta
   const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 15, total: 0, totalPages: 1 });
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 280);
+  const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [featureFilter, setFeatureFilter] = useState('all');
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal } = useAbortableRequest();
 
-  const loadDocuments = useCallback(async () => {
+  const effectiveSearch = (immediateQuery ?? debouncedSearch).trim();
+
+  const loadDocuments = useCallback(async (forceRefresh = false) => {
+    const cacheKey = buildSearchCacheKey({
+      search: effectiveSearch,
+      status: statusFilter,
+      feature: featureFilter,
+      page: pagination.page,
+      limit: pagination.limit,
+    });
+    if (!forceRefresh) {
+      const cached = getCachedSearchResult<{ documents: DocumentRecord[]; pagination: Pagination }>(
+        'admin-documents',
+        cacheKey,
+        'admin'
+      );
+      if (cached) {
+        setDocuments(cached.documents);
+        setPagination(cached.pagination);
+        setIsLoading(false);
+        return;
+      }
+    }
+
+    const { signal, isCurrent } = nextSignal();
     setIsLoading(true);
     setError(null);
     try {
       const res = await AdminAPI.getDocuments({
-        search: search.trim() || undefined,
+        search: effectiveSearch || undefined,
         status: statusFilter,
         feature: featureFilter,
         page: pagination.page,
         limit: pagination.limit,
+        signal,
       });
+      if (!isCurrent()) return;
       setDocuments(res.documents);
       setPagination(res.pagination);
+      setCachedSearchResult('admin-documents', cacheKey, res, 25_000, 'admin');
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err.message || t('admin.errorLoadDocuments', 'Failed to load document records.'));
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+      }
     }
-  }, [search, statusFilter, featureFilter, pagination.page, pagination.limit, t]);
+  }, [effectiveSearch, statusFilter, featureFilter, pagination.page, pagination.limit, nextSignal, t]);
 
   useEffect(() => {
     loadDocuments();
@@ -73,7 +115,7 @@ export const AdminDocuments: React.FC<AdminDocumentsProps> = ({ onSelectUserDeta
         </div>
 
         <button
-          onClick={loadDocuments}
+          onClick={() => loadDocuments(true)}
           disabled={isLoading}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold hover:opacity-95 transition-all cursor-pointer shadow-xs disabled:opacity-50"
         >
@@ -97,16 +139,49 @@ export const AdminDocuments: React.FC<AdminDocumentsProps> = ({ onSelectUserDeta
             type="text"
             dir="auto"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setImmediateQuery(null);
+              setSearch(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setImmediateQuery(search);
+                setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+              }
+            }}
             placeholder={t('admin.searchDocumentsPlaceholder', 'Search filename, summary, user...')}
-            className="w-full ps-9 pe-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            className="w-full ps-9 pe-14 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
           />
+          <div className="absolute end-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+            {isLoading && documents.length > 0 && (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+            )}
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setImmediateQuery('');
+                  setSearch('');
+                  setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+                }}
+                aria-label={t('common.clearSearch', 'Clear search')}
+                className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div>
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
             aria-label={t('admin.colStatus', 'Status')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
@@ -120,7 +195,10 @@ export const AdminDocuments: React.FC<AdminDocumentsProps> = ({ onSelectUserDeta
         <div>
           <select
             value={featureFilter}
-            onChange={(e) => setFeatureFilter(e.target.value)}
+            onChange={(e) => {
+              setFeatureFilter(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
             aria-label={t('admin.colModule', 'Module')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >

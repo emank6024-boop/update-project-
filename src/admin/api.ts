@@ -158,6 +158,7 @@ export const AdminAPI = {
     sortOrder?: 'asc' | 'desc';
     page?: number;
     limit?: number;
+    signal?: AbortSignal;
   }): Promise<{ users: AppUserRecord[]; pagination: Pagination }> {
     const query = new URLSearchParams();
     if (params.search) query.set('search', params.search);
@@ -168,7 +169,7 @@ export const AdminAPI = {
     if (params.page) query.set('page', params.page.toString());
     if (params.limit) query.set('limit', params.limit.toString());
 
-    return adminFetch(`/api/admin/users?${query.toString()}`);
+    return adminFetch(`/api/admin/users?${query.toString()}`, { signal: params.signal });
   },
 
   async getUserDetail(id: string): Promise<UserDetailData> {
@@ -195,6 +196,7 @@ export const AdminAPI = {
     language?: string;
     page?: number;
     limit?: number;
+    signal?: AbortSignal;
   }): Promise<{ conversations: ConversationRecord[]; pagination: Pagination }> {
     const query = new URLSearchParams();
     if (params.search) query.set('search', params.search);
@@ -203,7 +205,7 @@ export const AdminAPI = {
     if (params.page) query.set('page', params.page.toString());
     if (params.limit) query.set('limit', params.limit.toString());
 
-    return adminFetch(`/api/admin/conversations?${query.toString()}`);
+    return adminFetch(`/api/admin/conversations?${query.toString()}`, { signal: params.signal });
   },
 
   async getConversationById(id: string): Promise<ConversationRecord> {
@@ -216,6 +218,7 @@ export const AdminAPI = {
     targetLang?: string;
     page?: number;
     limit?: number;
+    signal?: AbortSignal;
   }): Promise<{ translations: TranslationRecord[]; pagination: Pagination }> {
     const query = new URLSearchParams();
     if (params.search) query.set('search', params.search);
@@ -224,7 +227,7 @@ export const AdminAPI = {
     if (params.page) query.set('page', params.page.toString());
     if (params.limit) query.set('limit', params.limit.toString());
 
-    return adminFetch(`/api/admin/translations?${query.toString()}`);
+    return adminFetch(`/api/admin/translations?${query.toString()}`, { signal: params.signal });
   },
 
   async getDocuments(params: {
@@ -233,6 +236,7 @@ export const AdminAPI = {
     feature?: string;
     page?: number;
     limit?: number;
+    signal?: AbortSignal;
   }): Promise<{ documents: DocumentRecord[]; pagination: Pagination }> {
     const query = new URLSearchParams();
     if (params.search) query.set('search', params.search);
@@ -241,14 +245,14 @@ export const AdminAPI = {
     if (params.page) query.set('page', params.page.toString());
     if (params.limit) query.set('limit', params.limit.toString());
 
-    return adminFetch(`/api/admin/documents?${query.toString()}`);
+    return adminFetch(`/api/admin/documents?${query.toString()}`, { signal: params.signal });
   },
 
   async getAnalytics(timeframe: 'day' | 'week' | 'month' | 'all' = 'week'): Promise<AnalyticsData> {
     return adminFetch(`/api/admin/analytics?timeframe=${timeframe}`);
   },
 
-  async globalSearch(query: string): Promise<{
+  async globalSearch(query: string, signal?: AbortSignal): Promise<{
     query: string;
     users: AppUserRecord[];
     conversations: ConversationRecord[];
@@ -257,7 +261,7 @@ export const AdminAPI = {
     activities: any[];
     totalMatches: number;
   }> {
-    return adminFetch(`/api/admin/search?q=${encodeURIComponent(query)}`);
+    return adminFetch(`/api/admin/search?q=${encodeURIComponent(query)}`, { signal });
   },
 
   async exportData(type: 'users' | 'activity' | 'conversations' | 'documents', format: 'csv' | 'json'): Promise<void> {

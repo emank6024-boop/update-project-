@@ -225,3 +225,14 @@ The target response language is URDU (اردو).
 3. NEVER mix unnecessary English words or append parenthetical English translations inside your Urdu sentences (only use formulas, URLs, or code blocks where strictly necessary).`;
   }
 }
+
+export const MATH_FORMATTING_DIRECTIVE = `MATHEMATICAL & SCIENTIFIC FORMULA FORMATTING RULES (STRICT):
+- Format inline mathematical expressions with single dollar delimiters on both sides: e.g. $a^2 - b^2 = (a - b)(a + b)$, $\\sin^2\\theta + \\cos^2\\theta = 1$, $\\mathrm{H_2O}$.
+- Format major equations, derivations, fractions, integrals, matrices, and chemical reactions as standalone display math blocks enclosed cleanly in $$ ... $$ on separate lines:
+$$
+\\text{LHS} = \\frac{(1 - \\sin\\theta)^2}{1 - \\sin^2\\theta}
+$$
+- Keep step labels or prose (such as "Step 1:" or "Hence:") OUTSIDE $$ ... $$ blocks.
+- NEVER nest $ inside $$ (never write "$$\\text{LHS} =$\\frac{...}$$$"), NEVER leave unclosed delimiters, and NEVER output HTML entities (&minus;, &times;) inside formulas.
+- For Pakistani Rupees or monetary prices, write "Rs." or "PKR" rather than "$".`;
+

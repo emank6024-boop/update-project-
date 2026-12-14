@@ -110,6 +110,26 @@ export interface WorkspaceLibraryItem {
   updatedAt: string;
 }
 
+export interface WorkspaceUserSettings {
+  userId?: string;
+  preferredLanguage?: string;
+  accessibility?: Record<string, any>;
+  voiceSettings?: Record<string, any>;
+  updatedAt?: string;
+}
+
+export interface WorkspaceLearningProgress {
+  id: string;
+  userId?: string;
+  topicId: string;
+  subject: string;
+  grade?: string;
+  status: 'not_started' | 'in_progress' | 'completed';
+  progressPercent: number;
+  lastScore?: number;
+  updatedAt: string;
+}
+
 export interface WorkspaceState {
   notes: WorkspaceNote[];
   studyPlans: WorkspaceStudyPlan[];
@@ -117,6 +137,8 @@ export interface WorkspaceState {
   conversations: WorkspaceConversationSummary[];
   images?: WorkspaceImageItem[];
   libraryItems?: WorkspaceLibraryItem[];
+  userSettings?: WorkspaceUserSettings | null;
+  learningProgress?: WorkspaceLearningProgress[];
   facultyResources?: FacultyResource[];
 }
 
@@ -147,11 +169,11 @@ function getGuestStorageKey(userId?: string): string {
 
 function loadLocalWorkspace(userId?: string): WorkspaceState {
   if (typeof window === 'undefined') {
-    return { notes: [], studyPlans: [], quizResults: [], conversations: [], images: [], libraryItems: [] };
+    return { notes: [], studyPlans: [], quizResults: [], conversations: [], images: [], libraryItems: [], userSettings: null, learningProgress: [] };
   }
   try {
     const raw = localStorage.getItem(getGuestStorageKey(userId));
-    if (!raw) return { notes: [], studyPlans: [], quizResults: [], conversations: [], images: [], libraryItems: [] };
+    if (!raw) return { notes: [], studyPlans: [], quizResults: [], conversations: [], images: [], libraryItems: [], userSettings: null, learningProgress: [] };
     const parsed = JSON.parse(raw);
     return {
       notes: Array.isArray(parsed.notes) ? parsed.notes : [],
@@ -160,9 +182,11 @@ function loadLocalWorkspace(userId?: string): WorkspaceState {
       conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
       images: Array.isArray(parsed.images) ? parsed.images : [],
       libraryItems: Array.isArray(parsed.libraryItems) ? parsed.libraryItems : [],
+      userSettings: parsed.userSettings && typeof parsed.userSettings === 'object' ? parsed.userSettings : null,
+      learningProgress: Array.isArray(parsed.learningProgress) ? parsed.learningProgress : [],
     };
   } catch {
-    return { notes: [], studyPlans: [], quizResults: [], conversations: [], images: [], libraryItems: [] };
+    return { notes: [], studyPlans: [], quizResults: [], conversations: [], images: [], libraryItems: [], userSettings: null, learningProgress: [] };
   }
 }
 
@@ -178,6 +202,8 @@ function saveLocalWorkspace(state: WorkspaceState, userId?: string): void {
         conversations: state.conversations.slice(0, 100),
         images: (state.images || []).slice(0, 100),
         libraryItems: (state.libraryItems || []).slice(0, 100),
+        userSettings: state.userSettings || null,
+        learningProgress: (state.learningProgress || []).slice(0, 200),
       })
     );
   } catch {
@@ -185,35 +211,192 @@ function saveLocalWorkspace(state: WorkspaceState, userId?: string): void {
   }
 }
 
+const WORKSPACE_STATE_TTL_MS = 15_000;
+const FACULTY_RESOURCES_TTL_MS = 20_000;
+const workspaceStateCache = new Map<string, { state: WorkspaceState; expiresAt: number }>();
+const inFlightWorkspaceState = new Map<string, Promise<WorkspaceState>>();
+let facultyResourcesCache: { tokenKey: string; items: FacultyResource[]; expiresAt: number } | null = null;
+let inFlightFacultyResources: Promise<FacultyResource[]> | null = null;
+
+function getWorkspaceCacheScope(userId?: string, token?: string | null): string {
+  return `${userId || 'anon'}::${token ? token.slice(-12) : 'guest'}`;
+}
+
+export function clearWorkspaceCache(userId?: string): void {
+  if (!userId) {
+    workspaceStateCache.clear();
+    inFlightWorkspaceState.clear();
+    facultyResourcesCache = null;
+    inFlightFacultyResources = null;
+    return;
+  }
+  for (const key of workspaceStateCache.keys()) {
+    if (key.startsWith(`${userId}::`)) {
+      workspaceStateCache.delete(key);
+    }
+  }
+  for (const key of inFlightWorkspaceState.keys()) {
+    if (key.startsWith(`${userId}::`)) {
+      inFlightWorkspaceState.delete(key);
+    }
+  }
+  facultyResourcesCache = null;
+}
+
+function sortConversationsDesc(conversations: WorkspaceConversationSummary[]): WorkspaceConversationSummary[] {
+  return [...conversations].sort(
+    (a, b) =>
+      new Date(b.updatedAt || b.createdAt || 0).getTime() -
+      new Date(a.updatedAt || a.createdAt || 0).getTime()
+  );
+}
+
 export const workspaceService = {
-  async getWorkspaceState(userId?: string): Promise<WorkspaceState> {
+  clearCache(userId?: string): void {
+    clearWorkspaceCache(userId);
+  },
+
+  async getWorkspaceState(userId?: string, forceRefresh = false): Promise<WorkspaceState> {
     const token = getStoredAuthToken();
     const local = loadLocalWorkspace(userId);
     if (!token) {
-      return local;
+      return { ...local, conversations: sortConversationsDesc(local.conversations) };
     }
-    try {
-      const res = await apiFetch('/api/workspace/state', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        return local;
+
+    const scopeKey = getWorkspaceCacheScope(userId, token);
+    if (!forceRefresh) {
+      const cached = workspaceStateCache.get(scopeKey);
+      if (cached && Date.now() < cached.expiresAt) {
+        return cached.state;
       }
-      const data = await parseJsonSafely<any>(res, '/api/workspace/state');
-      const serverState: WorkspaceState = {
-        notes: Array.isArray(data.notes) ? data.notes : [],
-        studyPlans: Array.isArray(data.studyPlans) ? data.studyPlans : [],
-        quizResults: Array.isArray(data.quizResults) ? data.quizResults : [],
-        conversations: Array.isArray(data.conversations) ? data.conversations : [],
-        images: Array.isArray(data.images) ? data.images : [],
-        libraryItems: Array.isArray(data.libraryItems) ? data.libraryItems : [],
-        facultyResources: Array.isArray(data.facultyResources) ? data.facultyResources : undefined,
-      };
-      saveLocalWorkspace(serverState, userId);
-      return serverState;
-    } catch {
-      return local;
+      const pending = inFlightWorkspaceState.get(scopeKey);
+      if (pending) {
+        return pending;
+      }
     }
+
+    const fetchPromise = (async (): Promise<WorkspaceState> => {
+      try {
+        const res = await apiFetch('/api/workspace/state', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) {
+          return local;
+        }
+        const data = await parseJsonSafely<any>(res, '/api/workspace/state');
+        const rawConversations = Array.isArray(data.conversations) ? data.conversations : [];
+        const serverState: WorkspaceState = {
+          notes: Array.isArray(data.notes) ? data.notes : [],
+          studyPlans: Array.isArray(data.studyPlans) ? data.studyPlans : [],
+          quizResults: Array.isArray(data.quizResults) ? data.quizResults : [],
+          conversations: sortConversationsDesc(rawConversations),
+          images: Array.isArray(data.images) ? data.images : [],
+          libraryItems: Array.isArray(data.libraryItems) ? data.libraryItems : [],
+          userSettings: data.userSettings || null,
+          learningProgress: Array.isArray(data.learningProgress) ? data.learningProgress : [],
+          facultyResources: Array.isArray(data.facultyResources) ? data.facultyResources : undefined,
+        };
+        saveLocalWorkspace(serverState, userId);
+        workspaceStateCache.set(scopeKey, {
+          state: serverState,
+          expiresAt: Date.now() + WORKSPACE_STATE_TTL_MS,
+        });
+        return serverState;
+      } catch {
+        return local;
+      } finally {
+        inFlightWorkspaceState.delete(scopeKey);
+      }
+    })();
+
+    inFlightWorkspaceState.set(scopeKey, fetchPromise);
+    return fetchPromise;
+  },
+
+  async saveUserSettings(
+    settings: WorkspaceUserSettings,
+    userId?: string
+  ): Promise<WorkspaceUserSettings> {
+    const token = getStoredAuthToken();
+    const local = loadLocalWorkspace(userId);
+    const merged: WorkspaceUserSettings = {
+      ...(local.userSettings || {}),
+      ...settings,
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalWorkspace({ ...local, userSettings: merged }, userId);
+
+    if (token) {
+      try {
+        const res = await apiFetch('/api/workspace/settings', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(settings),
+        });
+        if (res.ok) {
+          const data = await parseJsonSafely<any>(res, '/api/workspace/settings');
+          if (data.settings) {
+            saveLocalWorkspace({ ...loadLocalWorkspace(userId), userSettings: data.settings }, userId);
+            clearWorkspaceCache(userId);
+            return data.settings;
+          }
+        }
+      } catch {
+        // keep local backup
+      }
+    }
+    clearWorkspaceCache(userId);
+    return merged;
+  },
+
+  async saveLearningProgress(
+    input: {
+      topicId: string;
+      subject: string;
+      grade?: string;
+      status: 'not_started' | 'in_progress' | 'completed';
+      progressPercent: number;
+      lastScore?: number;
+    },
+    userId?: string
+  ): Promise<WorkspaceLearningProgress> {
+    const token = getStoredAuthToken();
+    if (token) {
+      try {
+        const res = await apiFetch('/api/workspace/learning-progress', {
+          method: 'POST',
+          headers: getAuthHeaders(),
+          body: JSON.stringify(input),
+        });
+        if (res.ok) {
+          const data = await parseJsonSafely<any>(res, '/api/workspace/learning-progress');
+          if (data.item) {
+            const local = loadLocalWorkspace(userId);
+            const filtered = (local.learningProgress || []).filter((x) => x.topicId !== data.item.topicId);
+            saveLocalWorkspace({ ...local, learningProgress: [data.item, ...filtered] }, userId);
+            return data.item;
+          }
+        }
+      } catch {
+        // fallback locally
+      }
+    }
+    const local = loadLocalWorkspace(userId);
+    const existing = (local.learningProgress || []).find((x) => x.topicId === input.topicId);
+    const item: WorkspaceLearningProgress = {
+      id: existing?.id || `lp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      userId,
+      topicId: input.topicId,
+      subject: input.subject || 'General',
+      grade: input.grade,
+      status: input.status,
+      progressPercent: Math.max(0, Math.min(100, input.progressPercent || 0)),
+      lastScore: input.lastScore,
+      updatedAt: new Date().toISOString(),
+    };
+    const filtered = (local.learningProgress || []).filter((x) => x.topicId !== item.topicId);
+    saveLocalWorkspace({ ...local, learningProgress: [item, ...filtered] }, userId);
+    return item;
   },
 
   async saveNote(
@@ -231,10 +414,11 @@ export const workspaceService = {
       });
       if (res.ok) {
         const data = await parseJsonSafely<any>(res, '/api/workspace/notes');
-        if (data.note) {
+          if (data.note) {
           const local = loadLocalWorkspace(userId);
           const filtered = local.notes.filter((n) => n.id !== data.note.id);
           saveLocalWorkspace({ ...local, notes: [data.note, ...filtered] }, userId);
+          clearWorkspaceCache(userId);
           return data.note;
         }
       } else if (res.status === 400) {
@@ -258,6 +442,7 @@ export const workspaceService = {
     };
     const filtered = local.notes.filter((n) => n.id !== id);
     saveLocalWorkspace({ ...local, notes: [note, ...filtered] }, userId);
+    clearWorkspaceCache(userId);
     return note;
   },
 
@@ -274,6 +459,7 @@ export const workspaceService = {
       { ...local, notes: local.notes.filter((n) => n.id !== id) },
       userId
     );
+    clearWorkspaceCache(userId);
   },
 
   async saveStudyPlan(
@@ -302,6 +488,7 @@ export const workspaceService = {
           const local = loadLocalWorkspace(userId);
           const filtered = local.studyPlans.filter((p) => p.id !== data.plan.id);
           saveLocalWorkspace({ ...local, studyPlans: [data.plan, ...filtered] }, userId);
+          clearWorkspaceCache(userId);
           return data.plan;
         }
       }
@@ -323,6 +510,7 @@ export const workspaceService = {
     };
     const filtered = local.studyPlans.filter((p) => p.id !== id);
     saveLocalWorkspace({ ...local, studyPlans: [plan, ...filtered] }, userId);
+    clearWorkspaceCache(userId);
     return plan;
   },
 
@@ -339,6 +527,7 @@ export const workspaceService = {
       { ...local, studyPlans: local.studyPlans.filter((p) => p.id !== id) },
       userId
     );
+    clearWorkspaceCache(userId);
   },
 
   async saveQuizResult(
@@ -370,6 +559,7 @@ export const workspaceService = {
               { ...local, quizResults: [data.result, ...local.quizResults] },
               userId
             );
+            clearWorkspaceCache(userId);
             return data.result;
           }
         }
@@ -391,6 +581,7 @@ export const workspaceService = {
       createdAt: now,
     };
     saveLocalWorkspace({ ...local, quizResults: [result, ...local.quizResults] }, userId);
+    clearWorkspaceCache(userId);
     return result;
   },
 
@@ -424,6 +615,7 @@ export const workspaceService = {
               { ...local, conversations: [data.conversation, ...filtered] },
               userId
             );
+            clearWorkspaceCache(userId);
             return data.conversation;
           }
         }
@@ -450,6 +642,7 @@ export const workspaceService = {
     };
     const filtered = local.conversations.filter((c) => c.id !== id);
     saveLocalWorkspace({ ...local, conversations: [conv, ...filtered] }, userId);
+    clearWorkspaceCache(userId);
     return conv;
   },
 
@@ -474,6 +667,7 @@ export const workspaceService = {
       },
       userId
     );
+    clearWorkspaceCache(userId);
   },
 
   async deleteConversation(id: string, userId?: string): Promise<void> {
@@ -489,6 +683,7 @@ export const workspaceService = {
       { ...local, conversations: local.conversations.filter((c) => c.id !== id) },
       userId
     );
+    clearWorkspaceCache(userId);
   },
 
   async saveImageItem(
@@ -518,6 +713,7 @@ export const workspaceService = {
             { ...local, images: [data.image, ...(local.images || []).filter((i) => i.id !== data.image.id)] },
             userId
           );
+          clearWorkspaceCache(userId);
           return data.image;
         }
       }
@@ -536,6 +732,7 @@ export const workspaceService = {
     };
     const local = loadLocalWorkspace(userId);
     saveLocalWorkspace({ ...local, images: [item, ...(local.images || [])] }, userId);
+    clearWorkspaceCache(userId);
     return item;
   },
 
@@ -552,6 +749,7 @@ export const workspaceService = {
       { ...local, images: (local.images || []).filter((img) => img.id !== id) },
       userId
     );
+    clearWorkspaceCache(userId);
   },
 
   async saveLibraryItem(
@@ -580,6 +778,7 @@ export const workspaceService = {
         const local = loadLocalWorkspace(userId);
         const filtered = (local.libraryItems || []).filter((i) => i.id !== data.item.id);
         saveLocalWorkspace({ ...local, libraryItems: [data.item, ...filtered] }, userId);
+        clearWorkspaceCache(userId);
         return data.item;
       }
     }
@@ -602,6 +801,7 @@ export const workspaceService = {
     const local = loadLocalWorkspace(userId);
     const filtered = (local.libraryItems || []).filter((i) => i.id !== id);
     saveLocalWorkspace({ ...local, libraryItems: [item, ...filtered] }, userId);
+    clearWorkspaceCache(userId);
     return item;
   },
 
@@ -630,6 +830,7 @@ export const workspaceService = {
       },
       userId
     );
+    clearWorkspaceCache(userId);
   },
 
   async deleteLibraryItem(id: string, userId?: string): Promise<void> {
@@ -645,22 +846,50 @@ export const workspaceService = {
       { ...local, libraryItems: (local.libraryItems || []).filter((i) => i.id !== id) },
       userId
     );
+    clearWorkspaceCache(userId);
   },
 
-  async getFacultyResources(): Promise<FacultyResource[]> {
+  async getFacultyResources(forceRefresh = false): Promise<FacultyResource[]> {
     const token = getStoredAuthToken();
     if (!token) {
       throw new Error('Authentication required for faculty resources.');
     }
-    const res = await apiFetch('/api/workspace/faculty-resources', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await parseApiJsonOrThrow<any>(
-      res,
-      '/api/workspace/faculty-resources',
-      'Failed to load faculty resources.'
-    );
-    return Array.isArray(data.resources) ? data.resources : [];
+    const tokenKey = token.slice(-16);
+    if (
+      !forceRefresh &&
+      facultyResourcesCache &&
+      facultyResourcesCache.tokenKey === tokenKey &&
+      Date.now() < facultyResourcesCache.expiresAt
+    ) {
+      return facultyResourcesCache.items;
+    }
+    if (!forceRefresh && inFlightFacultyResources) {
+      return inFlightFacultyResources;
+    }
+
+    inFlightFacultyResources = (async () => {
+      try {
+        const res = await apiFetch('/api/workspace/faculty-resources', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await parseApiJsonOrThrow<any>(
+          res,
+          '/api/workspace/faculty-resources',
+          'Failed to load faculty resources.'
+        );
+        const items: FacultyResource[] = Array.isArray(data.resources) ? data.resources : [];
+        facultyResourcesCache = {
+          tokenKey,
+          items,
+          expiresAt: Date.now() + FACULTY_RESOURCES_TTL_MS,
+        };
+        return items;
+      } finally {
+        inFlightFacultyResources = null;
+      }
+    })();
+
+    return inFlightFacultyResources;
   },
 
   async saveFacultyResource(input: {
@@ -685,6 +914,7 @@ export const workspaceService = {
       '/api/workspace/faculty-resources',
       'Failed to save faculty resource.'
     );
+    facultyResourcesCache = null;
     return data.resource;
   },
 
@@ -701,5 +931,6 @@ export const workspaceService = {
       const data = await parseJsonSafely<any>(res, '/api/workspace/faculty-resources').catch(() => ({}));
       throw new Error(data.error || data.message || 'Failed to delete faculty resource.');
     }
+    facultyResourcesCache = null;
   },
 };

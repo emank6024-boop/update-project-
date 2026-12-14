@@ -22,14 +22,19 @@ interface VoiceSettingsContextType {
   isModalOpen: boolean;
   openVoiceModal: () => void;
   closeVoiceModal: () => void;
-  speak: (text: string, langCode?: string) => Promise<boolean>;
+  speak: (text: string, langCode?: string, sourceId?: string) => Promise<boolean>;
   pauseSpeaking: () => void;
   resumeSpeaking: () => void;
   stopSpeaking: () => void;
   replaySpeaking: () => Promise<boolean>;
+  seekTo: (seconds: number) => void;
   isSpeaking: boolean;
   isPaused: boolean;
   isLoadingAudio: boolean;
+  activeSourceId: string | null;
+  currentTime: number;
+  duration: number;
+  progress: number;
   lastSpokenText: string;
   lastSpokenLang: string;
   lastVoiceMessage: string | null;
@@ -184,6 +189,9 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const [lastSpokenText, setLastSpokenText] = useState('');
   const [lastSpokenLang, setLastSpokenLang] = useState('ur');
   const [lastVoiceMessage, setLastVoiceMessage] = useState<string | null>(null);
@@ -194,6 +202,13 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const activeModeRef = useRef<'browser' | 'cloud' | null>(null);
   const playbackSessionRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const browserTimerRef = useRef<number | null>(null);
+  const browserElapsedRef = useRef<number>(0);
+  const browserLastTickRef = useRef<number>(0);
+  const browserPausedRef = useRef<boolean>(false);
+  const completedOffsetRef = useRef<number>(0);
+  const activeSourceIdRef = useRef<string | null>(null);
 
   // Load browser voices & check Cloud Neural TTS availability
   useEffect(() => {
@@ -375,18 +390,58 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
     [availableVoices, findBestVoiceForLanguage, cloudTtsAvailable]
   );
 
+  const clearBrowserProgressTimer = useCallback(() => {
+    if (browserTimerRef.current !== null) {
+      window.clearInterval(browserTimerRef.current);
+      browserTimerRef.current = null;
+    }
+  }, []);
+
   const stopSpeaking = useCallback(() => {
     playbackSessionRef.current += 1;
 
+    if (abortControllerRef.current) {
+      try {
+        abortControllerRef.current.abort();
+      } catch {
+        // ignore
+      }
+      abortControllerRef.current = null;
+    }
+
+    clearBrowserProgressTimer();
+    browserPausedRef.current = false;
+    browserElapsedRef.current = 0;
+    completedOffsetRef.current = 0;
+
     if (audioRef.current) {
       try {
+        audioRef.current.onplay = null;
+        audioRef.current.onpause = null;
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
+        audioRef.current.ontimeupdate = null;
+        audioRef.current.onloadedmetadata = null;
         audioRef.current.pause();
         audioRef.current.currentTime = 0;
-        audioRef.current.src = '';
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
       } catch {
         // ignore
       }
       audioRef.current = null;
+    }
+
+    if (utteranceRef.current) {
+      try {
+        utteranceRef.current.onstart = null;
+        utteranceRef.current.onend = null;
+        utteranceRef.current.onerror = null;
+        utteranceRef.current.onboundary = null;
+      } catch {
+        // ignore
+      }
+      utteranceRef.current = null;
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -397,7 +452,15 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsSpeaking(false);
     setIsPaused(false);
     setIsLoadingAudio(false);
-  }, []);
+    setCurrentTime(0);
+  }, [clearBrowserProgressTimer]);
+
+  // Guarantee cleanup on provider unmount
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+    };
+  }, [stopSpeaking]);
 
   const pauseSpeaking = useCallback(() => {
     if (activeModeRef.current === 'cloud' && audioRef.current) {
@@ -409,6 +472,7 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+        browserPausedRef.current = true;
         window.speechSynthesis.pause();
         setIsPaused(true);
       }
@@ -426,40 +490,67 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       if (window.speechSynthesis.paused) {
+        browserPausedRef.current = false;
+        browserLastTickRef.current = Date.now();
         window.speechSynthesis.resume();
         setIsPaused(false);
       }
     }
   }, []);
 
-  // Helper to fetch or retrieve cached audio DataURL for a single text chunk
-  const fetchChunkAudioUrl = useCallback(async (chunkText: string, targetLang: string): Promise<string | null> => {
-    const cacheKey = `${targetLang}_Kore_${chunkText}`;
-    const existing = clientAudioChunkCache.get(cacheKey);
-    if (existing) return existing;
-
-    const response = await apiFetch('/api/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: chunkText,
-        language: targetLang,
-        voice: 'Kore',
-      }),
-    });
-
-    const data = await parseJsonSafely<any>(response, '/api/tts').catch(() => ({}));
-    if (response.ok && data.success && data.audioBase64) {
-      const audioSrc = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
-      if (clientAudioChunkCache.size > 150) {
-        const oldest = clientAudioChunkCache.keys().next().value;
-        if (oldest) clientAudioChunkCache.delete(oldest);
+  const seekTo = useCallback((seconds: number) => {
+    const safeSeconds = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+    if (activeModeRef.current === 'cloud' && audioRef.current) {
+      const chunkStart = completedOffsetRef.current;
+      const chunkDur = Number.isFinite(audioRef.current.duration) ? audioRef.current.duration : 0;
+      const localTarget = Math.max(0, Math.min(chunkDur || 0, safeSeconds - chunkStart));
+      try {
+        audioRef.current.currentTime = localTarget;
+        setCurrentTime(chunkStart + localTarget);
+      } catch {
+        // ignore seek error on unbuffered audio
       }
-      clientAudioChunkCache.set(cacheKey, audioSrc);
-      return audioSrc;
+      return;
     }
-    return null;
+    if (activeModeRef.current === 'browser') {
+      browserElapsedRef.current = safeSeconds;
+      browserLastTickRef.current = Date.now();
+      setCurrentTime(safeSeconds);
+    }
   }, []);
+
+  // Helper to fetch or retrieve cached audio DataURL for a single text chunk
+  const fetchChunkAudioUrl = useCallback(
+    async (chunkText: string, targetLang: string, signal?: AbortSignal): Promise<string | null> => {
+      const cacheKey = `${targetLang}_Kore_${chunkText}`;
+      const existing = clientAudioChunkCache.get(cacheKey);
+      if (existing) return existing;
+
+      const response = await apiFetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+          text: chunkText,
+          language: targetLang,
+          voice: 'Kore',
+        }),
+      });
+
+      const data = await parseJsonSafely<any>(response, '/api/tts').catch(() => ({}));
+      if (response.ok && data.success && data.audioBase64) {
+        const audioSrc = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
+        if (clientAudioChunkCache.size > 150) {
+          const oldest = clientAudioChunkCache.keys().next().value;
+          if (oldest) clientAudioChunkCache.delete(oldest);
+        }
+        clientAudioChunkCache.set(cacheKey, audioSrc);
+        return audioSrc;
+      }
+      return null;
+    },
+    []
+  );
 
   // Helper to play a sequence of progressive audio chunks with background prefetching
   const playProgressiveCloudNeuralTTS = useCallback(
@@ -467,17 +558,26 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
       const chunks = splitIntoProgressiveSpeechChunks(cleanedText);
       if (chunks.length === 0) return false;
 
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      completedOffsetRef.current = 0;
+
+      // Estimate remaining duration per chunk (~13 chars/sec adjusted for rate)
+      const estimateChunkSecs = (str: string) =>
+        Math.max(1.2, str.length / Math.max(6, 13 * settings.rate));
+      const initialTotalEstimate = chunks.reduce((sum, ch) => sum + estimateChunkSecs(ch), 0);
+      setDuration(initialTotalEstimate);
+      setCurrentTime(0);
+
       try {
         setIsLoadingAudio(true);
 
-        // Start fetching Chunk 0 immediately
-        const firstChunkPromise = fetchChunkAudioUrl(chunks[0], targetLang);
-        // If there is a second chunk, kick off prefetching in parallel after a tiny stagger
+        const firstChunkPromise = fetchChunkAudioUrl(chunks[0], targetLang, controller.signal);
         const prefetchPromises: Map<number, Promise<string | null>> = new Map();
         prefetchPromises.set(0, firstChunkPromise);
 
         const firstAudioSrc = await firstChunkPromise;
-        if (playbackSessionRef.current !== sessionId) {
+        if (playbackSessionRef.current !== sessionId || controller.signal.aborted) {
           return false;
         }
 
@@ -486,22 +586,27 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
           return false;
         }
 
-        // Prefetch Chunk 1 while Chunk 0 starts playing
         if (chunks.length > 1) {
-          prefetchPromises.set(1, fetchChunkAudioUrl(chunks[1], targetLang));
+          prefetchPromises.set(1, fetchChunkAudioUrl(chunks[1], targetLang, controller.signal));
         }
 
         const playSingleAudioUrl = (audioSrc: string, chunkIndex: number): Promise<boolean> => {
           return new Promise<boolean>((resolve) => {
-            if (playbackSessionRef.current !== sessionId) {
+            if (playbackSessionRef.current !== sessionId || controller.signal.aborted) {
               resolve(false);
               return;
             }
 
             if (audioRef.current) {
               try {
+                audioRef.current.onplay = null;
+                audioRef.current.onpause = null;
+                audioRef.current.onended = null;
+                audioRef.current.onerror = null;
+                audioRef.current.ontimeupdate = null;
+                audioRef.current.onloadedmetadata = null;
                 audioRef.current.pause();
-                audioRef.current.src = '';
+                audioRef.current.removeAttribute('src');
               } catch {
                 // ignore
               }
@@ -513,11 +618,28 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
             audioRef.current = audio;
             activeModeRef.current = 'cloud';
 
-            // Prefetch next chunk in the queue
             const nextIndex = chunkIndex + 1;
             if (nextIndex < chunks.length && !prefetchPromises.has(nextIndex)) {
-              prefetchPromises.set(nextIndex, fetchChunkAudioUrl(chunks[nextIndex], targetLang));
+              prefetchPromises.set(
+                nextIndex,
+                fetchChunkAudioUrl(chunks[nextIndex], targetLang, controller.signal)
+              );
             }
+
+            const remainingEstimate = chunks
+              .slice(chunkIndex + 1)
+              .reduce((sum, ch) => sum + estimateChunkSecs(ch), 0);
+
+            audio.onloadedmetadata = () => {
+              if (playbackSessionRef.current !== sessionId) return;
+              const chunkDur = Number.isFinite(audio.duration) ? audio.duration : estimateChunkSecs(chunks[chunkIndex]);
+              setDuration(completedOffsetRef.current + chunkDur + remainingEstimate);
+            };
+
+            audio.ontimeupdate = () => {
+              if (playbackSessionRef.current !== sessionId) return;
+              setCurrentTime(completedOffsetRef.current + (audio.currentTime || 0));
+            };
 
             audio.onplay = () => {
               if (playbackSessionRef.current !== sessionId) return;
@@ -535,6 +657,11 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
             };
 
             audio.onended = () => {
+              if (playbackSessionRef.current === sessionId) {
+                const chunkDur = Number.isFinite(audio.duration) ? audio.duration : estimateChunkSecs(chunks[chunkIndex]);
+                completedOffsetRef.current += chunkDur;
+                setCurrentTime(completedOffsetRef.current);
+              }
               resolve(true);
             };
 
@@ -545,6 +672,7 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
             audio
               .play()
               .then(() => {
+                if (playbackSessionRef.current !== sessionId) return;
                 setIsLoadingAudio(false);
                 setIsSpeaking(true);
               })
@@ -554,27 +682,26 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
           });
         };
 
-        // Play Chunk 0 immediately
         const firstPlayed = await playSingleAudioUrl(firstAudioSrc, 0);
         if (!firstPlayed || playbackSessionRef.current !== sessionId) {
           if (playbackSessionRef.current === sessionId) {
             setIsSpeaking(false);
             setIsPaused(false);
             setIsLoadingAudio(false);
+            setCurrentTime(0);
           }
           return firstPlayed;
         }
 
-        // Continue playing remaining prefetched chunks seamlessly
         for (let i = 1; i < chunks.length; i++) {
-          if (playbackSessionRef.current !== sessionId) break;
+          if (playbackSessionRef.current !== sessionId || controller.signal.aborted) break;
           let nextPromise = prefetchPromises.get(i);
           if (!nextPromise) {
-            nextPromise = fetchChunkAudioUrl(chunks[i], targetLang);
+            nextPromise = fetchChunkAudioUrl(chunks[i], targetLang, controller.signal);
             prefetchPromises.set(i, nextPromise);
           }
           const nextAudioSrc = await nextPromise;
-          if (!nextAudioSrc || playbackSessionRef.current !== sessionId) break;
+          if (!nextAudioSrc || playbackSessionRef.current !== sessionId || controller.signal.aborted) break;
           const ok = await playSingleAudioUrl(nextAudioSrc, i);
           if (!ok) break;
         }
@@ -583,6 +710,7 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
           setIsSpeaking(false);
           setIsPaused(false);
           setIsLoadingAudio(false);
+          setCurrentTime(0);
           activeModeRef.current = null;
         }
         return true;
@@ -598,10 +726,20 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Helper to play using verified native Browser SpeechSynthesis
   const playBrowserTTS = useCallback(
-    (cleanedText: string, matchedVoice: SpeechSynthesisVoice, targetLang: string): boolean => {
+    (cleanedText: string, matchedVoice: SpeechSynthesisVoice, targetLang: string, sessionId: number): boolean => {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
 
       window.speechSynthesis.cancel();
+      clearBrowserProgressTimer();
+
+      const words = cleanedText.split(/\s+/).filter(Boolean).length;
+      const estimatedSeconds = Math.max(1.5, words / Math.max(0.9, 2.25 * settings.rate));
+      browserElapsedRef.current = 0;
+      browserPausedRef.current = false;
+      browserLastTickRef.current = Date.now();
+      setDuration(estimatedSeconds);
+      setCurrentTime(0);
+
       const utterance = new SpeechSynthesisUtterance(cleanedText);
       utterance.voice = matchedVoice;
       utterance.lang = matchedVoice.lang || getLanguageBCP47(targetLang);
@@ -612,20 +750,52 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
       activeModeRef.current = 'browser';
 
       utterance.onstart = () => {
+        if (playbackSessionRef.current !== sessionId) return;
+        browserLastTickRef.current = Date.now();
         setIsLoadingAudio(false);
         setIsSpeaking(true);
         setIsPaused(false);
+        clearBrowserProgressTimer();
+        browserTimerRef.current = window.setInterval(() => {
+          if (playbackSessionRef.current !== sessionId) {
+            clearBrowserProgressTimer();
+            return;
+          }
+          const now = Date.now();
+          if (!browserPausedRef.current) {
+            const delta = (now - browserLastTickRef.current) / 1000;
+            browserElapsedRef.current = Math.min(estimatedSeconds, browserElapsedRef.current + delta);
+            setCurrentTime(browserElapsedRef.current);
+          }
+          browserLastTickRef.current = now;
+        }, 200);
+      };
+
+      utterance.onboundary = (event: SpeechSynthesisEvent) => {
+        if (playbackSessionRef.current !== sessionId) return;
+        if (typeof event.charIndex === 'number' && cleanedText.length > 0) {
+          const ratio = Math.min(1, Math.max(0, event.charIndex / cleanedText.length));
+          const aligned = ratio * estimatedSeconds;
+          browserElapsedRef.current = aligned;
+          setCurrentTime(aligned);
+        }
       };
 
       utterance.onend = () => {
+        if (playbackSessionRef.current !== sessionId) return;
+        clearBrowserProgressTimer();
         setIsSpeaking(false);
         setIsPaused(false);
+        setCurrentTime(0);
         activeModeRef.current = null;
       };
 
       utterance.onerror = (event) => {
+        if (playbackSessionRef.current !== sessionId) return;
+        clearBrowserProgressTimer();
         setIsSpeaking(false);
         setIsPaused(false);
+        setCurrentTime(0);
         activeModeRef.current = null;
         if (event.error !== 'canceled' && event.error !== 'interrupted') {
           setLastVoiceMessage(
@@ -641,11 +811,11 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
       window.speechSynthesis.speak(utterance);
       return true;
     },
-    [settings.pitch, settings.rate, settings.volume]
+    [clearBrowserProgressTimer, settings.pitch, settings.rate, settings.volume]
   );
 
   const speak = useCallback(
-    async (text: string, langCode = 'ur'): Promise<boolean> => {
+    async (text: string, langCode = 'ur', sourceId?: string): Promise<boolean> => {
       if (typeof window === 'undefined') return false;
 
       const cleanedText = stripMarkdownForSpeech(text);
@@ -653,13 +823,16 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const detectedLang = detectSpeechLanguage(cleanedText, langCode);
 
+      // Stop any existing speech BEFORE updating active metadata (single-stream guarantee)
+      stopSpeaking();
+      const currentSessionId = playbackSessionRef.current;
+
+      const resolvedSourceId = sourceId || `speech:${cleanedText.slice(0, 40)}`;
+      activeSourceIdRef.current = resolvedSourceId;
+      setActiveSourceId(resolvedSourceId);
       setLastSpokenText(cleanedText);
       setLastSpokenLang(detectedLang);
       setLastVoiceMessage(null);
-
-      // Stop any existing speech and start a fresh playback session
-      stopSpeaking();
-      const currentSessionId = playbackSessionRef.current;
 
       const voices =
         availableVoices.length > 0
@@ -670,14 +843,11 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const matchedVoice = findBestVoiceForLanguage(detectedLang, voices);
 
-      // 1. For English, if a high-quality native browser voice exists, play immediately; otherwise use Cloud Neural TTS
       if (detectedLang === 'en' && matchedVoice) {
-        const played = playBrowserTTS(cleanedText, matchedVoice, detectedLang);
+        const played = playBrowserTTS(cleanedText, matchedVoice, detectedLang, currentSessionId);
         if (played) return true;
       }
 
-      // 2. For Urdu, Punjabi, Sindhi, Pashto, Balochi, Saraiki, Roman Urdu (and English fallback):
-      // Prioritize Progressive Cloud Neural TTS so the first sentence starts playing promptly in authentic native speech
       const cloudPlayed = await playProgressiveCloudNeuralTTS(
         cleanedText,
         detectedLang,
@@ -687,9 +857,8 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
         return true;
       }
 
-      // 3. Fallback to verified native browser voice ONLY if one genuinely matches the target language
       if (matchedVoice && playbackSessionRef.current === currentSessionId) {
-        return playBrowserTTS(cleanedText, matchedVoice, detectedLang);
+        return playBrowserTTS(cleanedText, matchedVoice, detectedLang, currentSessionId);
       }
 
       if (playbackSessionRef.current === currentSessionId) {
@@ -697,6 +866,7 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
         setIsSpeaking(false);
         setIsPaused(false);
         setIsLoadingAudio(false);
+        setCurrentTime(0);
         setLastVoiceMessage(
           i18n.t('voice.unavailableNotice', {
             lang: detectedLang.toUpperCase(),
@@ -718,8 +888,10 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const replaySpeaking = useCallback(async (): Promise<boolean> => {
     if (!lastSpokenText) return false;
-    return speak(lastSpokenText, lastSpokenLang);
+    return speak(lastSpokenText, lastSpokenLang, activeSourceIdRef.current || undefined);
   }, [lastSpokenText, lastSpokenLang, speak]);
+
+  const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
   return (
     <VoiceSettingsContext.Provider
@@ -737,9 +909,14 @@ export const VoiceSettingsProvider: React.FC<{ children: React.ReactNode }> = ({
         resumeSpeaking,
         stopSpeaking,
         replaySpeaking,
+        seekTo,
         isSpeaking,
         isPaused,
         isLoadingAudio,
+        activeSourceId,
+        currentTime,
+        duration,
+        progress,
         lastSpokenText,
         lastSpokenLang,
         lastVoiceMessage,

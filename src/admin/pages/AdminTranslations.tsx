@@ -13,12 +13,21 @@ import {
   Clock,
   ArrowRight,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import { AdminAPI } from '../api';
 import { TranslationRecord, Pagination } from '../types';
 import { SUPPORTED_LANGUAGES } from '../../data/languages';
 import { useLanguage } from '../../context/LanguageContext';
 import { Bdi } from '../../utils/bidi';
+import {
+  useDebouncedValue,
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface AdminTranslationsProps {
   onSelectUserDetail?: (userId: string) => void;
@@ -30,29 +39,62 @@ export const AdminTranslations: React.FC<AdminTranslationsProps> = ({ onSelectUs
   const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 15, total: 0, totalPages: 1 });
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 280);
+  const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
   const [sourceLang, setSourceLang] = useState('all');
   const [targetLang, setTargetLang] = useState('all');
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal } = useAbortableRequest();
 
-  const loadTranslations = useCallback(async () => {
+  const effectiveSearch = (immediateQuery ?? debouncedSearch).trim();
+
+  const loadTranslations = useCallback(async (forceRefresh = false) => {
+    const cacheKey = buildSearchCacheKey({
+      search: effectiveSearch,
+      sourceLang,
+      targetLang,
+      page: pagination.page,
+      limit: pagination.limit,
+    });
+    if (!forceRefresh) {
+      const cached = getCachedSearchResult<{ translations: TranslationRecord[]; pagination: Pagination }>(
+        'admin-translations',
+        cacheKey,
+        'admin'
+      );
+      if (cached) {
+        setTranslations(cached.translations);
+        setPagination(cached.pagination);
+        setIsLoading(false);
+        return;
+      }
+    }
+
+    const { signal, isCurrent } = nextSignal();
     setIsLoading(true);
     setError(null);
     try {
       const res = await AdminAPI.getTranslations({
-        search: search.trim() || undefined,
+        search: effectiveSearch || undefined,
         sourceLang: sourceLang !== 'all' ? sourceLang : undefined,
         targetLang: targetLang !== 'all' ? targetLang : undefined,
         page: pagination.page,
         limit: pagination.limit,
+        signal,
       });
+      if (!isCurrent()) return;
       setTranslations(res.translations);
       setPagination(res.pagination);
+      setCachedSearchResult('admin-translations', cacheKey, res, 25_000, 'admin');
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err.message || t('admin.errorLoadTranslations', 'Failed to load translation records.'));
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+      }
     }
-  }, [search, sourceLang, targetLang, pagination.page, pagination.limit, t]);
+  }, [effectiveSearch, sourceLang, targetLang, pagination.page, pagination.limit, nextSignal, t]);
 
   useEffect(() => {
     loadTranslations();
@@ -73,7 +115,7 @@ export const AdminTranslations: React.FC<AdminTranslationsProps> = ({ onSelectUs
         </div>
 
         <button
-          onClick={loadTranslations}
+          onClick={() => loadTranslations(true)}
           disabled={isLoading}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold hover:opacity-95 transition-all cursor-pointer shadow-xs disabled:opacity-50"
         >
@@ -97,16 +139,49 @@ export const AdminTranslations: React.FC<AdminTranslationsProps> = ({ onSelectUs
             type="text"
             dir="auto"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setImmediateQuery(null);
+              setSearch(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setImmediateQuery(search);
+                setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+              }
+            }}
             placeholder={t('admin.searchTranslationsPlaceholder', 'Search text snippets, users...')}
-            className="w-full ps-9 pe-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            className="w-full ps-9 pe-14 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
           />
+          <div className="absolute end-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+            {isLoading && translations.length > 0 && (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+            )}
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setImmediateQuery('');
+                  setSearch('');
+                  setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+                }}
+                aria-label={t('common.clearSearch', 'Clear search')}
+                className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div>
           <select
             value={sourceLang}
-            onChange={(e) => setSourceLang(e.target.value)}
+            onChange={(e) => {
+              setSourceLang(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
             aria-label={t('admin.allSourceLanguages', 'All Source Languages')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
@@ -122,7 +197,10 @@ export const AdminTranslations: React.FC<AdminTranslationsProps> = ({ onSelectUs
         <div>
           <select
             value={targetLang}
-            onChange={(e) => setTargetLang(e.target.value)}
+            onChange={(e) => {
+              setTargetLang(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
             aria-label={t('admin.allTargetLanguages', 'All Target Languages')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >

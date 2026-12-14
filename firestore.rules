@@ -2,12 +2,12 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Pillar 1 & 4: Global Safety Net - Default Deny
+    // Global Safety Net - Default Deny
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Common Security Helper Functions
+    // Core Primitives
     function isSignedIn() {
       return request.auth != null && request.auth.uid != null;
     }
@@ -28,57 +28,250 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // Pillar 2: Validation Blueprints
+    // Validation Blueprint: UserProfile
     function isValidUserProfile(data) {
-      return data.email is string && data.email.size() > 3 && data.email.size() <= 254 &&
+      return data.keys().hasAll(['email', 'name', 'provider']) &&
+             data.keys().hasOnly([
+               'email', 'name', 'avatar', 'provider', 'emailVerified',
+               'preferredLanguage', 'settings', 'updatedAt', 'createdAt'
+             ]) &&
+             data.email is string && data.email.size() > 3 && data.email.size() <= 254 &&
              data.name is string && data.name.size() > 0 && data.name.size() <= 150 &&
              data.provider is string && (data.provider == 'google' || data.provider == 'email') &&
              (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 2000)) &&
              (!('emailVerified' in data) || data.emailVerified is bool) &&
+             (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() > 0 && data.preferredLanguage.size() <= 20)) &&
+             (!('settings' in data) || (data.settings is map && data.settings.size() <= 20)) &&
              (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
              (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
     }
 
+    // Validation Blueprint: Conversation
     function isValidConversation(data) {
-      return data.userId is string && data.userId == request.auth.uid &&
+      return data.keys().hasAll(['userId', 'title', 'category', 'language']) &&
+             data.keys().hasOnly([
+               'userId', 'title', 'category', 'language', 'subtitle',
+               'type', 'module', 'targetPage', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 && data.userId == request.auth.uid &&
              data.title is string && data.title.size() > 0 && data.title.size() <= 500 &&
-             data.category is string && data.category.size() <= 100 &&
-             data.language is string && data.language.size() <= 50 &&
+             data.category is string && data.category.size() > 0 && data.category.size() <= 100 &&
+             data.language is string && data.language.size() > 0 && data.language.size() <= 50 &&
              (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 1000)) &&
              (!('type' in data) || (data.type is string && data.type.size() <= 50)) &&
              (!('module' in data) || (data.module is string && data.module.size() <= 100)) &&
              (!('targetPage' in data) || (data.targetPage is string && data.targetPage.size() <= 50)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // Validation Blueprint: ConversationMessage
+    function isValidConversationMessage(data, conversationId) {
+      return data.keys().hasAll(['userId', 'conversationId', 'sender', 'text']) &&
+             data.keys().hasOnly([
+               'userId', 'conversationId', 'sender', 'text',
+               'language', 'timestamp', 'createdAt'
+             ]) &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 && data.userId == request.auth.uid &&
+             data.conversationId is string && data.conversationId == conversationId &&
+             data.sender is string && (data.sender == 'user' || data.sender == 'assistant') &&
+             data.text is string && data.text.size() <= 32000 &&
+             (!('language' in data) || (data.language is string && data.language.size() <= 20)) &&
+             (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 64)) &&
              (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64));
     }
 
-    // /users/{userId} collection
-    match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false; // PII Protection: Never allow listing users
-      allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming());
-      allow update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming()) &&
-                       incoming().email == existing().email;
-      allow delete: if false; // User accounts cannot be arbitrarily deleted from client
+    // Validation Blueprint: LearningProgress
+    function isValidLearningProgress(data, topicId) {
+      return data.keys().hasAll(['userId', 'topicId', 'subject', 'status', 'progressPercent']) &&
+             data.keys().hasOnly([
+               'userId', 'topicId', 'subject', 'grade',
+               'status', 'progressPercent', 'lastScore', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 && data.userId == request.auth.uid &&
+             data.topicId is string && data.topicId == topicId &&
+             data.subject is string && data.subject.size() > 0 && data.subject.size() <= 100 &&
+             (!('grade' in data) || (data.grade is string && data.grade.size() <= 60)) &&
+             data.status is string && (data.status == 'not_started' || data.status == 'in_progress' || data.status == 'completed') &&
+             data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             (!('lastScore' in data) || (data.lastScore is number && data.lastScore >= 0 && data.lastScore <= 1000)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
-    // /conversations/{conversationId} collection
+    // Validation Blueprint: SavedAsset
+    function isValidSavedAsset(data) {
+      return data.keys().hasAll(['userId', 'title', 'itemType']) &&
+             data.keys().hasOnly([
+               'userId', 'title', 'itemType', 'subject', 'language',
+               'content', 'mimeType', 'size', 'imageUrl', 'storagePath',
+               'sourceName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             data.itemType is string && (
+               data.itemType == 'document' ||
+               data.itemType == 'pdf' ||
+               data.itemType == 'image' ||
+               data.itemType == 'ai-response' ||
+               data.itemType == 'note' ||
+               data.itemType == 'learning-material'
+             ) &&
+             (!('subject' in data) || (data.subject is string && data.subject.size() <= 100)) &&
+             (!('language' in data) || (data.language is string && data.language.size() <= 20)) &&
+             (!('content' in data) || (data.content is string && data.content.size() <= 100000)) &&
+             (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 100)) &&
+             (!('size' in data) || (data.size is number && data.size >= 0 && data.size <= 50000000)) &&
+             (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 2000)) &&
+             (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500)) &&
+             (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 160)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // Validation Blueprint: UserDiagram
+    function isValidUserDiagram(data, diagramId) {
+      return data.keys().hasAll(['userId', 'diagramKey', 'topic', 'title', 'imageUrl']) &&
+             data.keys().hasOnly([
+               'userId', 'diagramKey', 'topic', 'title', 'subject',
+               'category', 'aspectRatio', 'language', 'imageUrl',
+               'storagePath', 'provider', 'sourceName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 && data.userId == request.auth.uid &&
+             data.diagramKey is string && data.diagramKey == diagramId && data.diagramKey.size() <= 128 &&
+             data.topic is string && data.topic.size() > 0 && data.topic.size() <= 600 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 250 &&
+             data.imageUrl is string && data.imageUrl.size() > 0 && data.imageUrl.size() <= 2000 &&
+             (!('subject' in data) || (data.subject is string && data.subject.size() <= 120)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 80)) &&
+             (!('aspectRatio' in data) || (data.aspectRatio is string && data.aspectRatio.size() <= 20)) &&
+             (!('language' in data) || (data.language is string && data.language.size() <= 20)) &&
+             (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500)) &&
+             (!('provider' in data) || (data.provider is string && data.provider.size() <= 80)) &&
+             (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 160)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+             (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // /users/{userId}
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false; // PII protection
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming());
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().email == existing().email &&
+                       incoming().provider == existing().provider &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'avatar', 'emailVerified', 'preferredLanguage', 'settings', 'updatedAt'
+                       ]);
+      allow delete: if false;
+
+      // /users/{userId}/learningProgress/{topicId}
+      match /learningProgress/{topicId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(topicId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(topicId) &&
+                         isValidLearningProgress(incoming(), topicId);
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(topicId) &&
+                         isValidLearningProgress(incoming(), topicId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().topicId == existing().topicId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'subject', 'grade', 'status', 'progressPercent', 'lastScore', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(topicId);
+      }
+
+      // /users/{userId}/savedAssets/{assetId}
+      match /savedAssets/{assetId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(assetId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(assetId) &&
+                         isValidSavedAsset(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(assetId) &&
+                         isValidSavedAsset(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'subject', 'language', 'content', 'imageUrl', 'storagePath', 'sourceName', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(assetId);
+      }
+
+      // /users/{userId}/diagrams/{diagramId}
+      match /diagrams/{diagramId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(diagramId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(diagramId) &&
+                         isValidUserDiagram(incoming(), diagramId);
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(diagramId) &&
+                         isValidUserDiagram(incoming(), diagramId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diagramKey == existing().diagramKey &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'topic', 'title', 'subject', 'category', 'aspectRatio', 'language',
+                           'imageUrl', 'storagePath', 'provider', 'sourceName', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(diagramId);
+      }
+    }
+
+    // /conversations/{conversationId}
     match /conversations/{conversationId} {
-      // Single get allowed only for owner
       allow get: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
-      // Secure List Query: Enforce resource.data.userId == request.auth.uid
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      // Create with identity integrity and schema validation
-      allow create: if isSignedIn() && isValidId(conversationId) &&
-                       incoming().userId == request.auth.uid &&
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
                        isValidConversation(incoming());
-      // Update: userId is immutable, schema validated
-      allow update: if isSignedIn() && isValidId(conversationId) &&
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
                        existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
-                       isValidConversation(incoming());
-      // Delete: only owner can delete their conversations
-      allow delete: if isSignedIn() && isValidId(conversationId) &&
-                       existing().userId == request.auth.uid;
+                       isValidConversation(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'category', 'language', 'subtitle', 'type', 'module', 'targetPage', 'updatedAt'
+                       ]);
+      allow delete: if isSignedIn() && isValidId(conversationId) && existing().userId == request.auth.uid;
+
+      // /conversations/{conversationId}/messages/{messageId}
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+                      isValidId(conversationId) &&
+                      isValidId(messageId) &&
+                      get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+        allow create: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         isValidConversationMessage(incoming(), conversationId) &&
+                         exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                         get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid;
+        allow update: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         isValidConversationMessage(incoming(), conversationId) &&
+                         existing().userId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().conversationId == existing().conversationId &&
+                         get(/databases/$(database)/documents/conversations/$(conversationId)).data.userId == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'language', 'timestamp']);
+        allow delete: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         existing().userId == request.auth.uid;
+      }
     }
   }
 }

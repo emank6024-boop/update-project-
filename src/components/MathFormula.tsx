@@ -47,7 +47,7 @@ export const MathFormula: React.FC<MathFormulaProps> = ({
 
   return (
     <div
-      className={`inline-flex items-center gap-2 group ${
+      className={`inline-flex max-w-full items-center gap-2 group ${
         isBlock ? 'my-2.5 p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] overflow-x-auto w-full justify-center' : ''
       } ${className}`}
     >
@@ -71,7 +71,7 @@ export const MathFormula: React.FC<MathFormulaProps> = ({
           type="button"
           onClick={handleCopy}
           title={t('math.copyFormula', 'Copy readable formula')}
-          className="opacity-0 group-hover:opacity-100 transition-opacity p-1 text-[var(--text-muted)] hover:text-emerald-600 rounded cursor-pointer"
+          className="opacity-75 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity p-1 text-[var(--text-muted)] hover:text-emerald-600 rounded cursor-pointer"
         >
           {copied ? (
             <span className="text-[10px] text-emerald-600 font-bold">{t('common.copied', 'Copied!')}</span>

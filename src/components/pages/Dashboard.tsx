@@ -150,7 +150,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onSelectPage }) => {
               <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)]">
                 {t('dashboard.welcomeUser', 'Welcome, {name}', { name: userName })}
               </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
                 <ShieldCheck className="w-3 h-3" />
                 <span>
                   {user?.isDemo

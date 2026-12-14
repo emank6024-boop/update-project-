@@ -39,6 +39,7 @@ import { ChatConversation, PageId } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { PakLingoLogo } from './PakLingoLogo';
+import { useDebouncedValue } from '../utils/useOptimizedSearch';
 
 export interface WorkspaceSidebarProps {
   isMobileOpen: boolean;
@@ -114,6 +115,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   });
 
   const [historySearch, setHistorySearch] = useState('');
+  const debouncedHistorySearch = useDebouncedValue(historySearch, 220);
   const [editingConvId, setEditingConvId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -269,7 +271,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   };
 
   const filteredConversations = useMemo(() => {
-    const q = historySearch.trim().toLowerCase();
+    const q = (historySearch.trim() ? debouncedHistorySearch : '').trim().toLowerCase();
     const sorted = [...conversations].sort(
       (a, b) =>
         (Date.parse(b.updatedAt || b.createdAt || '') || 0) -
@@ -281,7 +283,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         (c.title || '').toLowerCase().includes(q) ||
         (c.subtitle || '').toLowerCase().includes(q)
     );
-  }, [conversations, historySearch]);
+  }, [conversations, historySearch, debouncedHistorySearch]);
 
   const groupedConversations = useMemo(() => {
     const groups: Record<DateBucketKey, ChatConversation[]> = {

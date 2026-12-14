@@ -14,6 +14,7 @@ import {
   sendGeminiError,
   CANDIDATE_GEMINI_MODELS,
   ServerLRUCache,
+  deduplicateRequest,
 } from '../geminiService.js';
 import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
 import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
@@ -61,23 +62,25 @@ export function getOfficialPortal(query: string): { name: string; url: string; d
 }
 
 // Helper to split response text into distinct sections
-export function parseGovernmentSections(text: string): {
+export function parseGovernmentSections(text: string, language = 'en'): {
   verifiedOfficialInfo: string;
   generalGuidance: string;
   needsVerificationInfo: string;
   aiExplanation: string;
 } {
-  const verifiedHeaderRegex = /(?:###?\s*|\*\*)\s*(?:1\.\s*)?(?:Verified Official Information|تصدیق شدہ سرکاری معلومات)(?:\*\*|:)?/i;
-  const guidanceHeaderRegex = /(?:###?\s*|\*\*)\s*(?:2\.\s*)?(?:General Guidance|عمومی رہنمائی)(?:\*\*|:)?/i;
-  const needsVerifHeaderRegex = /(?:###?\s*|\*\*)\s*(?:3\.\s*)?(?:Information That Needs Official Verification|معلومات جس کی تصدیق درکار ہے|Needs Official Verification)(?:\*\*|:)?/i;
-  const explanationHeaderRegex = /(?:###?\s*|\*\*)\s*(?:4\.\s*|3\.\s*)?(?:AI-Generated Plain Explanation|AI-Generated Explanation|Plain Language Explanation|وضاحت)(?:\*\*|:)?/i;
+  const verifiedHeaderRegex = /(?:###?\s*|\*\*)\s*(?:[1۱]\.\s*)?(?:Verified Official Information|تصدیق شدہ سرکاری معلومات|تایید شوي رسمي معلومات|تصديق ٿيل سرڪاري معلومات)(?:\*\*|:)?/i;
+  const guidanceHeaderRegex = /(?:###?\s*|\*\*)\s*(?:[2۲]\.\s*)?(?:General Guidance|عمومی رہنمائی|عمومي لارښوونه|عام رهنمائي)(?:\*\*|:)?/i;
+  const needsVerifHeaderRegex = /(?:###?\s*|\*\*)\s*(?:[3۳]\.\s*)?(?:Information That Needs Official Verification|معلومات جس کی تصدیق درکار ہے|Needs Official Verification|هغه معلومات چې رسمي تایید ته اړتیا لري|سرڪاري تصديق گهربل معلومات)(?:\*\*|:)?/i;
+  const explanationHeaderRegex = /(?:###?\s*|\*\*)\s*(?:[4۴]\.\s*|[3۳]\.\s*)?(?:AI-Generated Plain Explanation|AI-Generated Explanation|Plain Language Explanation|سادہ زبان میں وضاحت|وضاحت|ساده تشریح)(?:\*\*|:)?/i;
 
   let verifiedPart = '';
   let guidancePart = '';
   let needsVerifPart = '';
   let explanationPart = '';
 
-  const parts = text.split(/\n(?=(?:###?\s*|\*\*)\s*(?:[1-4]\.\s*)?(?:Verified Official Information|General Guidance|Information That Needs Official Verification|Needs Official Verification|AI-Generated Plain Explanation|AI-Generated Explanation|Plain Language Explanation))/i);
+  const parts = text.split(
+    /\n(?=(?:###?\s*|\*\*)\s*(?:[1-4۱-۴]\.\s*)?(?:Verified Official Information|General Guidance|Information That Needs Official Verification|Needs Official Verification|AI-Generated Plain Explanation|AI-Generated Explanation|Plain Language Explanation|تصدیق شدہ سرکاری معلومات|عمومی رہنمائی|معلومات جس کی تصدیق درکار ہے|سادہ زبان میں وضاحت|وضاحت|تایید شوي رسمي معلومات|عمومي لارښوونه|تصديق ٿيل سرڪاري معلومات|عام رهنمائي))/i
+  );
 
   if (parts.length > 1) {
     for (const part of parts) {
@@ -106,16 +109,42 @@ export function parseGovernmentSections(text: string): {
     }
   }
 
+  const fallbacksByLang: Record<string, { guidance: string; verif: string; explanation: string }> = {
+    ur: {
+      guidance: 'دستاویزات یا فیس جمع کرانے سے پہلے متعلقہ سرکاری دفتر یا آفیشل پورٹل پر تازہ ترین شرائط کی تصدیق ضرور کریں۔',
+      verif: 'مخصوص شرائط (مثلاً لیٹ فیس، صوبائی کوٹہ یا گزٹڈ آفیسر کی تصدیق کی ضروریات) براہِ راست متعلقہ سرکاری ادارے سے چیک کریں۔',
+      explanation: 'پاک لنگو نے یہ رہنمائی سرکاری عوامی خدمات کے عمومی اصولوں کی بنیاد پر آسان زبان میں ترتیب دی ہے۔',
+    },
+    ps: {
+      guidance: 'د اسنادو یا فیس سپارلو دمخه د اړوندې دولتي ادارې یا رسمي پورټل څخه وروستي شرایط تایید کړئ.',
+      verif: 'ځانګړي شرایط (لکه د ځنډ جریمه، ولایتي ونډه یا د تصدیق قواعد) مستقیم له اړوندې ادارې وپوښتئ.',
+      explanation: 'پاک لینګو دا لارښوونه د پاکستان د عامه خدماتو د رسمي اصولو پر بنسټ په ساده ژبه چمتو کړې ده.',
+    },
+    sd: {
+      guidance: 'دستاويز يا فيس جمع ڪرائڻ کان اڳ لاڳاپيل سرڪاري آفيس يا سرڪاري پورٽل تان شرطن جي تصديق ضرور ڪريو.',
+      verif: 'خاص شرطون (جهڙوڪ ليٽ فيس، صوبائي ڪوٽا يا تصديق جا قاعدا) سڌو سنئون جاري ڪندڙ اداري کان پڪ ڪريو.',
+      explanation: 'پاڪ لنگو هيءَ رهنمائي پاڪستان جي سرڪاري عوامي خدمتن جي اصولن موجب سادي سنڌيءَ ۾ تيار ڪئي آهي.',
+    },
+    en: {
+      guidance: 'Always confirm requirements at the official departmental counter or designated service portal before submitting documents or payments.',
+      verif: 'Verify specific conditions (such as late penalty calculations, province-specific quota rules, or localized affidavit attestation requirements) directly with the issuing authority.',
+      explanation: 'PakLingo AI summarized this guidance based on official Pakistani public service guidelines.',
+    },
+  };
+
+  const isUrFamily = ['ur', 'pa', 'skr', 'hnd', 'ks', 'bal', 'brh'].includes(language);
+  const fb = fallbacksByLang[language] || (isUrFamily ? fallbacksByLang.ur : fallbacksByLang.en);
+
   if (!guidancePart) {
-    guidancePart = 'Always confirm requirements at the official departmental counter or designated service portal before submitting documents or payments.';
+    guidancePart = fb.guidance;
   }
 
   if (!needsVerifPart) {
-    needsVerifPart = 'Verify specific conditions (such as late penalty calculations, province-specific quota rules, or localized affidavit attestation requirements) directly with the issuing authority.';
+    needsVerifPart = fb.verif;
   }
 
   if (!explanationPart) {
-    explanationPart = 'PakLingo AI summarized this guidance based on official Pakistani public service guidelines.';
+    explanationPart = fb.explanation;
   }
 
   return {
@@ -201,69 +230,73 @@ Target Language: ${getLanguageName(language)}
 Department Reference: ${officialPortal.name} (${officialPortal.url})
 Special instruction: Retrieve current official Pakistani government fees, processing timelines, and document requirements. Ground the response using official government sources, particularly ${isNadra ? 'https://www.nadra.gov.pk/' : officialPortal.url}. Ensure the complete output is presented in ${getLanguageName(language)}.`;
 
-    let response: any = null;
-    let lastError: any = null;
-    let usedModel = getOrderedCandidateModels()[0] || CANDIDATE_GEMINI_MODELS[0];
+    const runGovLookup = async () => {
+      let response: any = null;
+      let lastError: any = null;
+      let usedModel = getOrderedCandidateModels()[0] || CANDIDATE_GEMINI_MODELS[0];
 
-    // Step 1: Attempt search grounding with googleSearch tool first (if quota permits)
-    let searchQuotaExhausted = false;
-    for (const modelName of getOrderedCandidateModels()) {
-      if (searchQuotaExhausted) break;
-      usedModel = modelName;
+      // Step 1: Attempt search grounding with googleSearch tool on top model (10s budget)
+      const topGroundingModel = getOrderedCandidateModels()[0] || CANDIDATE_GEMINI_MODELS[0];
+      usedModel = topGroundingModel;
       try {
-        logGeminiDiagnostic('gov_search_started', { model: modelName });
+        logGeminiDiagnostic('gov_search_started', { model: topGroundingModel });
         response = await callGeminiWithTimeout(
           (signal) =>
             ai.models.generateContent({
-              model: modelName,
+              model: topGroundingModel,
               contents: promptText,
-              config: getFastModelConfig(modelName, {
+              config: getFastModelConfig(topGroundingModel, {
                 systemInstruction,
                 tools: [{ googleSearch: {} }],
                 abortSignal: signal,
               }),
             }),
-          20000
+          10000
         );
         const searchMeta = extractGeminiResponseMetadata(response);
-        if (searchMeta.text) {
-          break;
+        if (!searchMeta.text) {
+          response = null;
         }
-        response = null;
       } catch (err: any) {
         lastError = err;
         if (isAuthOrKeyError(err)) {
           throw err;
         }
         if (isQuotaExhaustedError(err)) {
-          searchQuotaExhausted = true;
-          break;
+          logGeminiDiagnostic('gov_search_quota_fallback', { model: topGroundingModel });
         }
       }
-    }
 
-    // Step 2: If search grounding encounters quota limit or transient error, query Gemini directly without tool constraint
-    if (!response) {
-      try {
-        response = await callWithCandidateModels(
-          'Government Information Direct Query',
-          (modelName, signal) => {
-            usedModel = modelName;
-            return ai.models.generateContent({
-              model: modelName,
-              contents: `${promptText}\n\nCRITICAL REQUIREMENT: Strictly prioritize the official Pakistani government source (${officialPortal.url}${isNadra ? ' and https://id.nadra.gov.pk/' : ''}). Provide verified official fees in PKR, processing delivery timelines in working days, required documents, and official portal links. Output clearly separated into the 4 sections:\n### 1. Verified Official Information\n### 2. General Guidance\n### 3. Information That Needs Official Verification\n### 4. AI-Generated Plain Explanation`,
-              config: getFastModelConfig(modelName, {
-                systemInstruction,
-                abortSignal: signal,
-              }),
-            });
-          },
-          24000
-        );
-      } catch (err: any) {
-        lastError = err;
+      // Step 2: If search grounding encounters quota limit or transient error, query Gemini directly without tool constraint
+      if (!response) {
+        try {
+          response = await callWithCandidateModels(
+            'Government Information Direct Query',
+            (modelName, signal) => {
+              usedModel = modelName;
+              return ai.models.generateContent({
+                model: modelName,
+                contents: `${promptText}\n\nCRITICAL REQUIREMENT: Strictly prioritize the official Pakistani government source (${officialPortal.url}${isNadra ? ' and https://id.nadra.gov.pk/' : ''}). Provide verified official fees in PKR, processing delivery timelines in working days, required documents, and official portal links. Output clearly separated into the 4 sections:\n### 1. Verified Official Information\n### 2. General Guidance\n### 3. Information That Needs Official Verification\n### 4. AI-Generated Plain Explanation`,
+                config: getFastModelConfig(modelName, {
+                  systemInstruction,
+                  abortSignal: signal,
+                }),
+              });
+            },
+            22000
+          );
+        } catch (err: any) {
+          lastError = err;
+        }
       }
-    }
+
+      return { response, lastError, usedModel };
+    };
+
+    const { response, lastError, usedModel } = await deduplicateRequest(
+      `gov_${cacheKey}`,
+      runGovLookup
+    );
 
     if (!response) {
       throw lastError || buildEmptyResponseError({ candidateCount: 0 }, 'Government information lookup', usedModel);
@@ -328,7 +361,7 @@ Special instruction: Retrieve current official Pakistani government fees, proces
       rawText.includes('سرکاری معلومات کی تصدیق نہیں ہو سکی') ||
       rawText.trim().length === 0;
 
-    const sections = parseGovernmentSections(rawText);
+    const sections = parseGovernmentSections(rawText, language);
 
     const payload = {
       text: rawText,
@@ -343,7 +376,7 @@ Special instruction: Retrieve current official Pakistani government fees, proces
       searchQueries: webSearchQueries,
     };
     serverGovernmentCache.set(cacheKey, payload);
-
+    res.setHeader('X-Cache-Status', 'MISS');
     res.json(payload);
   } catch (error: any) {
     console.error('Error querying Gemini for Government Assistant:', error?.message || error);

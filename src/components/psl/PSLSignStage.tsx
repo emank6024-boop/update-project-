@@ -6,6 +6,7 @@ import {
   MotionType,
   PSLSignStep,
 } from '../../data/pslLibrary';
+import { useLanguage } from '../../context/LanguageContext';
 
 export interface PSLStageSignData {
   id?: string;
@@ -40,13 +41,13 @@ interface PSLSignStageProps {
 }
 
 const ANCHOR_COORDS: Record<BodyAnchor, { x: number; y: number }> = {
-  forehead: { x: 215, y: 74 },
-  temple: { x: 242, y: 84 },
-  chin: { x: 212, y: 126 },
-  mouth: { x: 214, y: 112 },
-  chest: { x: 205, y: 186 },
-  shoulder: { x: 256, y: 168 },
-  neutral: { x: 258, y: 175 },
+  forehead: { x: 218, y: 74 },
+  temple: { x: 244, y: 84 },
+  chin: { x: 214, y: 126 },
+  mouth: { x: 216, y: 112 },
+  chest: { x: 205, y: 192 },
+  shoulder: { x: 256, y: 170 },
+  neutral: { x: 262, y: 180 },
 };
 
 function getMotionOffset(motion: MotionType, phase: number): { dx: number; dy: number; rot: number } {
@@ -54,21 +55,21 @@ function getMotionOffset(motion: MotionType, phase: number): { dx: number; dy: n
   const c = Math.cos(phase * Math.PI * 2);
   switch (motion) {
     case 'outward':
-      return { dx: (phase % 1) * 22 - 4, dy: (phase % 1) * -6, rot: (phase % 1) * 10 };
+      return { dx: (phase % 1) * 24 - 4, dy: (phase % 1) * -7, rot: (phase % 1) * 11 };
     case 'inward':
-      return { dx: (1 - (phase % 1)) * 18 - 6, dy: 0, rot: -8 * (phase % 1) };
+      return { dx: (1 - (phase % 1)) * 20 - 6, dy: 0, rot: -9 * (phase % 1) };
     case 'upward':
-      return { dx: 0, dy: -(phase % 1) * 24 + 8, rot: -4 };
+      return { dx: 0, dy: -(phase % 1) * 26 + 8, rot: -5 };
     case 'downward':
-      return { dx: 0, dy: (phase % 1) * 24 - 8, rot: 6 };
+      return { dx: 0, dy: (phase % 1) * 26 - 8, rot: 7 };
     case 'tap':
-      return { dx: -Math.abs(s) * 9, dy: Math.abs(s) * 4, rot: s * 5 };
+      return { dx: -Math.abs(s) * 10, dy: Math.abs(s) * 4, rot: s * 6 };
     case 'wave':
-      return { dx: s * 14, dy: -Math.abs(c) * 4, rot: s * 16 };
+      return { dx: s * 15, dy: -Math.abs(c) * 5, rot: s * 17 };
     case 'shake':
-      return { dx: s * 11, dy: 0, rot: s * 12 };
+      return { dx: s * 12, dy: 0, rot: s * 13 };
     case 'circular':
-      return { dx: c * 13, dy: s * 13, rot: s * 8 };
+      return { dx: c * 14, dy: s * 14, rot: s * 9 };
     case 'hold':
     default:
       return { dx: 0, dy: s * 2.5, rot: 0 };
@@ -90,106 +91,117 @@ const ArticulatedHandSVG: React.FC<ArticulatedHandProps> = ({
   pose,
   rotation = 0,
   isSecondary = false,
-  accent = '#0d9488',
+  accent = '#059669',
 }) => {
   const [thumb, index, middle, ring, pinky] = pose.fingers;
   const scale = isSecondary ? 0.88 : 1;
   const flipX = isSecondary ? -1 : 1;
 
-  // Compute fingertip endpoints relative to palm center (0, 0)
-  const fingerTip = (baseX: number, baseY: number, maxLen: number, openVal: number, angleDeg: number) => {
+  const fingerJoints = (baseX: number, baseY: number, maxLen: number, openVal: number, angleDeg: number) => {
     const len = 8 + openVal * maxLen;
     const rad = (angleDeg * Math.PI) / 180;
+    const midLen = len * 0.54;
     return {
-      x: baseX + Math.sin(rad) * len,
-      y: baseY - Math.cos(rad) * len,
+      mid: {
+        x: baseX + Math.sin(rad) * midLen,
+        y: baseY - Math.cos(rad) * midLen,
+      },
+      tip: {
+        x: baseX + Math.sin(rad * 1.04) * len,
+        y: baseY - Math.cos(rad * 1.04) * len,
+      },
     };
   };
 
-  const idxTip = fingerTip(-12, -16, 30, index, -7);
-  const midTip = fingerTip(-3, -18, 34, middle, 0);
-  const rngTip = fingerTip(6, -17, 30, ring, 7);
-  const pnkTip = fingerTip(14, -14, 24, pinky, 15);
+  const idx = fingerJoints(-12, -16, 31, index, -7);
+  const mid = fingerJoints(-3, -18, 35, middle, 0);
+  const rng = fingerJoints(6, -17, 31, ring, 7);
+  const pnk = fingerJoints(14, -14, 24, pinky, 15);
 
-  const thmTip = pose.pinchThumbIndex
-    ? { x: idxTip.x - 2, y: idxTip.y + 4 }
-    : fingerTip(-17, -2, 22, thumb, -46);
+  const thm = pose.pinchThumbIndex
+    ? {
+        mid: { x: -16, y: -6 },
+        tip: { x: idx.tip.x - 2, y: idx.tip.y + 4 },
+      }
+    : fingerJoints(-17, -2, 23, thumb, -46);
 
   const palmFill =
     pose.palmOrientation === 'inward'
-      ? 'rgba(20, 184, 166, 0.24)'
+      ? 'url(#psl-palm-inward)'
       : pose.palmOrientation === 'side'
-        ? 'rgba(13, 148, 136, 0.28)'
-        : 'rgba(15, 118, 110, 0.18)';
+        ? 'url(#psl-palm-side)'
+        : 'url(#psl-palm-forward)';
 
   return (
     <g transform={`translate(${x}, ${y}) scale(${flipX * scale}, ${scale}) rotate(${rotation})`}>
-      {/* Forearm / wrist stem */}
+      {/* Depth drop shadow */}
+      <ellipse cx="2" cy="4" rx="20" ry="20" fill="#071324" fillOpacity="0.14" />
+      {/* Forearm wrist */}
       <path
-        d="M -9 14 L -11 40 L 11 40 L 9 14 Z"
+        d="M -9 14 L -12 42 L 12 42 L 9 14 Z"
         fill={palmFill}
         stroke={accent}
         strokeWidth="2"
         strokeLinejoin="round"
       />
-      {/* Palm body */}
+      {/* Sculpted Palm */}
       <rect
         x="-17"
         y="-18"
         width="34"
         height="34"
-        rx="11"
+        rx="12"
         fill={palmFill}
         stroke={accent}
         strokeWidth="2.2"
       />
+      {/* Palm highlight crease */}
+      <path d="M -9 -2 Q 0 4 9 -3" stroke="#ffffff" strokeOpacity="0.35" strokeWidth="1.4" fill="none" />
 
-      {/* Fingers (index, middle, ring, pinky, thumb) */}
+      {/* Articulated Two-Segment Fingers with Knuckles */}
       {[
-        { bx: -12, by: -15, tip: idxTip, open: index },
-        { bx: -3, by: -17, tip: midTip, open: middle },
-        { bx: 6, by: -16, tip: rngTip, open: ring },
-        { bx: 13, by: -13, tip: pnkTip, open: pinky },
-        { bx: -15, by: 2, tip: thmTip, open: thumb },
+        { bx: -12, by: -15, joints: idx, open: index },
+        { bx: -3, by: -17, joints: mid, open: middle },
+        { bx: 6, by: -16, joints: rng, open: ring },
+        { bx: 13, by: -13, joints: pnk, open: pinky },
+        { bx: -15, by: 2, joints: thm, open: thumb },
       ].map((f, i) => (
         <g key={i}>
-          <line
-            x1={f.bx}
-            y1={f.by}
-            x2={f.tip.x}
-            y2={f.tip.y}
+          <path
+            d={`M ${f.bx} ${f.by} L ${f.joints.mid.x} ${f.joints.mid.y} L ${f.joints.tip.x} ${f.joints.tip.y}`}
+            fill="none"
             stroke={accent}
-            strokeWidth={f.open > 0.4 ? '7.5' : '6.5'}
+            strokeWidth={f.open > 0.4 ? '7.5' : '6.4'}
             strokeLinecap="round"
+            strokeLinejoin="round"
           />
-          <line
-            x1={f.bx}
-            y1={f.by}
-            x2={f.tip.x}
-            y2={f.tip.y}
-            stroke="#f0fdfa"
-            strokeOpacity="0.65"
-            strokeWidth="2.6"
+          <path
+            d={`M ${f.bx} ${f.by} L ${f.joints.mid.x} ${f.joints.mid.y} L ${f.joints.tip.x} ${f.joints.tip.y}`}
+            fill="none"
+            stroke="#ecfdf5"
+            strokeOpacity="0.72"
+            strokeWidth="2.8"
             strokeLinecap="round"
+            strokeLinejoin="round"
           />
+          <circle cx={f.joints.mid.x} cy={f.joints.mid.y} r="1.8" fill="#065f46" fillOpacity="0.45" />
           <circle
-            cx={f.tip.x}
-            cy={f.tip.y}
+            cx={f.joints.tip.x}
+            cy={f.joints.tip.y}
             r="3.2"
             fill={f.open > 0.55 ? '#f59e0b' : accent}
           />
         </g>
       ))}
 
-      {/* Optional pinch ring highlight */}
       {pose.pinchThumbIndex && (
         <circle
-          cx={(idxTip.x + thmTip.x) / 2}
-          cy={(idxTip.y + thmTip.y) / 2}
-          r="6"
+          cx={(idx.tip.x + thm.tip.x) / 2}
+          cy={(idx.tip.y + thm.tip.y) / 2}
+          r="6.5"
           fill="none"
           stroke="#f59e0b"
-          strokeWidth="2"
+          strokeWidth="2.1"
           strokeDasharray="3 2"
         />
       )}
@@ -258,6 +270,7 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
   onRequestAiAid,
   aiAidLoading = false,
 }) => {
+  const { t } = useLanguage();
   const [phase, setPhase] = useState(0);
 
   useEffect(() => {
@@ -284,7 +297,10 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
     return (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-secondary)] p-8 text-center">
         <p className="text-sm font-medium text-[var(--text-secondary)]">
-          Enter a word or phrase, or pick an authentic PSL phrase above to preview its sign demonstration.
+          {t(
+            'psl.stageEmptyPrompt',
+            'Enter a word or phrase, or pick an authentic PSL phrase above to preview its sign demonstration.'
+          )}
         </p>
       </div>
     );
@@ -303,13 +319,16 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
         <div className="flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <div className="space-y-1.5">
-            <h4 className="text-sm font-bold text-[var(--text-primary)]">
-              {sign.word} {sign.urdu ? `(${sign.urdu})` : ''} — Verified PSL Asset Unavailable
+            <h4 className="text-sm font-bold text-[var(--text-primary)]" dir="auto">
+              {sign.word} {sign.urdu ? `(${sign.urdu})` : ''} — {t('psl.verifiedAssetUnavailable', 'Verified PSL Asset Unavailable')}
             </h4>
-            <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
+            <p className="text-xs leading-relaxed text-[var(--text-secondary)]" dir="auto">
               {sign.unavailableNotice ||
                 sign.instruction ||
-                'This specific concept is not yet in our verified FESF / Deaf Reach PSL asset library. PakLingo will not invent a fake hand gesture.'}
+                t(
+                  'psl.unverifiedDefaultNote',
+                  'This specific concept is not yet in our verified FESF / Deaf Reach PSL asset library. PakLingo will not invent a fake hand gesture.'
+                )}
             </p>
           </div>
         </div>
@@ -327,10 +346,10 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
               ) : (
                 <Sparkles className="w-3.5 h-3.5 text-amber-500" />
               )}
-              <span>Generate Unverified AI Visual Guide</span>
+              <span>{t('psl.generateAiVisualGuide', 'Generate Unverified AI Visual Guide')}</span>
             </button>
             <span className="text-[11px] text-[var(--text-secondary)]">
-              Clearly labeled as an AI visual aid, not an official PSL asset.
+              {t('psl.unverifiedAidDisclaimer', 'Clearly labeled as an AI visual aid, not an official PSL asset.')}
             </span>
           </div>
         )}
@@ -342,6 +361,8 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
   const offset = getMotionOffset(activePose.motion, phase);
   const primaryX = anchor.x + offset.dx;
   const primaryY = anchor.y + offset.dy;
+  const secondaryX = 136 - offset.dx * 0.45;
+  const secondaryY = Math.min(222, anchor.y + 18) - offset.dy * 0.3;
 
   const isQuestion = activePose.expression === 'question';
   const isWarm = activePose.expression === 'warm';
@@ -356,14 +377,14 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
             <>
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                Verified PSL Sign
+                {t('psl.verifiedBadge', 'Verified PSL Sign')}
               </span>
             </>
           ) : (
             <>
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                Unverified AI Instructional Illustration
+                {t('psl.unverifiedBadge', 'Unverified AI Instructional Guide')}
               </span>
             </>
           )}
@@ -373,166 +394,222 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
           </span>
         </div>
 
-        <span className="text-xs font-mono font-bold text-[var(--text-primary)]">
+        <span className="text-xs font-mono font-bold text-[var(--text-primary)]" dir="ltr">
           [{sign.gloss || sign.word.toUpperCase()}]
         </span>
       </div>
 
-      {/* Interactive SVG Signer Stage */}
+      {/* Expressive 3D-Shaded Interactive SVG Signer Stage */}
       <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-        <div className="lg:col-span-7 p-4 flex items-center justify-center bg-gradient-to-b from-teal-500/5 to-transparent">
+        <div className="lg:col-span-7 p-4 flex items-center justify-center bg-gradient-to-b from-emerald-500/8 via-slate-900/5 to-transparent">
           <svg
-            viewBox="0 0 360 280"
-            className="w-full max-w-[360px] h-auto select-none"
+            viewBox="0 0 360 290"
+            className="w-full max-w-[380px] h-auto select-none"
             role="img"
             aria-label={`Pakistan Sign Language visual demonstration for ${sign.word}`}
           >
-            {/* Subtle signing frame ring */}
+            <defs>
+              <radialGradient id="psl-stage-glow" cx="50%" cy="45%" r="55%">
+                <stop offset="0%" stopColor="#10b981" stopOpacity="0.16" />
+                <stop offset="100%" stopColor="#071324" stopOpacity="0" />
+              </radialGradient>
+              <linearGradient id="psl-torso-grad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#0f2942" />
+                <stop offset="100%" stopColor="#071324" />
+              </linearGradient>
+              <linearGradient id="psl-head-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#f8fafc" />
+                <stop offset="100%" stopColor="#cbd5e1" />
+              </linearGradient>
+              <linearGradient id="psl-palm-forward" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#34d399" stopOpacity="0.48" />
+                <stop offset="100%" stopColor="#059669" stopOpacity="0.28" />
+              </linearGradient>
+              <linearGradient id="psl-palm-inward" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#10b981" stopOpacity="0.56" />
+                <stop offset="100%" stopColor="#047857" stopOpacity="0.35" />
+              </linearGradient>
+              <linearGradient id="psl-palm-side" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.5" />
+                <stop offset="100%" stopColor="#0f766e" stopOpacity="0.34" />
+              </linearGradient>
+            </defs>
+
+            {/* Studio ambient ring */}
+            <circle cx="180" cy="145" r="126" fill="url(#psl-stage-glow)" />
             <circle
               cx="180"
               cy="145"
               r="118"
               fill="none"
-              stroke="currentColor"
-              className="text-teal-600/15 dark:text-teal-400/15"
+              stroke="#10b981"
+              strokeOpacity="0.22"
               strokeWidth="1.5"
               strokeDasharray="6 6"
             />
 
-            {/* Torso & Shoulders */}
+            {/* Torso & Deep Navy Tunic */}
             <path
-              d="M 98 270 C 98 205, 118 166, 152 156 L 208 156 C 242 166, 262 205, 262 270 Z"
-              fill="currentColor"
-              className="text-slate-200 dark:text-slate-800"
-              stroke="currentColor"
+              d="M 94 278 C 94 205, 116 164, 152 155 L 208 155 C 244 164, 266 205, 266 278 Z"
+              fill="url(#psl-torso-grad)"
+              stroke="#10b981"
+              strokeOpacity="0.45"
               strokeWidth="2"
             />
-            {/* Neck */}
-            <rect
-              x="166"
-              y="128"
-              width="28"
-              height="32"
-              rx="10"
-              fill="currentColor"
-              className="text-slate-200 dark:text-slate-700"
+            {/* Emerald collar trim */}
+            <path
+              d="M 155 157 Q 180 176 205 157"
+              fill="none"
+              stroke="#34d399"
+              strokeWidth="3"
+              strokeLinecap="round"
             />
+            {/* Connecting Arm Silhouettes */}
+            <path
+              d={`M 244 185 Q 256 226 ${primaryX} ${primaryY + 38}`}
+              fill="none"
+              stroke="#0f2942"
+              strokeWidth="18"
+              strokeLinecap="round"
+            />
+            {activePose.twoHanded && (
+              <path
+                d={`M 116 185 Q 104 226 ${secondaryX} ${secondaryY + 38}`}
+                fill="none"
+                stroke="#0f2942"
+                strokeWidth="16"
+                strokeLinecap="round"
+              />
+            )}
+
+            {/* Neck */}
+            <rect x="166" y="128" width="28" height="32" rx="10" fill="#cbd5e1" />
             {/* Head */}
             <ellipse
               cx="180"
               cy="90"
               rx="38"
               ry="46"
-              fill="currentColor"
-              className="text-slate-100 dark:text-slate-800"
-              stroke="#0d9488"
-              strokeOpacity="0.45"
-              strokeWidth="2"
+              fill="url(#psl-head-grad)"
+              stroke="#059669"
+              strokeOpacity="0.5"
+              strokeWidth="2.2"
+            />
+            {/* Top hair accent */}
+            <path
+              d="M 143 82 C 145 46, 215 46, 217 82 C 206 60, 154 60, 143 82 Z"
+              fill="#071324"
             />
 
-            {/* Eyebrows (expressive non-manual markers) */}
+            {/* Expressive Eyebrows */}
             <path
               d={
                 isQuestion
-                  ? 'M 157 70 Q 165 62 173 69'
+                  ? 'M 157 71 Q 165 62 173 70'
                   : isUrgent
-                    ? 'M 157 74 L 173 78'
-                    : 'M 157 73 Q 165 70 173 73'
+                    ? 'M 157 74 L 173 79'
+                    : 'M 157 74 Q 165 70 173 74'
               }
               fill="none"
-              stroke="#0f766e"
-              strokeWidth="2.4"
+              stroke="#0f172a"
+              strokeWidth="2.6"
               strokeLinecap="round"
             />
             <path
               d={
                 isQuestion
-                  ? 'M 187 69 Q 195 62 203 70'
+                  ? 'M 187 70 Q 195 62 203 71'
                   : isUrgent
-                    ? 'M 187 78 L 203 74'
-                    : 'M 187 73 Q 195 70 203 73'
+                    ? 'M 187 79 L 203 74'
+                    : 'M 187 74 Q 195 70 203 74'
               }
               fill="none"
-              stroke="#0f766e"
-              strokeWidth="2.4"
+              stroke="#0f172a"
+              strokeWidth="2.6"
               strokeLinecap="round"
             />
 
             {/* Eyes */}
-            <circle cx="165" cy="83" r="3.2" fill="#0f766e" />
-            <circle cx="195" cy="83" r="3.2" fill="#0f766e" />
+            <circle cx="165" cy="84" r="3.4" fill="#0f172a" />
+            <circle cx="195" cy="84" r="3.4" fill="#0f172a" />
+            <circle cx="166" cy="83" r="1" fill="#ffffff" />
+            <circle cx="196" cy="83" r="1" fill="#ffffff" />
 
-            {/* Mouth expression */}
+            {/* Mouth Expression */}
             <path
               d={
                 isWarm
-                  ? 'M 168 108 Q 180 119 192 108'
+                  ? 'M 167 108 Q 180 120 193 108'
                   : isUrgent
-                    ? 'M 171 112 Q 180 107 189 112'
+                    ? 'M 171 113 Q 180 107 189 113'
                     : isQuestion
                       ? 'M 172 110 Q 180 112 188 110'
-                      : 'M 170 109 Q 180 113 190 109'
+                      : 'M 169 109 Q 180 114 191 109'
               }
               fill="none"
-              stroke="#0f766e"
-              strokeWidth="2.4"
+              stroke="#0f172a"
+              strokeWidth="2.5"
               strokeLinecap="round"
             />
 
-            {/* Anchor marker dot */}
+            {/* Body Anchor Target Ring */}
             <circle
               cx={anchor.x}
               cy={anchor.y}
-              r="5"
+              r="7"
               fill="#f59e0b"
-              fillOpacity="0.28"
+              fillOpacity="0.22"
               stroke="#f59e0b"
-              strokeWidth="1.2"
+              strokeWidth="1.4"
             />
 
-            {/* Secondary Hand (for two-handed PSL signs) */}
+            {/* Secondary Hand */}
             {activePose.twoHanded && (
               <ArticulatedHandSVG
-                x={140 - offset.dx * 0.45}
-                y={Math.min(220, anchor.y + 18) - offset.dy * 0.3}
+                x={secondaryX}
+                y={secondaryY}
                 pose={{ ...activePose, motion: 'hold', palmOrientation: 'up' }}
                 rotation={-offset.rot * 0.4}
                 isSecondary
-                accent="#0f766e"
+                accent="#047857"
               />
             )}
 
             {/* Motion Arrow Cue */}
             <MotionArrowSVG x={anchor.x} y={anchor.y} motion={activePose.motion} />
 
-            {/* Primary Articulated Signing Hand */}
+            {/* Primary Signing Hand */}
             <ArticulatedHandSVG
               x={primaryX}
               y={primaryY}
               pose={activePose}
               rotation={offset.rot}
-              accent="#0d9488"
+              accent="#059669"
             />
           </svg>
         </div>
 
         {/* Right Breakdown Column */}
-        <div className="lg:col-span-5 p-5 border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--surface)] space-y-3">
+        <div className="lg:col-span-5 p-5 border-t lg:border-t-0 lg:border-s border-[var(--border)] bg-[var(--surface)] space-y-3">
           <div>
             <h3 className="text-lg font-bold text-[var(--text-primary)]" dir="auto">
               {sign.word}
             </h3>
             {(sign.urdu || sign.pashto) && (
-              <p className="text-sm font-semibold text-teal-700 dark:text-teal-300 mt-0.5" dir="rtl">
+              <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-300 mt-0.5" dir="rtl">
                 {sign.urdu} {sign.pashto && sign.pashto !== sign.urdu ? `· ${sign.pashto}` : ''}
               </p>
             )}
           </div>
 
           {activeStep && (
-            <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/20 text-xs space-y-1">
-              <div className="font-bold text-teal-800 dark:text-teal-300">
-                Step {activeStepIndex + 1} of {sign.steps?.length}: {activeStep.title}
+            <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs space-y-1">
+              <div className="font-bold text-emerald-800 dark:text-emerald-300">
+                {t('psl.stepOf', 'Step {current} of {total}', {
+                  current: activeStepIndex + 1,
+                  total: sign.steps?.length || 1,
+                })}
+                : {activeStep.title}
               </div>
               <p className="text-[var(--text-primary)]" dir="auto">
                 {activeStep.detail}
@@ -543,25 +620,33 @@ export const PSLSignStage: React.FC<PSLSignStageProps> = ({
           <div className="space-y-2 text-xs text-[var(--text-primary)]">
             {sign.handShape && (
               <p dir="auto">
-                <span className="font-semibold text-[var(--text-secondary)]">Handshape: </span>
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  {t('psl.handshapeLabel', 'Handshape')}:{' '}
+                </span>
                 {sign.handShape}
               </p>
             )}
             {sign.location && (
               <p dir="auto">
-                <span className="font-semibold text-[var(--text-secondary)]">Location: </span>
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  {t('psl.locationLabel', 'Location')}:{' '}
+                </span>
                 {sign.location}
               </p>
             )}
             {sign.movement && (
               <p dir="auto">
-                <span className="font-semibold text-[var(--text-secondary)]">Movement: </span>
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  {t('psl.movementLabel', 'Movement')}:{' '}
+                </span>
                 {sign.movement}
               </p>
             )}
             {sign.facialExpression && (
               <p dir="auto">
-                <span className="font-semibold text-[var(--text-secondary)]">Facial Cue: </span>
+                <span className="font-semibold text-[var(--text-secondary)]">
+                  {t('psl.facialCueLabel', 'Facial Cue')}:{' '}
+                </span>
                 {sign.facialExpression}
               </p>
             )}

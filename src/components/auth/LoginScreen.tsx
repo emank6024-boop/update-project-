@@ -17,21 +17,20 @@ import {
   Moon,
   GraduationCap,
   BookOpen,
-  Sparkles,
   RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { useTheme, ACCENT_PRESETS } from '../../context/ThemeContext';
+import { useTheme } from '../../context/ThemeContext';
 import { signInWithGooglePopup } from '../../lib/firebase';
 import { AnimatedBackground } from './AnimatedBackground';
-import { PakLingoLogo } from '../PakLingoLogo';
+import { PakLingoLogo, PakLingoMark } from '../PakLingoLogo';
 import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
 import { Bdi } from '../../utils/bidi';
 
 // Official multi-color Google G icon
-const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
-  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <path
       d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
       fill="#4285F4"
@@ -50,6 +49,52 @@ const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' })
     />
   </svg>
 );
+
+/**
+ * Translates Firebase & backend auth errors into concise, user-friendly messages
+ * without inflating the login card layout.
+ */
+function formatAuthErrorMessage(err: any, fallback: string): string {
+  const code = typeof err?.code === 'string' ? err.code : '';
+  const rawMessage = typeof err?.message === 'string' ? err.message : '';
+
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+      return 'Sign-in was cancelled before completion. Please try again.';
+    case 'auth/popup-blocked':
+      return 'Popup was blocked by your browser. Please allow popups or use Email / Demo Mode.';
+    case 'auth/unauthorized-domain':
+      return 'Google Sign-In is not authorized for this preview domain. Use Email or Demo Mode.';
+    case 'auth/configuration-not-found':
+    case 'auth/operation-not-allowed':
+      return 'Google Sign-In is not enabled in Firebase Console. Use Email or Demo Mode.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Please check your credentials.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in instead.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment before trying again.';
+    case 'auth/network-request-failed':
+      return 'Network error while connecting. Check your internet connection.';
+    default:
+      break;
+  }
+
+  if (rawMessage.includes('network-request-failed')) {
+    return 'Network error while connecting. Check your internet connection.';
+  }
+
+  const cleaned = rawMessage
+    .replace(/^Firebase:\s*Error\s*\([^)]+\)\.?\s*/i, '')
+    .replace(/^Firebase:\s*/i, '')
+    .trim();
+
+  return cleaned || fallback;
+}
 
 interface LoginScreenProps {
   onLoginSuccess: () => void;
@@ -82,7 +127,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     isRTL,
     t,
   } = useLanguage();
-  const { isDark, toggleTheme, accentId, setAccentPreset } = useTheme();
+  const { isDark, toggleTheme } = useTheme();
 
   const currentLanguage = propSelectedLanguage || ctxSelectedLanguage;
   const handleLanguageChange = (lang: any) => {
@@ -123,7 +168,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string | null>(null);
-  const [isVerifying, setIsVerifying] = useState(false);
+  const [, setIsVerifying] = useState(false);
 
   // Demo modal toggle
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
@@ -145,24 +190,24 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           .then((res) => {
             if (res.success) {
               setAuthSuccess(
-                res.message || 'Email verified successfully! You can now sign in.'
+                res.message || 'Email verified successfully. You can now sign in.'
               );
               setSpecialView(null);
               setAuthMode('email');
               setEmailTab('signin');
             } else {
-              setAuthError(res.message || 'Failed to verify email token.');
+              setAuthError(res.message || 'Failed to verify email link.');
             }
           })
           .catch((err) => {
-            setAuthError(err.message || 'Verification link expired or invalid.');
+            setAuthError(formatAuthErrorMessage(err, 'Verification link expired or invalid.'));
           })
           .finally(() => setIsVerifying(false));
       }
     }
   }, [verifyEmail]);
 
-  // Load remember me email if securely stored
+  // Load remembered email if stored
   useEffect(() => {
     try {
       const savedEmail = localStorage.getItem('paklingo_remembered_email');
@@ -201,32 +246,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
     } catch (err: any) {
       console.warn('Google Sign-In error:', err);
-      const code = err?.code || '';
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Google sign-in popup was closed before completion. Please try again.');
-      } else if (code === 'auth/popup-blocked') {
-        setAuthError(
-          'Google sign-in popup was blocked by your browser. Please allow popups for this site.'
-        );
-      } else if (code === 'auth/unauthorized-domain') {
-        setAuthError(
-          'This domain is not authorized in Firebase Google Authentication settings. Please continue with Email or Demo Mode.'
-        );
-      } else if (
-        code === 'auth/configuration-not-found' ||
-        code === 'auth/operation-not-allowed'
-      ) {
-        setAuthError(
-          'Google Authentication is not yet enabled in Firebase Console. Please continue with Email or Demo Mode.'
-        );
-      } else if (err?.message?.includes('network-request-failed')) {
-        setAuthError('Network error connecting to Google. Please check your internet connection.');
-      } else {
-        setAuthError(
-          err?.message ||
-            'Google Sign-In is currently unavailable. Please continue with Email or Demo Mode.'
-        );
-      }
+      setAuthError(
+        formatAuthErrorMessage(
+          err,
+          'Google Sign-In is currently unavailable. Please use Email or Demo Mode.'
+        )
+      );
     } finally {
       setActiveButton(null);
     }
@@ -245,7 +270,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       setIsDemoModalOpen(false);
       onLoginSuccess();
     } catch (err: any) {
-      setAuthError(err.message || 'Failed to start demo session.');
+      setAuthError(formatAuthErrorMessage(err, 'Failed to start demo session.'));
     } finally {
       setActiveButton(null);
     }
@@ -277,7 +302,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       onLoginSuccess();
     } catch (err: any) {
-      setAuthError(err.message || t('common.error', 'Invalid email or password.'));
+      setAuthError(
+        formatAuthErrorMessage(err, t('common.error', 'Invalid email or password.'))
+      );
     } finally {
       setActiveButton(null);
     }
@@ -320,14 +347,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         setPendingVerificationEmail(email);
         setSpecialView('verify-email-pending');
         setAuthSuccess(
-          'Account created! A verification link has been generated. Please verify to continue.'
+          'Account created! Please check your verification link to continue.'
         );
       } else {
-        setAuthSuccess('Account created successfully! Welcome to PakLingo AI.');
+        setAuthSuccess('Account created successfully. Welcome to PakLingo.');
         onLoginSuccess();
       }
     } catch (err: any) {
-      setAuthError(err.message || 'Registration failed. Email may already be registered.');
+      setAuthError(
+        formatAuthErrorMessage(err, 'Registration failed. Email may already be registered.')
+      );
     } finally {
       setActiveButton(null);
     }
@@ -351,10 +380,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     try {
       const res = await requestPasswordReset(forgotEmail.trim());
       setAuthSuccess(
-        res.message || t('auth.forgotPasswordDesc', 'Password reset link sent! Check your inbox to set a new password.')
+        res.message ||
+          t(
+            'auth.forgotPasswordDesc',
+            'Password reset link sent. Check your inbox to set a new password.'
+          )
       );
     } catch (err: any) {
-      setAuthError(err.message || t('common.error', 'Failed to send password reset link.'));
+      setAuthError(
+        formatAuthErrorMessage(err, t('common.error', 'Failed to send password reset link.'))
+      );
     } finally {
       setActiveButton(null);
     }
@@ -387,14 +422,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setActiveButton('reset');
     try {
       await resetPassword(resetToken, newPassword, confirmNewPassword);
-      setAuthSuccess('Password has been reset successfully! Please sign in with your new password.');
+      setAuthSuccess('Password updated successfully. Please sign in with your new password.');
       setSpecialView(null);
       setAuthMode('email');
       setEmailTab('signin');
       setPassword('');
       setConfirmPassword('');
     } catch (err: any) {
-      setAuthError(err.message || 'Password reset link is invalid or expired.');
+      setAuthError(
+        formatAuthErrorMessage(err, 'Password reset link is invalid or expired.')
+      );
     } finally {
       setActiveButton(null);
     }
@@ -409,97 +446,89 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
     try {
       await resendVerification(targetEmail);
-      setAuthSuccess('Verification email resent successfully! Please check your inbox.');
+      setAuthSuccess('Verification email resent. Please check your inbox.');
     } catch (err: any) {
-      setAuthError(err.message || 'Failed to resend verification email.');
+      setAuthError(formatAuthErrorMessage(err, 'Failed to resend verification email.'));
     }
   };
 
+  const welcomeHeading = t('auth.welcomeBack', 'Welcome Back').replace(/\s*👋\s*$/u, '');
+
+  const inputClassName =
+    'w-full h-10 ps-9 pe-3 rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-xs text-start text-[#0B1F3A] dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-hidden focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 transition-colors';
+
+  const primaryButtonClassName =
+    'w-full h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-medium text-sm flex items-center justify-center gap-2 transition-colors shadow-2xs cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed';
+
   return (
-    <div className="min-h-[100dvh] h-[100dvh] w-full flex flex-col justify-between overflow-hidden relative bg-[var(--background)] selection:bg-emerald-500 selection:text-white transition-colors duration-300">
-      {/* 1. ARTISTIC PAKISTAN BACKGROUND (Map on right side, floating language tags, waves, particles) */}
+    <div
+      dir={isRTL ? 'rtl' : 'ltr'}
+      className={`min-h-[100dvh] w-full flex flex-col justify-between overflow-x-hidden relative transition-colors duration-300 selection:bg-emerald-600 selection:text-white ${
+        isDark ? 'bg-[#080F1D] text-slate-100' : 'bg-[#F8FAFC] text-[#0B1F3A]'
+      }`}
+    >
+      {/* Clean Distraction-Free Corner Ambient Background */}
       <AnimatedBackground isDark={isDark} />
 
-      {/* 2. COMPACT PROFESSIONAL HEADER */}
-      <header className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 shrink-0 flex items-center justify-between relative z-20" dir={isRTL ? 'rtl' : 'ltr'}>
-        {/* Brand Logo & Name */}
-        <div className="flex items-center gap-2.5">
-          <PakLingoLogo
-            size="md"
-            showTagline={true}
-            taglineText={t('brand.tagline', "AI for Pakistan's Languages")}
-          />
+      {/* Minimal Top Bar */}
+      <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 shrink-0 flex items-center justify-between gap-4 relative z-20">
+        {/* Compact Brand Mark */}
+        <div className="flex items-center min-w-0 shrink-0">
+          <PakLingoLogo size="sm" showTagline={false} />
         </div>
 
-        {/* Right Header Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Working Multi-Language Selector */}
-          <div className="relative">
-            <div className="flex items-center gap-1.5 bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl px-2.5 py-1 shadow-2xs transition-colors">
-              <Globe2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-              <select
-                id="auth-lang-selector"
-                value={currentLanguage}
-                onChange={(e) => handleLanguageChange(e.target.value)}
-                className="bg-transparent text-xs font-medium text-[var(--text-primary)] focus:outline-hidden cursor-pointer pe-1"
-                aria-label={t('nav.selectLanguage', 'Select Interface Language')}
-              >
-                {SUPPORTED_LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {getLocalizedLanguageDisplay(lang.code, currentLanguage)}
-                  </option>
-                ))}
-              </select>
-            </div>
+        {/* Top-Right Controls: Compact Language Selector + Theme Toggle + Optional Close */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 h-8 bg-white dark:bg-[#0F1D33] hover:bg-slate-50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 shadow-2xs transition-colors">
+            <Globe2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+            <select
+              id="auth-lang-selector"
+              value={currentLanguage}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="bg-transparent text-xs font-medium text-[#0B1F3A] dark:text-slate-100 focus:outline-hidden cursor-pointer pe-1 max-w-[130px] truncate"
+              aria-label={t('nav.selectLanguage', 'Select Interface Language')}
+            >
+              {SUPPORTED_LANGUAGES.map((lang) => (
+                <option
+                  key={lang.code}
+                  value={lang.code}
+                  className="bg-white dark:bg-[#0F1D33] text-[#0B1F3A] dark:text-slate-100"
+                >
+                  {getLocalizedLanguageDisplay(lang.code, currentLanguage)}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Quick Accent Color Swatches */}
-          <div
-            role="group"
-            aria-label={t('navbar.themePresets', 'Select Accent Color')}
-            className="hidden md:flex items-center gap-1 bg-[var(--surface)] border border-[var(--border)] rounded-xl px-2 py-1 shadow-2xs"
-          >
-            {ACCENT_PRESETS.slice(0, 6).map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => setAccentPreset(preset.id)}
-                title={preset.name}
-                aria-label={preset.name}
-                aria-pressed={accentId === preset.id}
-                className={`theme-swatch keep-white w-4 h-4 rounded-full border transition-transform cursor-pointer ${
-                  accentId === preset.id
-                    ? 'scale-115 ring-2 ring-[var(--focus-ring)] border-white'
-                    : 'border-black/20 hover:scale-110'
-                }`}
-                style={{ backgroundColor: preset.hex }}
-              />
-            ))}
-          </div>
-
-          {/* Functional Dark/Light Mode Toggle */}
           <button
             type="button"
             id="theme-toggle-header-btn"
             onClick={toggleTheme}
-            className="flex items-center justify-center w-8 h-8 rounded-xl bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--text-primary)] shadow-2xs transition-colors cursor-pointer active:scale-95"
-            title={isDark ? t('topbar.lightModeTooltip', 'Switch to Light Mode') : t('topbar.darkModeTooltip', 'Switch to Dark Mode')}
-            aria-label={isDark ? t('topbar.lightModeTooltip', 'Switch to Light Mode') : t('topbar.darkModeTooltip', 'Switch to Dark Mode')}
+            className="flex items-center justify-center w-8 h-8 rounded-lg bg-white dark:bg-[#0F1D33] hover:bg-slate-50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 text-[#0B1F3A] dark:text-slate-100 shadow-2xs transition-colors cursor-pointer"
+            title={
+              isDark
+                ? t('topbar.lightModeTooltip', 'Switch to Light Mode')
+                : t('topbar.darkModeTooltip', 'Switch to Dark Mode')
+            }
+            aria-label={
+              isDark
+                ? t('topbar.lightModeTooltip', 'Switch to Light Mode')
+                : t('topbar.darkModeTooltip', 'Switch to Dark Mode')
+            }
           >
             {isDark ? (
-              <Sun className="w-4 h-4 text-amber-400" />
+              <Sun className="w-3.5 h-3.5 text-amber-400" />
             ) : (
-              <Moon className="w-4 h-4 text-emerald-700" />
+              <Moon className="w-3.5 h-3.5 text-[#0B1F3A]" />
             )}
           </button>
 
-          {/* Optional Close Button if opened as modal */}
           {onClose && (
             <button
               type="button"
               id="login-close-btn"
               onClick={onClose}
-              className="flex items-center gap-1 bg-[var(--surface)] hover:bg-[var(--surface-secondary)] border border-[var(--border)] rounded-xl px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] shadow-2xs transition-colors cursor-pointer active:scale-95"
+              className="flex items-center gap-1 h-8 bg-white dark:bg-[#0F1D33] hover:bg-slate-50 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 text-xs text-slate-600 dark:text-slate-300 hover:text-[#0B1F3A] dark:hover:text-white shadow-2xs transition-colors cursor-pointer"
               title={t('auth.closeDialog', 'Close and continue to app')}
               aria-label={t('auth.closeDialog', 'Close login dialog')}
             >
@@ -510,112 +539,108 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </div>
       </header>
 
-      {/* 3. CENTERED AUTHENTICATION WORKSPACE (Zero Desktop Scroll, Perfectly Centered) */}
-      <main className="flex-1 w-full max-w-lg mx-auto px-4 sm:px-6 flex items-center justify-center relative z-20 min-h-0 overflow-y-auto sm:overflow-y-hidden py-2 sm:py-4">
-        {/* PREMIUM AUTHENTICATION CARD */}
+      {/* Centered Compact Login Card */}
+      <main className="flex-1 w-full flex items-center justify-center px-4 sm:px-6 py-4 relative z-20 min-h-0">
         <section
           aria-label={t('app.authDialogLabel', 'Account Authentication')}
-          className="w-full max-w-[420px] mx-auto my-auto"
+          className="w-full max-w-[440px] mx-auto"
         >
-          <div
-            className={`w-full rounded-2xl sm:rounded-3xl shadow-2xl border p-5 sm:p-6 relative overflow-hidden transition-all duration-300 ${
-              isDark
-                ? 'bg-[#101726]/95 border-emerald-500/20 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-2xl'
-                : 'bg-white/95 border-emerald-200/60 shadow-[0_20px_50px_rgba(16,185,129,0.12)] backdrop-blur-2xl'
-            }`}
-            dir={isRTL ? 'rtl' : 'ltr'}
-          >
-            {/* Top Emblem & Welcome */}
-            <div className="flex flex-col items-center text-center mb-3.5">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-600 via-emerald-500 to-teal-400 text-white flex items-center justify-center shadow-lg shadow-emerald-500/30 mb-2 border border-emerald-400/40">
-                <svg
-                  viewBox="0 0 24 24"
-                  className="w-5 h-5 fill-current"
-                  xmlns="http://www.w3.org/2000/svg"
-                >
-                  <path d="M14.5 4.5a8 8 0 1 0 0 15 8.5 8.5 0 1 1 0-15z" />
-                  <polygon points="17,7 18,9 20.2,9 18.5,10.5 19.1,12.7 17,11.3 14.9,12.7 15.5,10.5 13.8,9 16,9" />
-                </svg>
-              </div>
+          <div className="w-full rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0F1D33] shadow-[0_12px_36px_-12px_rgba(15,23,42,0.08)] dark:shadow-[0_18px_44px_-12px_rgba(0,0,0,0.5)] p-6 sm:p-7 transition-colors duration-200">
+            {/* Compact Brand Header Inside Card */}
+            <div className="flex flex-col items-center text-center mb-5">
+              <PakLingoMark size="md" className="mb-3" />
 
-              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[var(--text-primary)]">
-                {t('auth.welcomeBack', 'Welcome to PakLingo AI')}
+              <h1 className="text-xl font-bold tracking-tight text-[#0B1F3A] dark:text-white">
+                {welcomeHeading}
               </h1>
-              <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5">
+              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400 mt-1">
                 {t('brand.tagline', "AI for Pakistan's Languages")}
               </p>
-              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 max-w-xs">
-                {specialView === 'forgot-password'
-                  ? t('auth.forgotPasswordDesc', 'Enter your email to receive password reset instructions')
-                  : specialView === 'reset-password'
-                  ? t('auth.resetPasswordDesc', 'Choose a new secure password for your account')
-                  : specialView === 'verify-email-pending'
-                  ? t('auth.verifyEmailDesc', 'Confirm your email address to activate your account')
-                  : authMode === 'email' && emailTab === 'signup'
-                  ? t('auth.joinSubtitle', 'Create an account with email and password')
-                  : authMode === 'email'
-                  ? t('auth.welcomeSubtitle', 'Sign in with your email and password')
-                  : t('auth.selectMethod', 'Select an authentication method to continue')}
-              </p>
+
+              {(authMode === 'email' || specialView) && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
+                  {specialView === 'forgot-password'
+                    ? t('auth.forgotPasswordDesc', 'Enter your email to receive password reset instructions')
+                    : specialView === 'reset-password'
+                    ? t('auth.resetPasswordDesc', 'Choose a new secure password for your account')
+                    : specialView === 'verify-email-pending'
+                    ? t('auth.verifyEmailDesc', 'Confirm your email address to activate your account')
+                    : emailTab === 'signup'
+                    ? t('auth.joinSubtitle', 'Create an account with email and password')
+                    : t('auth.welcomeSubtitle', 'Sign in with your email and password')}
+                </p>
+              )}
             </div>
 
-            {/* Error Message Notification */}
+            {/* Compact Fixed-Height Error Message */}
             {authError && (
               <div
                 id="auth-error-banner"
-                className="mb-3 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2 text-start animate-in fade-in"
+                role="alert"
+                className="mb-4 px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2 text-start"
               >
-                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <span className="font-medium leading-tight text-[11px] break-words">
-                    {authError}
-                  </span>
+                <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0 max-h-14 overflow-y-auto leading-snug break-words">
+                  {authError}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setAuthError(null)}
+                  className="text-rose-500 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-200 shrink-0 p-0.5 cursor-pointer"
+                  aria-label={t('common.close', 'Dismiss')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
 
-            {/* Success Notification */}
+            {/* Compact Success Message */}
             {authSuccess && (
               <div
                 id="auth-success-banner"
-                className="keep-emerald status-success mb-3 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2 text-start animate-in fade-in"
+                role="status"
+                className="keep-emerald status-success mb-4 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2 text-start"
               >
-                <CheckCircle2 className="keep-emerald w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
-                <span className="font-medium leading-tight text-[11px] flex-1">{authSuccess}</span>
+                <CheckCircle2 className="keep-emerald w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <span className="flex-1 min-w-0 max-h-14 overflow-y-auto leading-snug break-words">
+                  {authSuccess}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAuthSuccess(null)}
+                  className="text-emerald-600 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-200 shrink-0 p-0.5 cursor-pointer"
+                  aria-label={t('common.close', 'Dismiss')}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
 
-            {/* ======================================================== */}
-            {/* VIEW A: LARGE PROMINENT LOGIN OPTIONS                    */}
-            {/* ======================================================== */}
+            {/* VIEW A: PRIMARY AUTHENTICATION OPTIONS */}
             {authMode === 'options' && !specialView && (
               <div className="space-y-2.5 text-start">
-                {/* 1. Continue with Google */}
+                {/* Google Sign-In Button */}
                 <button
                   type="button"
                   id="google-signin-btn"
                   onClick={handleGoogleSignIn}
                   disabled={isLoading}
-                  className={`w-full h-11 px-4 rounded-xl border font-semibold text-xs transition-all flex items-center justify-center gap-3 cursor-pointer shadow-xs active:scale-[0.99] ${
-                    isDark
-                      ? 'bg-[#161f33] hover:bg-[#1b263e] border-slate-700/80 text-white hover:border-emerald-500/50'
-                      : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-900 hover:border-emerald-600/60'
-                  }`}
+                  className="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/90 hover:bg-slate-50 dark:hover:bg-slate-800 text-[#0B1F3A] dark:text-slate-100 font-medium text-sm transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-2xs disabled:opacity-70 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   {activeButton === 'google' ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
+                      <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400 shrink-0" />
                       <span>{t('auth.loggingIn', 'Connecting with Google...')}</span>
                     </>
                   ) : (
                     <>
-                      <GoogleIcon className="w-4 h-4" />
+                      <GoogleIcon className="w-4 h-4 shrink-0" />
                       <span>{t('auth.continueGoogle', 'Continue with Google')}</span>
                     </>
                   )}
                 </button>
 
-                {/* 2. Continue with Email */}
+                {/* Email Sign-In Primary Emerald Button */}
                 <button
                   type="button"
                   id="email-signin-option-btn"
@@ -625,24 +650,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     setAuthMode('email');
                     setEmailTab('signin');
                   }}
-                  className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 active:scale-[0.99] text-white transition-all flex items-center justify-center gap-2.5 text-xs font-semibold shadow-md shadow-emerald-600/25 cursor-pointer border border-emerald-400/30"
+                  className="w-full h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-medium text-sm transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-2xs whitespace-nowrap"
                 >
                   <Mail className="w-4 h-4 shrink-0" />
                   <span>{t('auth.continueEmail', 'Continue with Email')}</span>
-                  <ArrowRight className="w-3.5 h-3.5 ms-auto opacity-90 rtl:rotate-180 shrink-0" />
                 </button>
 
-                {/* Built-in Demo Testing Access INSIDE the card (Zero clipping) */}
-                <div className="pt-2 pb-1 border-t border-[var(--border)] mt-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] mb-2">
+                {/* Subtle Divider + Create Account & Demo Mode Links */}
+                <div className="pt-3 mt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <button
                       type="button"
                       id="open-demo-dialog-btn"
                       onClick={() => setIsDemoModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 hover:underline font-semibold cursor-pointer"
+                      className="text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:underline font-medium cursor-pointer"
                     >
-                      <Sparkles className="w-3 h-3 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                      <span>{t('auth.demoMode', 'Try Demo (Student / Faculty)')}</span>
+                      {t('auth.demoMode', 'Demo Mode')}
                     </button>
 
                     <button
@@ -653,37 +676,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         setAuthMode('email');
                         setEmailTab('signup');
                       }}
-                      className="hover:text-[var(--text-primary)] hover:underline cursor-pointer font-medium text-[var(--text-secondary)]"
+                      className="text-slate-600 dark:text-slate-300 hover:text-[#0B1F3A] dark:hover:text-white cursor-pointer"
                     >
-                      {t('auth.dontHaveAccount', "Don't have an account?")}{' '}
-                      <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{t('auth.signUp', 'Sign up')}</span>
+                      <span>{t('auth.dontHaveAccount', "Don't have an account?")} </span>
+                      <span className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline">
+                        {t('auth.signUp', 'Create account')}
+                      </span>
                     </button>
                   </div>
 
-                  {/* Quick One-Click Demo Student Pill Inside Card */}
-                  <div className="pt-0.5">
-                    <button
-                      type="button"
-                      id="demo-student-card-btn"
-                      onClick={handleDemoLogin}
-                      disabled={isLoading}
-                      className="w-full py-1.5 px-3 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-[11px] font-semibold text-[var(--text-primary)] hover:border-emerald-600/50 transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                      <span>{t('auth.demoStudent', 'Try Student Demo')}</span>
-                    </button>
-                  </div>
+                  {/* Demo Student Button — Consistent Height & Typography */}
+                  <button
+                    type="button"
+                    id="demo-student-card-btn"
+                    onClick={handleDemoLogin}
+                    disabled={isLoading}
+                    className="w-full h-11 px-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium text-[#0B1F3A] dark:text-slate-100 transition-colors cursor-pointer flex items-center justify-center gap-2.5 disabled:opacity-70 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {activeButton === 'demo' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <span>{t('common.loading', 'Starting demo...')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookOpen className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <span>{t('auth.demoStudent', 'Demo Student')}</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             )}
 
-            {/* ======================================================== */}
-            {/* VIEW B: EMAIL LOGIN & REGISTRATION FORMS                 */}
-            {/* ======================================================== */}
+            {/* VIEW B: EMAIL LOGIN & REGISTRATION FORMS */}
             {authMode === 'email' && !specialView && (
-              <div className="space-y-3">
-                {/* Back Link & View Switcher */}
-                <div className="flex items-center justify-between">
+              <div className="space-y-3.5">
+                {/* Back Link & Segmented Tab Switcher */}
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -691,14 +721,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       setAuthSuccess(null);
                       setAuthMode('options');
                     }}
-                    className="flex items-center gap-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 hover:text-[#0B1F3A] dark:hover:text-white transition-colors cursor-pointer"
                   >
-                    <ArrowLeft className="w-3 h-3 rtl:rotate-180" />
-                    <span>{t('auth.backToLogin', 'Back to all options')}</span>
+                    <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                    <span>{t('auth.backToLogin', 'Back')}</span>
                   </button>
 
-                  {/* Tab Selector */}
-                  <div className="flex p-0.5 bg-[var(--surface-secondary)] rounded-lg border border-[var(--border)]">
+                  <div className="flex p-0.5 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/80 dark:border-slate-700">
                     <button
                       type="button"
                       id="tab-signin-btn"
@@ -707,10 +736,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         setAuthSuccess(null);
                         setEmailTab('signin');
                       }}
-                      className={`px-3 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer ${
+                      className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                         emailTab === 'signin'
-                          ? 'bg-emerald-700 text-white shadow-xs'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          ? 'bg-white dark:bg-[#0F1D33] text-[#0B1F3A] dark:text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#0B1F3A] dark:hover:text-white'
                       }`}
                     >
                       {t('auth.signIn', 'Sign In')}
@@ -723,10 +752,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         setAuthSuccess(null);
                         setEmailTab('signup');
                       }}
-                      className={`px-3 py-1 text-[11px] font-bold rounded-md transition-all cursor-pointer ${
+                      className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                         emailTab === 'signup'
-                          ? 'bg-emerald-700 text-white shadow-xs'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          ? 'bg-white dark:bg-[#0F1D33] text-[#0B1F3A] dark:text-white shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#0B1F3A] dark:hover:text-white'
                       }`}
                     >
                       {t('auth.signUp', 'Create Account')}
@@ -734,19 +763,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   </div>
                 </div>
 
-                {/* TAB 1: SIGN IN FORM */}
+                {/* SIGN IN FORM */}
                 {emailTab === 'signin' && (
-                  <form onSubmit={handleEmailSignIn} className="space-y-2.5 text-start">
-                    {/* Email Input */}
-                    <div className="space-y-0.5">
+                  <form onSubmit={handleEmailSignIn} className="space-y-3 text-start">
+                    <div className="space-y-1">
                       <label
                         htmlFor="email-input"
-                        className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                        className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                       >
                         {t('auth.emailAddress', 'Email Address')}
                       </label>
                       <div className="relative">
-                        <Mail className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Mail className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="email"
                           id="email-input"
@@ -755,17 +783,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder={t('auth.emailPlaceholder', 'you@example.com')}
-                          className="w-full ps-9 pe-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                          className={inputClassName}
                         />
                       </div>
                     </div>
 
-                    {/* Password Input */}
-                    <div className="space-y-0.5">
-                      <div className="flex items-center justify-between">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
                         <label
                           htmlFor="password-input"
-                          className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                          className="text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                         >
                           {t('auth.password', 'Password')}
                         </label>
@@ -778,13 +805,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                             setForgotEmail(email);
                             setSpecialView('forgot-password');
                           }}
-                          className="text-[11px] text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer font-medium"
+                          className="text-xs text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer font-medium"
                         >
-                          {t('auth.forgotPassword', 'Forgot Password?')}
+                          {t('auth.forgotPassword', 'Forgot password?')}
                         </button>
                       </div>
                       <div className="relative">
-                        <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Lock className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type={showPassword ? 'text' : 'password'}
                           id="password-input"
@@ -793,59 +820,56 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full ps-9 pe-9 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                          className={`${inputClassName} pe-9`}
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword(!showPassword)}
-                          className="absolute end-3 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
-                          aria-label={t('auth.password', 'Password')}
+                          className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                          aria-label={t('auth.password', 'Toggle password visibility')}
                         >
                           {showPassword ? (
-                            <EyeOff className="w-3.5 h-3.5" />
+                            <EyeOff className="w-4 h-4" />
                           ) : (
-                            <Eye className="w-3.5 h-3.5" />
+                            <Eye className="w-4 h-4" />
                           )}
                         </button>
                       </div>
                     </div>
 
-                    {/* Remember Me Checkbox */}
                     <div className="flex items-center justify-between pt-0.5">
-                      <label className="flex items-center gap-2 cursor-pointer select-none text-[11px] text-[var(--text-secondary)]">
+                      <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-600 dark:text-slate-400">
                         <input
                           type="checkbox"
                           id="remember-me-checkbox"
                           checked={rememberMe}
                           onChange={(e) => setRememberMe(e.target.checked)}
-                          className="w-3.5 h-3.5 rounded-sm border-[var(--border)] text-emerald-600 focus:ring-emerald-500"
+                          className="w-3.5 h-3.5 rounded-sm border-slate-300 text-emerald-600 focus:ring-emerald-500"
                         />
                         <span>{t('auth.rememberMe', 'Remember my email')}</span>
                       </label>
                     </div>
 
-                    {/* Submit Button */}
                     <button
                       type="submit"
                       id="email-auth-submit-btn"
                       disabled={isLoading}
-                      className="w-full h-10 mt-0.5 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 active:scale-[0.99] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-600/25 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed border border-emerald-400/30"
+                      className={primaryButtonClassName}
                     >
                       {activeButton === 'email' ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>{t('auth.loggingIn', 'Verifying credentials...')}</span>
+                          <span>{t('auth.loggingIn', 'Signing in...')}</span>
                         </>
                       ) : (
                         <>
-                          <span>{t('auth.signIn', 'Sign In to PakLingo AI')}</span>
-                          <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                          <span>{t('auth.signIn', 'Sign In')}</span>
+                          <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                         </>
                       )}
                     </button>
 
-                    {/* Bottom link: Not a member? Create account */}
-                    <div className="pt-1.5 text-center text-[11px] text-[var(--text-secondary)]">
+                    <div className="pt-1 text-center text-xs text-slate-600 dark:text-slate-400">
                       <span>{t('auth.dontHaveAccount', "Don't have an account?")} </span>
                       <button
                         type="button"
@@ -862,19 +886,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   </form>
                 )}
 
-                {/* TAB 2: CREATE ACCOUNT FORM */}
+                {/* CREATE ACCOUNT FORM */}
                 {emailTab === 'signup' && (
-                  <form onSubmit={handleEmailSignUp} className="space-y-2 text-start">
-                    {/* Full Name & Email */}
-                    <div className="space-y-0.5">
+                  <form onSubmit={handleEmailSignUp} className="space-y-2.5 text-start">
+                    <div className="space-y-1">
                       <label
                         htmlFor="signup-name-input"
-                        className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                        className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                       >
                         {t('auth.fullName', 'Full Name')}
                       </label>
                       <div className="relative">
-                        <User className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <User className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
                           id="signup-name-input"
@@ -882,20 +905,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           placeholder={t('auth.fullNamePlaceholder', 'Enter your full name')}
-                          className="w-full ps-9 pe-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                          className={inputClassName}
                         />
                       </div>
                     </div>
 
-                    <div className="space-y-0.5">
+                    <div className="space-y-1">
                       <label
                         htmlFor="signup-email-input"
-                        className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                        className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                       >
                         {t('auth.emailAddress', 'Email Address')}
                       </label>
                       <div className="relative">
-                        <Mail className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Mail className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="email"
                           id="signup-email-input"
@@ -904,22 +927,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder={t('auth.emailPlaceholder', 'you@example.com')}
-                          className="w-full ps-9 pe-3 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                          className={inputClassName}
                         />
                       </div>
                     </div>
 
-                    {/* Password & Confirm side-by-side */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-0.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
                         <label
                           htmlFor="signup-password-input"
-                          className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                          className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                         >
                           {t('auth.password', 'Password')}
                         </label>
                         <div className="relative">
-                          <Lock className="w-3 h-3 text-[var(--text-secondary)] absolute start-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <Lock className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
                             type={showPassword ? 'text' : 'password'}
                             id="signup-password-input"
@@ -928,32 +950,32 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder={t('auth.minCharsHint', 'Min 6 chars')}
-                            className="w-full ps-7 pe-6 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                            className="w-full h-10 ps-8 pe-8 rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-xs text-start text-[#0B1F3A] dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-hidden focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 transition-colors"
                           />
                           <button
                             type="button"
                             onClick={() => setShowPassword(!showPassword)}
-                            className="absolute end-1.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                            aria-label={t('auth.password', 'Password')}
+                            className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                            aria-label={t('auth.password', 'Toggle password visibility')}
                           >
                             {showPassword ? (
-                              <EyeOff className="w-3 h-3" />
+                              <EyeOff className="w-3.5 h-3.5" />
                             ) : (
-                              <Eye className="w-3 h-3" />
+                              <Eye className="w-3.5 h-3.5" />
                             )}
                           </button>
                         </div>
                       </div>
 
-                      <div className="space-y-0.5">
+                      <div className="space-y-1">
                         <label
                           htmlFor="signup-confirm-password-input"
-                          className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                          className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                         >
                           {t('auth.confirmPassword', 'Confirm')}
                         </label>
                         <div className="relative">
-                          <Lock className="w-3 h-3 text-[var(--text-secondary)] absolute start-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <Lock className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                           <input
                             type={showConfirmPassword ? 'text' : 'password'}
                             id="signup-confirm-password-input"
@@ -962,46 +984,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                             value={confirmPassword}
                             onChange={(e) => setConfirmPassword(e.target.value)}
                             placeholder={t('auth.repeatPasswordPlaceholder', 'Repeat')}
-                            className="w-full ps-7 pe-6 py-1.5 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                            className="w-full h-10 ps-8 pe-8 rounded-xl bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 text-xs text-start text-[#0B1F3A] dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-hidden focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/15 transition-colors"
                           />
                           <button
                             type="button"
                             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                            className="absolute end-1.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                            aria-label={t('auth.confirmPassword', 'Confirm')}
+                            className="absolute end-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                            aria-label={t('auth.confirmPassword', 'Toggle confirm password visibility')}
                           >
                             {showConfirmPassword ? (
-                              <EyeOff className="w-3 h-3" />
+                              <EyeOff className="w-3.5 h-3.5" />
                             ) : (
-                              <Eye className="w-3 h-3" />
+                              <Eye className="w-3.5 h-3.5" />
                             )}
                           </button>
                         </div>
                       </div>
                     </div>
 
-                    {/* Submit Button */}
                     <button
                       type="submit"
                       id="signup-submit-btn"
                       disabled={isLoading}
-                      className="w-full h-10 mt-1 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 active:scale-[0.99] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-600/25 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed border border-emerald-400/30"
+                      className={`${primaryButtonClassName} mt-1`}
                     >
                       {activeButton === 'email' ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>{t('auth.signingUp', 'Creating account securely...')}</span>
+                          <span>{t('auth.signingUp', 'Creating account...')}</span>
                         </>
                       ) : (
                         <>
-                          <span>{t('auth.signUp', 'Create Account & Continue')}</span>
-                          <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                          <span>{t('auth.signUp', 'Create Account')}</span>
+                          <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                         </>
                       )}
                     </button>
 
-                    {/* Already have an account link */}
-                    <div className="pt-1.5 text-center text-[11px] text-[var(--text-secondary)]">
+                    <div className="pt-1 text-center text-xs text-slate-600 dark:text-slate-400">
                       <span>{t('auth.alreadyHaveAccount', 'Already a member?')} </span>
                       <button
                         type="button"
@@ -1020,13 +1040,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             )}
 
-            {/* ======================================================== */}
-            {/* VIEW C: FORGOT PASSWORD                                  */}
-            {/* ======================================================== */}
+            {/* VIEW C: FORGOT PASSWORD */}
             {specialView === 'forgot-password' && (
-              <form onSubmit={handleForgotPasswordSubmit} className="space-y-2.5 text-start">
-                <div className="flex items-center justify-between pb-0.5">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              <form onSubmit={handleForgotPasswordSubmit} className="space-y-3 text-start">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0B1F3A] dark:text-slate-100">
                     {t('auth.resetPassword', 'Reset Password')}
                   </span>
                   <button
@@ -1038,22 +1056,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       setAuthMode('email');
                       setEmailTab('signin');
                     }}
-                    className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs text-slate-600 dark:text-slate-400 hover:text-[#0B1F3A] dark:hover:text-white transition-colors cursor-pointer"
                   >
-                    <ArrowLeft className="w-3 h-3 rtl:rotate-180" />
+                    <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
                     <span>{t('auth.backToLogin', 'Back to Sign In')}</span>
                   </button>
                 </div>
 
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   <label
                     htmlFor="forgot-email-input"
-                    className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                    className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                   >
                     {t('auth.emailAddress', 'Registered Email Address')}
                   </label>
                   <div className="relative">
-                    <Mail className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Mail className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="email"
                       id="forgot-email-input"
@@ -1062,7 +1080,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
                       placeholder={t('auth.emailPlaceholder', 'you@example.com')}
-                      className="w-full ps-9 pe-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                      className={inputClassName}
                     />
                   </div>
                 </div>
@@ -1071,7 +1089,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   type="submit"
                   id="forgot-password-submit-btn"
                   disabled={isLoading}
-                  className="w-full h-10 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 active:scale-[0.99] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-600/25 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed border border-emerald-400/30"
+                  className={primaryButtonClassName}
                 >
                   {activeButton === 'reset' ? (
                     <>
@@ -1081,20 +1099,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   ) : (
                     <>
                       <span>{t('auth.sendResetLink', 'Send Password Reset Link')}</span>
-                      <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                      <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                     </>
                   )}
                 </button>
               </form>
             )}
 
-            {/* ======================================================== */}
-            {/* VIEW D: RESET PASSWORD (With Token)                     */}
-            {/* ======================================================== */}
+            {/* VIEW D: RESET PASSWORD (With Token) */}
             {specialView === 'reset-password' && (
-              <form onSubmit={handleResetPasswordSubmit} className="space-y-2 text-start">
-                <div className="flex items-center justify-between pb-0.5">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              <form onSubmit={handleResetPasswordSubmit} className="space-y-3 text-start">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#0B1F3A] dark:text-slate-100">
                     {t('auth.resetPassword', 'New Password')}
                   </span>
                   <button
@@ -1105,21 +1121,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       setSpecialView(null);
                       setAuthMode('options');
                     }}
-                    className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                    className="text-xs text-slate-600 dark:text-slate-400 hover:text-[#0B1F3A] dark:hover:text-white transition-colors cursor-pointer"
                   >
                     {t('common.cancel', 'Cancel')}
                   </button>
                 </div>
 
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   <label
                     htmlFor="reset-new-password-input"
-                    className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                    className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                   >
                     {t('auth.newPasswordLabel', 'Enter New Password')}
                   </label>
                   <div className="relative">
-                    <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Lock className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="password"
                       id="reset-new-password-input"
@@ -1128,20 +1144,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder={t('auth.minCharsHint', 'Min 6 chars')}
-                      className="w-full ps-9 pe-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                      className={inputClassName}
                     />
                   </div>
                 </div>
 
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   <label
                     htmlFor="reset-confirm-password-input"
-                    className="text-[11px] font-semibold text-[var(--text-secondary)]"
+                    className="block text-xs font-medium text-[#0B1F3A] dark:text-slate-200"
                   >
                     {t('auth.confirmPassword', 'Confirm New Password')}
                   </label>
                   <div className="relative">
-                    <Lock className="w-3.5 h-3.5 text-[var(--text-secondary)] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Lock className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="password"
                       id="reset-confirm-password-input"
@@ -1150,7 +1166,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       value={confirmNewPassword}
                       onChange={(e) => setConfirmNewPassword(e.target.value)}
                       placeholder={t('auth.repeatPasswordPlaceholder', 'Repeat password')}
-                      className="w-full ps-9 pe-3 py-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-xs text-start text-[var(--text-primary)] placeholder-[var(--input-placeholder)] focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-colors"
+                      className={inputClassName}
                     />
                   </div>
                 </div>
@@ -1159,7 +1175,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   type="submit"
                   id="reset-password-submit-btn"
                   disabled={isLoading}
-                  className="w-full h-10 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 active:scale-[0.99] text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all shadow-md shadow-emerald-600/25 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed border border-emerald-400/30"
+                  className={primaryButtonClassName}
                 >
                   {activeButton === 'reset' ? (
                     <>
@@ -1169,48 +1185,43 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   ) : (
                     <>
                       <span>{t('auth.signIn', 'Save & Sign In')}</span>
-                      <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                      <ArrowRight className="w-4 h-4 rtl:rotate-180" />
                     </>
                   )}
                 </button>
               </form>
             )}
 
-            {/* ======================================================== */}
-            {/* VIEW E: EMAIL VERIFICATION PENDING                       */}
-            {/* ======================================================== */}
+            {/* VIEW E: EMAIL VERIFICATION PENDING */}
             {specialView === 'verify-email-pending' && (
-              <div className="space-y-2.5 text-start">
-                <div className="p-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-center space-y-1.5">
-                  <div className="w-9 h-9 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto">
-                    <Mail className="w-4.5 h-4.5 text-emerald-700 dark:text-emerald-400" />
+              <div className="space-y-3 text-start">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-center space-y-2">
+                  <div className="w-9 h-9 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto">
+                    <Mail className="w-4 h-4" />
                   </div>
-                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                  <h3 className="text-sm font-semibold text-[#0B1F3A] dark:text-white">
                     {t('auth.verificationPendingTitle', 'Verify Your Email Address')}
                   </h3>
-                  <p className="text-[11px] text-[var(--text-secondary)] leading-tight">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                     {t('auth.verificationPendingDesc', 'Please verify your email address to unlock full account security features.')}{' '}
-                    <Bdi dir="ltr" className="text-[var(--text-primary)] font-semibold">
+                    <Bdi dir="ltr" className="text-[#0B1F3A] dark:text-slate-100 font-medium">
                       {pendingVerificationEmail || email || ''}
                     </Bdi>
                   </p>
-
-                  <div className="flex items-center justify-center gap-2 pt-1 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={handleResendVerification}
-                      className="text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer font-medium"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>{t('auth.resendVerifyBtn', 'Resend verification email')}</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResendVerification}
+                    className="inline-flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer font-medium pt-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>{t('auth.resendVerifyBtn', 'Resend verification email')}</span>
+                  </button>
                 </div>
 
                 <button
                   type="button"
                   onClick={onLoginSuccess}
-                  className="w-full py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-secondary)] text-xs font-semibold text-[var(--text-primary)] text-center cursor-pointer transition-colors"
+                  className="w-full h-11 px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-sm font-medium text-[#0B1F3A] dark:text-slate-100 text-center cursor-pointer transition-colors"
                 >
                   {t('auth.guestContinue', 'Continue')}
                 </button>
@@ -1218,115 +1229,97 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             )}
 
             {/* Security Indicator */}
-            <div className="pt-2 flex items-center justify-center text-[10px] text-[var(--text-secondary)]">
-              <div className="flex items-center gap-1.5">
-                <ShieldCheck className="w-3 h-3 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                <span>{t('auth.securityBadge', 'Protected by encrypted authentication')}</span>
-              </div>
+            <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span>{t('auth.securityBadge', 'Protected by encrypted authentication')}</span>
             </div>
           </div>
         </section>
       </main>
 
-      {/* 4. FOOTER BAR (Neat, compact, aligned at bottom) */}
-      <footer className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-8 sm:h-9 shrink-0 flex items-center justify-between text-[var(--text-secondary)] text-[11px] relative z-20" dir={isRTL ? 'rtl' : 'ltr'}>
-        <p className="truncate">© 2026 {t('brand.name', 'PakLingo AI')} • {t('brand.tagline', "AI for Pakistan's Languages")}</p>
-        <div className="hidden sm:flex items-center gap-2">
-          <span>{SUPPORTED_LANGUAGES.slice(0, 7).map((l) => l.nativeName).join(' • ')}</span>
-        </div>
+      {/* Quiet Minimal Footer */}
+      <footer className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-10 shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 text-[11px] relative z-20">
+        <p className="truncate">
+          © 2026 {t('brand.name', 'PakLingo AI')} · {t('brand.tagline', "AI for Pakistan's Languages")}
+        </p>
       </footer>
 
-      {/* 5. DEDICATED DEMO CHOICES MODAL WITH FULL DISCLAIMER */}
+      {/* Dedicated Demo Choices Modal */}
       {isDemoModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-xs"
         >
-          <div
-            className={`w-full max-w-md rounded-2xl sm:rounded-3xl shadow-2xl p-5 sm:p-6 space-y-4 relative text-start border ${
-              isDark
-                ? 'bg-[#101726] border-emerald-500/30 text-white'
-                : 'bg-white border-emerald-200 text-slate-900'
-            }`}
-            dir={isRTL ? 'rtl' : 'ltr'}
-          >
-            {/* Header & Close */}
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 flex items-center justify-center">
-                  <Sparkles className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-[var(--text-primary)]">
-                    {t('auth.demoAccountTitle', 'Try PakLingo AI Demo')}
-                  </h3>
-                  <span className="inline-block text-[10px] font-bold text-amber-800 dark:text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-full border border-amber-500/30">
-                    {t('auth.testingOnly', 'Testing Only')}
-                  </span>
-                </div>
+          <div className="w-full max-w-[420px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1D33] text-[#0B1F3A] dark:text-slate-100 shadow-xl p-6 space-y-4 relative text-start">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+                  {t('auth.demoAccountTitle', 'Try PakLingo AI Demo')}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {t('auth.testingOnly', 'Testing Only')} · {t('auth.demoStudent', 'Student Experience')}
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsDemoModalOpen(false)}
-                className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-secondary)] transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-[#0B1F3A] dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 aria-label={t('common.close', 'Close')}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Disclaimer */}
-            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-xs text-amber-900 dark:text-amber-200 space-y-1">
               <p className="font-semibold flex items-center gap-1.5">
-                <AlertCircle className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400" />
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
                 {t('common.notice', 'Notice')}
               </p>
-              <p className="text-[11px] leading-relaxed">
-                {t('auth.demoDisclaimer', 'Demo accounts provide instant pre-populated access for evaluation and demonstration. Changes made in demo mode are simulated and separate from production accounts.')}
+              <p className="leading-relaxed text-amber-800 dark:text-amber-300">
+                {t(
+                  'auth.demoDisclaimer',
+                  'Demo accounts provide instant pre-populated access for evaluation and demonstration. Changes made in demo mode are simulated and separate from production accounts.'
+                )}
               </p>
             </div>
 
-            {/* Role Options (Student Demo only; Faculty/Admin roles require server-assigned credentials) */}
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                id="demo-student-role-btn"
-                onClick={handleDemoLogin}
-                disabled={isLoading}
-                className="w-full p-3 rounded-2xl border border-[var(--border)] hover:border-emerald-600/60 bg-[var(--surface)] hover:bg-[var(--surface-secondary)] transition-all flex items-center gap-3 text-start cursor-pointer group shadow-xs"
-              >
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 flex items-center justify-center group-hover:scale-105 transition-transform">
-                  <BookOpen className="w-5 h-5" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-bold text-[var(--text-primary)]">
-                      {t('auth.demoStudent', 'Student Experience')}
-                    </h4>
-                    <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold inline-flex items-center gap-1">
-                      <span>{t('modules.openModule', 'Open')}</span>
-                      <ArrowRight className="w-3 h-3 rtl:rotate-180" />
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                    {t('auth.demoFacultyLocked', 'Demo mode provides student access only.')}
-                  </p>
-                </div>
-              </button>
+            <button
+              type="button"
+              id="demo-student-role-btn"
+              onClick={handleDemoLogin}
+              disabled={isLoading}
+              className={primaryButtonClassName}
+            >
+              {activeButton === 'demo' ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{t('common.loading', 'Starting demo...')}</span>
+                </>
+              ) : (
+                <>
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  <span>{t('auth.demoStudent', 'Demo Student')}</span>
+                  <ArrowRight className="w-4 h-4 rtl:rotate-180 shrink-0" />
+                </>
+              )}
+            </button>
 
-              <p className="text-[11px] text-[var(--text-secondary)] px-1 flex items-center gap-1.5">
-                <GraduationCap className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                <span>{t('auth.facultyRoleNote', 'Faculty & Admin portals require verified educator or administrator accounts.')}</span>
-              </p>
-            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+              <GraduationCap className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span>
+                {t(
+                  'auth.facultyRoleNote',
+                  'Faculty & Admin portals require verified educator or administrator accounts.'
+                )}
+              </span>
+            </p>
 
-            {/* Footer action */}
             <div className="pt-1 flex items-center justify-end">
               <button
                 type="button"
                 onClick={() => setIsDemoModalOpen(false)}
-                className="px-3.5 py-1.5 rounded-xl border border-[var(--border)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface)] transition-colors cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#0B1F3A] dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 {t('common.cancel', 'Cancel')}
               </button>

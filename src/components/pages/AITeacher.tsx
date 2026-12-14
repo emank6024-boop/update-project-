@@ -28,6 +28,7 @@ import {
   CalendarDays,
   FileText,
   BookmarkCheck,
+  X,
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
@@ -40,13 +41,18 @@ import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { SmartVisualCard } from '../SmartVisualCard';
 import { EducationalYouTubeSection } from '../EducationalYouTubeSection';
 import { useAuth } from '../../context/AuthContext';
-import { saveFeatureHistoryItem, FeatureHistoryItem } from '../../lib/firestoreService';
+import {
+  saveFeatureHistoryItem,
+  saveLearningProgressToFirestore,
+  FeatureHistoryItem,
+} from '../../lib/firestoreService';
 import { getAuthHeaders, workspaceService } from '../../lib/workspaceService';
 import { apiFetch, parseApiJsonOrThrow, readSafeErrorFromResponse } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi, detectTextDir } from '../../utils/bidi';
 import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 import { LiveAudioVisualizer } from '../LiveAudioVisualizer';
+import { useAbortableRequest, isAbortError } from '../../utils/useOptimizedSearch';
 
 interface AITeacherProps {
   selectedLanguage: LanguageCode;
@@ -186,6 +192,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const quizFlashReq = useAbortableRequest();
 
   const currentSubjectConfig =
     SUBJECTS_CONFIG.find((s) => s.id === subject) || SUBJECTS_CONFIG[0];
@@ -203,13 +210,21 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    quizFlashReq.abortCurrent();
     setIsLoading(false);
     setIsStreaming(false);
-  }, []);
+  }, [quizFlashReq]);
 
   const currentTopics = getCurriculumTopics(subject, lessonLang);
 
   const handleSubjectSelect = (subId: string) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    quizFlashReq.abortCurrent();
+    setIsLoading(false);
+    setIsStreaming(false);
     setSubject(subId);
     setLessonText('');
     setActiveTopicTitle('');
@@ -465,8 +480,14 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           targetTopic || `${currentSubjectLabel} — ${t('teacher.modeSummary', 'Summarize Notes')}`
         );
       } else if (targetMode === 'quiz') {
+        if (abortControllerRef.current) {
+          abortControllerRef.current.abort();
+          abortControllerRef.current = null;
+        }
+        const { signal, isCurrent } = quizFlashReq.nextSignal();
         stopSpeaking();
         setIsLoading(true);
+        setIsStreaming(false);
         setError(null);
         setSelectedAnswers({});
         setQuizSavedId(null);
@@ -475,6 +496,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           const res = await apiFetch('/api/teacher/quiz', {
             method: 'POST',
             headers: getAuthHeaders(),
+            signal,
             body: JSON.stringify({
               subject,
               grade,
@@ -489,6 +511,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             '/api/teacher/quiz',
             t('common.error', 'Unable to generate quiz right now.')
           );
+          if (!isCurrent()) return;
           setQuizzes(data.quizzes || data.questions || []);
           setQuizSessionKey(`${Date.now()}`);
           Telemetry.trackEvent('teacher_quiz_generated', {
@@ -497,13 +520,20 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             summary: `${subject} Quiz: ${effectiveTopic}`.slice(0, 80),
           });
         } catch (err: any) {
+          if (isAbortError(err) || !isCurrent()) return;
           setError(err.message || t('common.error', 'Quiz generation failed.'));
         } finally {
-          setIsLoading(false);
+          if (isCurrent()) setIsLoading(false);
         }
       } else if (targetMode === 'flashcards') {
+        if (abortControllerRef.current) {
+          abortControllerRef.current.abort();
+          abortControllerRef.current = null;
+        }
+        const { signal, isCurrent } = quizFlashReq.nextSignal();
         stopSpeaking();
         setIsLoading(true);
+        setIsStreaming(false);
         setError(null);
         setFlippedCards({});
         setActiveTopicTitle(effectiveTopic);
@@ -511,6 +541,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
           const res = await apiFetch('/api/teacher/flashcards', {
             method: 'POST',
             headers: getAuthHeaders(),
+            signal,
             body: JSON.stringify({
               subject,
               grade,
@@ -525,6 +556,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             '/api/teacher/flashcards',
             t('common.error', 'Unable to generate flashcards right now.')
           );
+          if (!isCurrent()) return;
           setFlashcards(data.flashcards || []);
           Telemetry.trackEvent('teacher_flashcards_generated', {
             feature: 'ai_teacher',
@@ -532,9 +564,10 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             summary: `${subject} Flashcards: ${effectiveTopic}`.slice(0, 80),
           });
         } catch (err: any) {
+          if (isAbortError(err) || !isCurrent()) return;
           setError(err.message || t('common.error', 'Flashcards generation failed.'));
         } finally {
-          setIsLoading(false);
+          if (isCurrent()) setIsLoading(false);
         }
       }
     },
@@ -547,6 +580,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
       lessonLang,
       mode,
       query,
+      quizFlashReq,
       runStreamableRequest,
       stopSpeaking,
       studyTarget,
@@ -583,6 +617,34 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
         )
         .then((saved) => {
           if (active) setQuizSavedId(saved.id);
+          const quizPct = quizzes.length > 0 ? Math.round((correctQuizCount / quizzes.length) * 100) : 0;
+          const quizTopicId = `${subject}_${activeTopicTitle || query || subject}_quiz`
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, '_')
+            .slice(0, 80);
+          workspaceService
+            .saveLearningProgress(
+              {
+                topicId: quizTopicId,
+                subject,
+                grade,
+                status: quizPct >= 70 ? 'completed' : 'in_progress',
+                progressPercent: Math.max(25, quizPct),
+                lastScore: quizPct,
+              },
+              user?.id
+            )
+            .catch(() => {});
+          if (user?.id) {
+            saveLearningProgressToFirestore(user.id, {
+              topicId: quizTopicId,
+              subject,
+              grade,
+              status: quizPct >= 70 ? 'completed' : 'in_progress',
+              progressPercent: Math.max(25, quizPct),
+              lastScore: quizPct,
+            }).catch(() => {});
+          }
         })
         .catch(() => {});
       return () => {
@@ -659,7 +721,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
               <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] break-words">
                 {t('teacher.title', 'STEM Educational AI Teacher')}
               </h1>
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] font-bold">
+              <span className="text-xs px-2.5 py-0.5 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] font-bold">
                 {activeLangMeta.flag} {getLocalizedLanguageDisplay(lessonLang, selectedLanguage)}
               </span>
             </div>
@@ -737,6 +799,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                   setError(null);
                   if (tab.id === 'quiz' || tab.id === 'flashcards') {
                     handleRunAction(activeTopicTitle || query.trim() || subject, lessonLang, tab.id);
+                  } else {
+                    quizFlashReq.abortCurrent();
                   }
                 }}
                 className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
@@ -896,23 +960,35 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
             )}
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 min-w-0">
-              <input
-                type="text"
-                dir="auto"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleRunAction()}
-                placeholder={
-                  mode === 'solver'
-                    ? t('teacher.searchPlaceholder', 'Enter a Math equation, Physics problem, or Chemistry reaction to solve step-by-step...')
-                    : mode === 'study-plan'
-                    ? t('teacher.studyPlanTopicPlaceholder', 'Optional focus topics (or leave blank for full subject study plan)...')
-                    : mode === 'summarize'
-                    ? t('teacher.summarizeTopicPlaceholder', 'Optional title or chapter topic...')
-                    : t('teacher.lessonPlaceholder', 'Enter any topic, chapter name, or question to start an interactive lesson...')
-                }
-                className="flex-1 min-w-0 px-4 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:border-[var(--accent)]"
-              />
+              <div className="relative flex-1 min-w-0">
+                <input
+                  type="text"
+                  dir="auto"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleRunAction()}
+                  placeholder={
+                    mode === 'solver'
+                      ? t('teacher.searchPlaceholder', 'Enter a Math equation, Physics problem, or Chemistry reaction to solve step-by-step...')
+                      : mode === 'study-plan'
+                      ? t('teacher.studyPlanTopicPlaceholder', 'Optional focus topics (or leave blank for full subject study plan)...')
+                      : mode === 'summarize'
+                      ? t('teacher.summarizeTopicPlaceholder', 'Optional title or chapter topic...')
+                      : t('teacher.lessonPlaceholder', 'Enter any topic, chapter name, or question to start an interactive lesson...')
+                  }
+                  className="w-full ps-4 pe-9 py-3 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:border-[var(--accent)]"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery('')}
+                    aria-label={t('common.clear', 'Clear search')}
+                    className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-hover)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={toggleListening}
@@ -1102,6 +1178,8 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                         <SmartVisualCard
                           key={`${subject}_${activeTopicTitle || query}_${grade}`}
                           title={`${subject} — ${activeTopicTitle || query}`}
+                          topic={activeTopicTitle || query}
+                          subject={subject}
                           prompt={`Educational diagram and scientific textbook illustration explaining ${activeTopicTitle || query} for ${subject} ${grade} in Pakistan boards`}
                           category="student"
                           language={lessonLang}
@@ -1350,7 +1428,7 @@ export const AITeacher: React.FC<AITeacherProps> = ({ selectedLanguage }) => {
                         className="p-5 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] hover:border-[var(--accent)] transition-all flex flex-col justify-between gap-4 min-h-[190px]"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="px-2.5 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--border)] text-[10px] font-bold text-[var(--text-secondary)]">
+                          <span className="px-2.5 py-0.5 rounded-md bg-[var(--surface)] border border-[var(--border)] text-[10px] font-bold text-[var(--text-secondary)]">
                             {t('teacher.cardNumber', 'Card #{num}', { num: idx + 1 })} •{' '}
                             {isFlipped ? t('teacher.cardBack', 'Answer / Back') : t('teacher.cardFront', 'Question / Front')}
                           </span>

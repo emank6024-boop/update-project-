@@ -32,13 +32,14 @@ import { BlogPage } from './components/pages/BlogPage';
 import { ToolsPage } from './components/pages/ToolsPage';
 import { StudentDashboard } from './components/pages/StudentDashboard';
 import { FacultyDashboard } from './components/pages/FacultyDashboard';
-import { VoiceSettingsProvider } from './context/VoiceSettingsContext';
+import { VoiceSettingsProvider, useVoiceSettings } from './context/VoiceSettingsContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { VoiceSettingsModal } from './components/VoiceSettingsModal';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { AdminApp } from './admin/AdminApp';
+import { PakLingoLogo } from './components/PakLingoLogo';
 import { Bdi } from './utils/bidi';
 import {
   loadLocalChatConversations,
@@ -95,8 +96,9 @@ function getPageFromUrl(): PageId {
 }
 
 function AppContent() {
-  const { user, isAuthenticated, resendVerification } = useAuth();
+  const { user, isAuthenticated, isLoading: isAuthLoading, resendVerification } = useAuth();
   const { selectedLanguage, setSelectedLanguage, t } = useLanguage();
+  const { stopSpeaking } = useVoiceSettings();
 
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [isResending, setIsResending] = useState(false);
@@ -396,12 +398,24 @@ function AppContent() {
     handleSelectConversationFromSidebar(conversationId);
   };
 
-  // Scroll module container to top when switching non-chat views
+  // Scroll module container to top and stop any active audio when switching modules or leaving page
   useEffect(() => {
+    stopSpeaking();
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [currentPage]);
+  }, [currentPage, stopSpeaking]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleUnload = () => stopSpeaking();
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [stopSpeaking]);
 
   const fontSizeClass =
     accessibility.fontSize === 'xl'
@@ -414,6 +428,21 @@ function AppContent() {
 
   const isChatView =
     currentPage === 'chat' || currentPage === 'ai-assistant' || currentPage === 'home';
+
+  if (isAuthLoading) {
+    return (
+      <div className="h-dvh w-full flex flex-col items-center justify-center bg-[var(--app-bg)] text-[var(--text-primary)] px-6 gap-4">
+        <PakLingoLogo
+          size="lg"
+          showTagline={true}
+          taglineText={t('brand.tagline', "AI for Pakistan's Languages")}
+        />
+        <div className="w-40 h-1 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+          <div className="h-full w-1/2 rounded-full bg-emerald-600 animate-shimmer" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -458,8 +487,7 @@ function AppContent() {
             className="shrink-0 bg-[var(--surface-secondary)] border-b border-[var(--border)] px-4 py-1.5 text-xs text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1.5 font-bold text-[10px] uppercase tracking-wider bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded-md border border-amber-500/30 shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+              <span className="inline-flex items-center font-bold text-[10px] uppercase tracking-wider bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded-md border border-amber-500/30 shrink-0">
                 <span>{t('app.demoModeBadge', 'Demo Mode')}</span>
               </span>
               <span className="text-[11px] sm:text-xs text-[var(--text-secondary)] truncate">

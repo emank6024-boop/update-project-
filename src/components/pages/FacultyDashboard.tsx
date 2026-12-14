@@ -280,7 +280,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({
               <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)]">
                 {t('faculty.welcome', 'Teacher & Faculty')}
               </h1>
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[10px] font-bold">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[10px] font-bold">
                 <Sparkles className="w-3 h-3" />
                 <span>
                   {facultyName} • {getLocalizedLanguageDisplay(selectedLanguage, selectedLanguage)}

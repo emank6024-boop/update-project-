@@ -6,11 +6,15 @@ import {
   getFastModelConfig,
   extractGeminiTextOrThrow,
   sendGeminiError,
+  ServerLRUCache,
+  deduplicateRequest,
 } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { ALLOWED_IMAGE_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 
 export const farmerRouter = Router();
+
+const farmerQueryCache = new ServerLRUCache<any>(250, 60 * 60 * 1000);
 
 // Helper for Farmer Language Prompting
 export function getFarmerLanguageInstruction(lang?: string): string {
@@ -49,24 +53,35 @@ CORE ADVISORY PRINCIPLES:
 5. Emphasize: "Consult your local Agriculture Extension Officer (محکمہ زراعت توسیع) or verified field specialist before large-scale pesticide applications."
 ${getFarmerLanguageInstruction(language)}`;
 
+  const cacheKey = `farm_ask_${language}_${effectiveCrop}_${province || ''}_${season || ''}_${question.toLowerCase().slice(0, 200)}`;
+  const cached = farmerQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Crop: ${effectiveCrop}\nProvince/Zone: ${province || 'Punjab / Sindh / KP / Balochistan'}\nSeason: ${season || 'Current Season'}\nFarmer Question: "${question}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Farmer Ask',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      22000
-    );
-    const answer = extractGeminiTextOrThrow(response, 'Agricultural question', usedModel);
-    return res.json({ answer, guidance: answer, advice: answer, text: answer });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Farmer Ask',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        22000
+      );
+      const answer = extractGeminiTextOrThrow(response, 'Agricultural question', usedModel);
+      return { answer, guidance: answer, advice: answer, text: answer };
+    });
+    farmerQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Farmer Ask Error:', err?.message || err);
     return sendGeminiError(res, err, 'Agricultural question');
@@ -221,24 +236,35 @@ Provide a clear pest management profile:
 5. **Safety Measures**: Operator safety during spraying.
 ${getFarmerLanguageInstruction(language)}`;
 
+  const cacheKey = `farm_pest_${language}_${crop || ''}_${pestName.trim().toLowerCase().slice(0, 160)}`;
+  const cached = farmerQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Pest: "${pestName}"\nAffected Crop: "${crop || 'General'}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Farmer Pest Info',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      24000
-    );
-    const pestInfo = extractGeminiTextOrThrow(response, 'Pest information', usedModel);
-    return res.json({ pestInfo });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Farmer Pest Info',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        24000
+      );
+      const pestInfo = extractGeminiTextOrThrow(response, 'Pest information', usedModel);
+      return { pestInfo };
+    });
+    farmerQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Pest Info Error:', err?.message || err);
     return sendGeminiError(res, err, 'Pest information');
@@ -373,24 +399,35 @@ Provide verified educational details about government farmer initiatives and sub
 4. **Fraud Alert**: Warn farmers NEVER to pay private middle-men or fake agents for government subsidies.
 ${getFarmerLanguageInstruction(language)}`;
 
+  const cacheKey = `farm_sch_${language}_${province || ''}_${String(query || '').toLowerCase().slice(0, 180)}`;
+  const cached = farmerQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Province: ${province || 'Punjab / Sindh / KP / Balochistan'}\nSpecific Question: "${query || 'Overview of current official agricultural subsidies and Kisan Card'}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Farmer Schemes',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      24000
-    );
-    const schemesInfo = extractGeminiTextOrThrow(response, 'Farmer schemes lookup', usedModel);
-    return res.json({ schemesInfo });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Farmer Schemes',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        24000
+      );
+      const schemesInfo = extractGeminiTextOrThrow(response, 'Farmer schemes lookup', usedModel);
+      return { schemesInfo };
+    });
+    farmerQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Schemes Error:', err?.message || err);
     return sendGeminiError(res, err, 'Farmer schemes lookup');

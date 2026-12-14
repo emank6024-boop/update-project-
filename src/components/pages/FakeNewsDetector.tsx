@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { LanguageCode } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
@@ -24,12 +25,20 @@ import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
 import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
+import {
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface FakeNewsDetectorProps {
   selectedLanguage: LanguageCode;
 }
 
 export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLanguage }) => {
+  const { user } = useAuth();
   const { isRTL, t, currentLanguage } = useLanguage();
   const [claim, setClaim] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
@@ -41,18 +50,34 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal } = useAbortableRequest();
 
   const handleVerify = useCallback(
     async (textToVerify?: string) => {
       const text = (textToVerify !== undefined ? textToVerify : claim).trim();
-      if ((!text && !sourceUrl.trim() && !imageBase64) || isLoading) return;
+      if (!text && !sourceUrl.trim() && !imageBase64) return;
 
-      setIsLoading(true);
       setError(null);
+      const canCache = !imageBase64;
+      const cacheKey = canCache
+        ? buildSearchCacheKey({ claim: text, url: sourceUrl.trim(), language: selectedLanguage })
+        : '';
+
+      if (canCache && cacheKey) {
+        const cached = getCachedSearchResult<any>('fact_check', cacheKey, user?.id);
+        if (cached) {
+          setResult(cached);
+          return;
+        }
+      }
+
+      const { signal, isCurrent } = nextSignal();
+      setIsLoading(true);
       try {
         const res = await apiFetch('/api/fact-check', {
           method: 'POST',
           headers: getAuthHeaders(),
+          signal,
           body: JSON.stringify({
             claim: text || undefined,
             url: sourceUrl.trim() || undefined,
@@ -67,6 +92,11 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
           '/api/fact-check',
           t('common.error', 'Verification failed.')
         );
+        if (!isCurrent()) return;
+
+        if (canCache && cacheKey) {
+          setCachedSearchResult('fact_check', cacheKey, data, 180_000, user?.id);
+        }
         setResult(data);
         Telemetry.trackEvent('fact_check', {
           feature: 'fake-news-detector',
@@ -74,12 +104,15 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
           summary: `${data.verdict || 'CHECK'}: ${(text || sourceUrl || imageName).slice(0, 70)}`,
         });
       } catch (err: any) {
+        if (isAbortError(err) || !isCurrent()) return;
         setError(err.message || t('common.error', 'Error communicating with verification service.'));
       } finally {
-        setIsLoading(false);
+        if (isCurrent()) {
+          setIsLoading(false);
+        }
       }
     },
-    [claim, imageBase64, imageName, isLoading, mimeType, selectedLanguage, sourceUrl, t]
+    [claim, imageBase64, imageName, mimeType, nextSignal, selectedLanguage, sourceUrl, t, user?.id]
   );
 
   const {
@@ -157,18 +190,31 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
       {/* Verification Input with URL & Screenshot Upload */}
       <div className="p-4 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xs space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            dir="auto"
-            value={claim}
-            onChange={(e) => setClaim(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleVerify()}
-            placeholder={t(
-              'factCheck.searchPlaceholder',
-              'Paste viral message, WhatsApp forward, or claim to verify...'
+          <div className="relative flex-1 min-w-[200px]">
+            <input
+              type="text"
+              dir="auto"
+              value={claim}
+              onChange={(e) => setClaim(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleVerify()}
+              placeholder={t(
+                'factCheck.searchPlaceholder',
+                'Paste viral message, WhatsApp forward, or claim to verify...'
+              )}
+              aria-label={t('factCheck.searchPlaceholder', 'Claim or message to verify')}
+              className="w-full ps-4 pe-9 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
+            />
+            {claim && (
+              <button
+                type="button"
+                onClick={() => setClaim('')}
+                aria-label={t('common.clear', 'Clear claim')}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             )}
-            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
-          />
+          </div>
           <button
             type="button"
             onClick={toggleListening}
@@ -200,7 +246,7 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
           <button
             type="button"
             onClick={() => handleVerify()}
-            disabled={(!claim.trim() && !sourceUrl.trim() && !imageBase64) || isLoading}
+            disabled={!claim.trim() && !sourceUrl.trim() && !imageBase64}
             className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
           >
             {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
@@ -209,14 +255,28 @@ export const FakeNewsDetector: React.FC<FakeNewsDetectorProps> = ({ selectedLang
         </div>
 
         <div className="space-y-3 pt-2 border-t border-[var(--border)]">
-          <input
-            type="url"
-            dir="ltr"
-            value={sourceUrl}
-            onChange={(e) => setSourceUrl(e.target.value)}
-            placeholder={t('factCheck.urlPlaceholder', 'Optional news/social URL to check...')}
-            className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
-          />
+          <div className="relative">
+            <input
+              type="url"
+              dir="ltr"
+              value={sourceUrl}
+              onChange={(e) => setSourceUrl(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleVerify()}
+              placeholder={t('factCheck.urlPlaceholder', 'Optional news/social URL to check...')}
+              aria-label={t('factCheck.urlPlaceholder', 'Optional source URL')}
+              className="w-full ps-3 pe-8 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+            />
+            {sourceUrl && (
+              <button
+                type="button"
+                onClick={() => setSourceUrl('')}
+                aria-label={t('common.clear', 'Clear URL')}
+                className="absolute end-2 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <MediaAttachmentZone
             mode="image"
             items={uploadedItems}

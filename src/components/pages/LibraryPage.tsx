@@ -33,9 +33,14 @@ import {
   loadLocalChatConversations,
   deleteLocalChatConversation,
   renameLocalChatConversation,
+  saveAssetToFirestore,
+  getSavedAssetsFromFirestore,
+  deleteSavedAssetFromFirestore,
 } from '../../lib/firestoreService';
+import { extractImageUrlFromSavedAsset } from '../../lib/diagramStorageService';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { Bdi } from '../../utils/bidi';
+import { useDebouncedValue } from '../../utils/useOptimizedSearch';
 
 interface LibraryPageProps {
   onOpenConversation?: (conversationId: string) => void;
@@ -81,6 +86,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [immediateSearch, setImmediateSearch] = useState<string | null>(null);
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [activeTab, setActiveTab] = useState<LibraryFilterTab>('all');
 
   const [viewingEntry, setViewingEntry] = useState<UnifiedLibraryEntry | null>(null);
@@ -96,8 +103,40 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
       const list: UnifiedLibraryEntry[] = [];
 
-      // 1. Uploaded Documents, PDFs, Saved Images, Saved AI Responses
-      for (const item of (state.libraryItems || []) as WorkspaceLibraryItem[]) {
+      // 1. Uploaded Documents, PDFs, Saved Images, Saved AI Responses (workspace + Firestore)
+      const seenLibIds = new Set<string>();
+      const mergedLibItems: WorkspaceLibraryItem[] = [...((state.libraryItems || []) as WorkspaceLibraryItem[])];
+      mergedLibItems.forEach((it) => seenLibIds.add(it.id));
+      if (user?.id) {
+        try {
+          const remoteAssets = await getSavedAssetsFromFirestore(user.id);
+          for (const asset of remoteAssets) {
+            if (asset.content && asset.content.includes('"__paklingoDiagram":true')) {
+              continue;
+            }
+            if (!seenLibIds.has(asset.id)) {
+              seenLibIds.add(asset.id);
+              mergedLibItems.push({
+                id: asset.id,
+                title: asset.title,
+                itemType: asset.itemType as WorkspaceLibraryItem['itemType'],
+                subject: asset.subject,
+                language: asset.language,
+                content: asset.content,
+                dataUrl: extractImageUrlFromSavedAsset(asset),
+                mimeType: asset.mimeType,
+                size: asset.size,
+                createdAt: asset.createdAt || new Date().toISOString(),
+                updatedAt: asset.updatedAt || asset.createdAt || new Date().toISOString(),
+              });
+            }
+          }
+        } catch {
+          // ignore remote asset read fallback
+        }
+      }
+
+      for (const item of mergedLibItems) {
         let bucket: UnifiedLibraryEntry['filterBucket'] = 'documents';
         let typeLabel = t('library.typeDocument', 'Document');
         if (item.itemType === 'image') {
@@ -299,7 +338,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     try {
       if (isText) {
         const textContent = await file.text();
-        await workspaceService.saveLibraryItem(
+        const saved = await workspaceService.saveLibraryItem(
           {
             title: file.name,
             itemType: 'document',
@@ -309,6 +348,16 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           },
           user?.id
         );
+        if (user?.id && saved?.id) {
+          saveAssetToFirestore(user.id, {
+            id: saved.id,
+            title: file.name,
+            itemType: 'document',
+            mimeType: file.type || 'text/plain',
+            size: file.size,
+            content: textContent,
+          }).catch(() => {});
+        }
       } else {
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -316,7 +365,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           reader.onerror = reject;
           reader.readAsDataURL(file);
         });
-        await workspaceService.saveLibraryItem(
+        const saved = await workspaceService.saveLibraryItem(
           {
             title: file.name,
             itemType: isImage ? 'image' : 'pdf',
@@ -326,10 +375,19 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           },
           user?.id
         );
+        if (user?.id && saved?.id) {
+          saveAssetToFirestore(user.id, {
+            id: saved.id,
+            title: file.name,
+            itemType: isImage ? 'image' : 'pdf',
+            mimeType: file.type || (isPdf ? 'application/pdf' : 'image/png'),
+            size: file.size,
+          }).catch(() => {});
+        }
       }
       await loadLibrary();
     } catch (err: any) {
-      setError(err?.message || 'Failed to upload file to Library.');
+      setError(err?.message || t('common.error', 'Failed to upload file to Library.'));
     } finally {
       setIsUploading(false);
     }
@@ -353,7 +411,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         prev.map((item) => (item.key === entry.key ? { ...item, title: trimmed } : item))
       );
     } catch (err: any) {
-      setError(err?.message || 'Failed to rename item.');
+      setError(err?.message || t('common.error', 'Failed to rename item.'));
     }
   };
 
@@ -365,8 +423,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     try {
       if (entry.sourceKind === 'libraryItem') {
         await workspaceService.deleteLibraryItem(entry.id, user?.id);
+        if (user?.id) {
+          deleteSavedAssetFromFirestore(user.id, entry.id).catch(() => {});
+        }
       } else if (entry.sourceKind === 'image') {
         await workspaceService.deleteImageItem(entry.id, user?.id);
+        if (user?.id) {
+          deleteSavedAssetFromFirestore(user.id, entry.id).catch(() => {});
+        }
       } else if (entry.sourceKind === 'note') {
         await workspaceService.deleteNote(entry.id, user?.id);
       } else if (entry.sourceKind === 'conversation') {
@@ -379,7 +443,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         await workspaceService.deleteFacultyResource(entry.id);
       }
     } catch (err: any) {
-      setError(err?.message || 'Failed to delete item.');
+      setError(err?.message || t('common.error', 'Failed to delete item.'));
       loadLibrary();
     }
   };
@@ -423,7 +487,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   ];
 
   const filteredEntries = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = (immediateSearch ?? (search.trim() ? debouncedSearch : '')).trim().toLowerCase();
     return entries.filter((entry) => {
       if (activeTab !== 'all' && entry.filterBucket !== activeTab) return false;
       if (!q) return true;
@@ -433,7 +497,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         (entry.content || '').toLowerCase().includes(q)
       );
     });
-  }, [entries, activeTab, search]);
+  }, [entries, activeTab, search, debouncedSearch, immediateSearch]);
 
   const getEntryIcon = (bucket: UnifiedLibraryEntry['filterBucket']) => {
     switch (bucket) {
@@ -510,7 +574,16 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             type="text"
             dir="auto"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setImmediateSearch(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setImmediateSearch(search);
+              }
+            }}
             placeholder={t('library.searchPlaceholder', 'Search library items...')}
             aria-label={t('library.searchPlaceholder', 'Search library items')}
             className="w-full ps-9 pe-8 py-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start"
@@ -518,7 +591,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           {search && (
             <button
               type="button"
-              onClick={() => setSearch('')}
+              onClick={() => {
+                setSearch('');
+                setImmediateSearch(null);
+              }}
               aria-label={t('common.clear', 'Clear search')}
               className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
@@ -569,6 +645,19 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-md mx-auto">
             {t('library.emptyHint', 'Upload a document or PDF, save helpful AI responses from chat, or create notes and study plans to keep everything organized here.')}
           </p>
+          {(search || activeTab !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setImmediateSearch(null);
+                setActiveTab('all');
+              }}
+              className="mt-3 px-3.5 py-1.5 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+            >
+              {t('common.clear', 'Clear filters')}
+            </button>
+          )}
         </div>
       ) : (
         <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">

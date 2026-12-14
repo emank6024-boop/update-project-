@@ -37,10 +37,16 @@ import { SmartVisualCard } from '../SmartVisualCard';
 import { MathFormula } from '../MathFormula';
 import { EducationalYouTubeSection } from '../EducationalYouTubeSection';
 import {
+  buildDiagramKey,
+  loadPersistedDiagram,
+  persistDiagramToCloud,
+} from '../../lib/diagramStorageService';
+import {
   saveFeatureHistoryItem,
   loadFeatureHistory,
   loadAllFeaturesHistory,
   deleteFeatureHistoryItem,
+  saveLearningProgressToFirestore,
   FeatureHistoryItem,
 } from '../../lib/firestoreService';
 import { apiFetch, parseApiJsonOrThrow, readSafeErrorFromResponse } from '../../lib/apiClient';
@@ -52,6 +58,7 @@ import {
 } from '../../lib/workspaceService';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
+import { useDebouncedValue, useAbortableRequest, isAbortError } from '../../utils/useOptimizedSearch';
 
 interface StudentDashboardProps {
   onSelectPage: (page: PageId) => void;
@@ -179,9 +186,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
+  const debouncedHistorySearch = useDebouncedValue(historySearch, 240);
+  const effectiveHistorySearch = historySearch.trim() ? debouncedHistorySearch : '';
   const [historyFilter, setHistoryFilter] = useState<'all' | 'student' | 'teacher' | 'chat'>('all');
   const [allHistoryItems, setAllHistoryItems] = useState<FeatureHistoryItem[]>([]);
   const historyRef = useRef<HTMLDivElement>(null);
+  const studyReq = useAbortableRequest();
+  const quizReq = useAbortableRequest();
 
   useEffect(() => {
     const items = loadAllFeaturesHistory(user?.id);
@@ -213,8 +224,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       if (historyFilter === 'teacher' && item.module !== 'teacher') return false;
       if (historyFilter === 'chat' && item.module !== 'chat') return false;
     }
-    if (!historySearch.trim()) return true;
-    const q = historySearch.toLowerCase();
+    if (!effectiveHistorySearch.trim()) return true;
+    const q = effectiveHistorySearch.trim().toLowerCase();
     return (
       (item.title && item.title.toLowerCase().includes(q)) ||
       (item.query && item.query.toLowerCase().includes(q)) ||
@@ -236,6 +247,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const quickTopics = getCurriculumTopics(subject === 'Urdu Adab' ? 'Urdu' : subject, selectedLanguage);
 
   const handleSubjectChange = (newSubject: string) => {
+    studyReq.abortCurrent();
+    quizReq.abortCurrent();
+    setIsGenerating(false);
+    setQuizLoading(false);
     setSubject(newSubject);
     setStudyTopic('');
     setGeneratedNotes(null);
@@ -283,8 +298,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const handleGenerateStudyGuide = async (overrideTopic?: string) => {
     const targetTopic = (overrideTopic !== undefined ? overrideTopic : studyTopic).trim();
-    if (!targetTopic || isGenerating) return;
+    if (!targetTopic) return;
 
+    const { signal, isCurrent } = studyReq.nextSignal();
     setGeneratedNotes(null);
     setCurrentFormulas([]);
     setActiveLessonImage(null);
@@ -297,6 +313,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       const res = await apiFetch('/api/teacher/ask', {
         method: 'POST',
         headers: getAuthHeaders(),
+        signal,
         body: JSON.stringify({
           question: `Provide a structured lesson summary, key concepts, formulas/definitions, and 3 practice review questions for: ${targetTopic}`,
           query: targetTopic,
@@ -381,29 +398,67 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setCurrentFormulas(extractedFormulas);
 
       let lessonImgUrl: string | undefined = undefined;
+      if (!isCurrent()) return;
       try {
-        const imgRes = await apiFetch('/api/image/generate', {
-          method: 'POST',
-          headers: getAuthHeaders(),
-          body: JSON.stringify({
-            prompt: `Educational concept diagram and study illustration for ${targetTopic} in ${subject}`,
-            title: `${subject} — ${targetTopic}`,
-            category: 'student',
-            language: selectedLanguage,
-            aspectRatio: '4:3',
-            style: 'diagram',
-          }),
+        const diagramKey = buildDiagramKey({
+          topic: targetTopic,
+          subject,
+          category: 'student',
+          aspectRatio: '4:3',
+          language: selectedLanguage === 'ur' ? 'ur' : 'en',
         });
-        if (imgRes.ok) {
-          const imgData = await parseApiJsonOrThrow(imgRes, '/api/image/generate');
-          if (imgData.imageUrl) {
-            lessonImgUrl = imgData.imageUrl;
-            setActiveLessonImage(imgData.imageUrl);
+        const cachedDiagram = await loadPersistedDiagram({
+          userId: user?.id,
+          diagramKey,
+        });
+        if (cachedDiagram?.imageUrl && isCurrent()) {
+          lessonImgUrl = cachedDiagram.imageUrl;
+          setActiveLessonImage(cachedDiagram.imageUrl);
+        } else {
+          const imgRes = await apiFetch('/api/image/generate', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            signal,
+            body: JSON.stringify({
+              prompt: `Educational concept diagram and study illustration for ${targetTopic} in ${subject}`,
+              title: `${subject} — ${targetTopic}`,
+              subject,
+              category: 'student',
+              language: selectedLanguage === 'ur' ? 'ur' : 'en',
+              aspectRatio: '4:3',
+            }),
+          });
+          if (imgRes.ok && isCurrent()) {
+            const imgData = await parseApiJsonOrThrow(imgRes, '/api/image/generate');
+            if (imgData.imageUrl && isCurrent()) {
+              lessonImgUrl = imgData.imageUrl;
+              setActiveLessonImage(imgData.imageUrl);
+              persistDiagramToCloud({
+                userId: user?.id,
+                diagramKey,
+                topic: targetTopic,
+                title: `${subject} — ${targetTopic}`,
+                subject,
+                category: 'student',
+                aspectRatio: '4:3',
+                language: selectedLanguage === 'ur' ? 'ur' : 'en',
+                imageUrl: imgData.imageUrl,
+                provider: imgData.provider,
+                sourceName: imgData.sourceName,
+              })
+                .then((persisted) => {
+                  if (isCurrent() && persisted?.imageUrl) {
+                    setActiveLessonImage(persisted.imageUrl);
+                  }
+                })
+                .catch(() => {});
+            }
           }
         }
       } catch {
-        // optional image skipped gracefully
+        // SmartVisualCard will recover automatically if pre-fetch was skipped
       }
+      if (!isCurrent()) return;
 
       const saved = saveFeatureHistoryItem(
         'student',
@@ -421,15 +476,41 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         user?.id
       );
       setStudentHistory((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)].slice(0, 30));
+      const topicProgressId = `${subject}_${targetTopic}`
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '_')
+        .slice(0, 80);
+      workspaceService
+        .saveLearningProgress(
+          {
+            topicId: topicProgressId,
+            subject,
+            grade: gradeLevel,
+            status: 'in_progress',
+            progressPercent: 60,
+          },
+          user?.id
+        )
+        .catch(() => {});
+      if (user?.id) {
+        saveLearningProgressToFirestore(user.id, {
+          topicId: topicProgressId,
+          subject,
+          grade: gradeLevel,
+          status: 'in_progress',
+          progressPercent: 60,
+        }).catch(() => {});
+      }
       Telemetry.trackEvent('student_study_guide', {
         feature: 'student_dashboard',
         language: selectedLanguage,
         summary: `${subject}: ${targetTopic}`.slice(0, 80),
       });
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setStudyError(err.message || t('common.error', 'Unable to generate study notes right now. Please try again.'));
     } finally {
-      setIsGenerating(false);
+      if (isCurrent()) setIsGenerating(false);
     }
   };
 
@@ -453,6 +534,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   };
 
   const handleGenerateQuiz = async () => {
+    const { signal, isCurrent } = quizReq.nextSignal();
     setQuizLoading(true);
     setQuizError(null);
     setSelectedAnswers({});
@@ -462,6 +544,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       const res = await apiFetch('/api/teacher/quiz', {
         method: 'POST',
         headers: getAuthHeaders(),
+        signal,
         body: JSON.stringify({
           topic: studyTopic.trim() || subject,
           language: selectedLanguage,
@@ -476,6 +559,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         '/api/teacher/quiz',
         t('common.error', 'Quiz generation failed.')
       );
+      if (!isCurrent()) return;
 
       const list: QuizQuestion[] = Array.isArray(data.quizzes)
         ? data.quizzes
@@ -487,9 +571,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setQuizzes(list);
       setQuizSessionKey(`${Date.now()}`);
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setQuizError(err.message || t('common.error', 'Unable to generate practice quiz right now.'));
     } finally {
-      setQuizLoading(false);
+      if (isCurrent()) setQuizLoading(false);
     }
   };
 
@@ -522,6 +607,34 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
           if (active) {
             setQuizSavedId(saved.id);
             refreshWorkspace();
+          }
+          const quizPct = quizzes.length > 0 ? Math.round((correctQuizCount / quizzes.length) * 100) : 0;
+          const quizProgressId = `${subject}_${studyTopic.trim() || subject}_quiz`
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, '_')
+            .slice(0, 80);
+          workspaceService
+            .saveLearningProgress(
+              {
+                topicId: quizProgressId,
+                subject,
+                grade: gradeLevel,
+                status: quizPct >= 70 ? 'completed' : 'in_progress',
+                progressPercent: Math.max(25, quizPct),
+                lastScore: quizPct,
+              },
+              user?.id
+            )
+            .catch(() => {});
+          if (user?.id) {
+            saveLearningProgressToFirestore(user.id, {
+              topicId: quizProgressId,
+              subject,
+              grade: gradeLevel,
+              status: quizPct >= 70 ? 'completed' : 'in_progress',
+              progressPercent: Math.max(25, quizPct),
+              lastScore: quizPct,
+            }).catch(() => {});
           }
         })
         .catch(() => {});
@@ -820,7 +933,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <HistoryIcon className="w-3.5 h-3.5" />
               <span>{t('nav.history', 'History')}</span>
               {allHistoryItems.length > 0 && (
-                <Bdi dir="ltr" className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
+                <Bdi dir="ltr" className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
                   {allHistoryItems.length}
                 </Bdi>
               )}
@@ -853,8 +966,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     value={historySearch}
                     onChange={(e) => setHistorySearch(e.target.value)}
                     placeholder={t('student.searchLessonsPlaceholder', 'Search saved lessons...')}
-                    className="w-full ps-9 pe-3 py-2 text-xs rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+                    className="w-full ps-9 pe-8 py-2 text-xs rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
                   />
+                  {historySearch && (
+                    <button
+                      type="button"
+                      onClick={() => setHistorySearch('')}
+                      aria-label={t('common.clear', 'Clear search')}
+                      className="absolute end-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5 text-[11px]">
@@ -881,9 +1004,23 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
                 <div className="overflow-y-auto space-y-2 max-h-[45vh]">
                   {filteredHistory.length === 0 ? (
-                    <p className="text-xs text-center text-[var(--text-secondary)] py-6">
-                      {t('student.noSavedItems', 'No saved items found.')}
-                    </p>
+                    <div className="text-center py-6 space-y-2">
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        {t('student.noSavedItems', 'No saved items found.')}
+                      </p>
+                      {(historySearch || historyFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHistorySearch('');
+                            setHistoryFilter('all');
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] border border-[var(--border)] text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                        >
+                          {t('common.resetFilters', 'Reset filters')}
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     filteredHistory.map((item) => (
                       <div
@@ -966,15 +1103,27 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 {t('student.topicPlaceholder', 'Topic or Chapter Name')}
               </label>
               <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  dir="auto"
-                  value={studyTopic}
-                  onChange={(e) => setStudyTopic(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleGenerateStudyGuide()}
-                  placeholder={t('student.topicPlaceholderExample', "e.g., Photosynthesis, Newton's Laws")}
-                  className="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
-                />
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    dir="auto"
+                    value={studyTopic}
+                    onChange={(e) => setStudyTopic(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleGenerateStudyGuide()}
+                    placeholder={t('student.topicPlaceholderExample', "e.g., Photosynthesis, Newton's Laws")}
+                    className="w-full ps-3 pe-8 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+                  />
+                  {studyTopic && (
+                    <button
+                      type="button"
+                      onClick={() => setStudyTopic('')}
+                      aria-label={t('common.clear', 'Clear search')}
+                      className="absolute end-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={toggleListening}
@@ -1113,11 +1262,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <SmartVisualCard
                       key={`${subject}_${studyTopic}_${generationKey}`}
                       title={`${subject} — ${studyTopic}`}
+                      topic={studyTopic}
+                      subject={subject}
                       prompt={`Educational concept diagram and study illustration for ${studyTopic} in ${subject}`}
                       category="student"
                       language={selectedLanguage}
                       initialAspectRatio="4:3"
                       initialImageUrl={activeLessonImage || undefined}
+                      onImageGenerated={(url) => setActiveLessonImage(url)}
                       autoGenerate={true}
                       compact={true}
                     />

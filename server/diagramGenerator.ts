@@ -23,6 +23,63 @@ export function escapeXmlText(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
+export function hasDedicatedDiagramMatch(options: DiagramOptions): boolean {
+  const text = `${options.prompt || ''} ${options.title || ''} ${options.category || ''}`.toLowerCase();
+  return (
+    // Agriculture
+    text.includes('potato') ||
+    text.includes('آلو') ||
+    text.includes('blight') ||
+    text.includes('جھلساؤ') ||
+    text.includes('wheat') ||
+    text.includes('گندم') ||
+    text.includes('rust') ||
+    text.includes('کپاس') ||
+    text.includes('cotton') ||
+    // Chemistry
+    text.includes('periodic') ||
+    text.includes('دوری جدول') ||
+    text.includes('mendeleev') ||
+    text.includes('moseley') ||
+    text.includes('chemical bond') ||
+    text.includes('ionic') ||
+    text.includes('covalent') ||
+    // Mathematics
+    text.includes('pythagor') ||
+    text.includes('فیثاغورث') ||
+    text.includes('trigonometr') ||
+    text.includes('matrix') ||
+    text.includes('matrices') ||
+    text.includes('کالب') ||
+    text.includes('مقطع') ||
+    text.includes('determinant') ||
+    text.includes('cramer') ||
+    text.includes('algebra') ||
+    text.includes('الجبرا') ||
+    text.includes('identit') ||
+    text.includes('polynomial') ||
+    text.includes('factoriz') ||
+    text.includes('quadratic') ||
+    text.includes('parabola') ||
+    text.includes('discriminant') ||
+    text.includes('دو درجی') ||
+    text.includes('پیرابولا') ||
+    // Biology
+    text.includes('plant cell') ||
+    text.includes('پودوں کا خلیہ') ||
+    text.includes('chloroplast') ||
+    text.includes('animal cell') ||
+    text.includes('جانوروں کا خلیہ') ||
+    text.includes('خلیہ حیوان') ||
+    // Physics
+    text.includes('newton') ||
+    text.includes('laws of motion') ||
+    text.includes('free-body') ||
+    text.includes('f = ma') ||
+    text.includes('f=ma')
+  );
+}
+
 export function generateEducationalSvg(options: DiagramOptions): string {
   const { title, prompt, category, language = 'ur' } = options;
   const pLower = (prompt || '').toLowerCase();
@@ -1056,115 +1113,170 @@ export function generateEducationalSvg(options: DiagramOptions): string {
 
     // 2B. Matrices, Determinants & Cramer's Rule
     if (isMatrices) {
-      const headerTitle = isEn
-        ? '📐 MATHEMATICS • MATRICES, DETERMINANTS &amp; CRAMER’S RULE'
-        : '📐 ریاضی • کالب، مقطع (Determinant) اور کرائمر کا قانون';
+      const headerBadge = isEn
+        ? 'MATHEMATICS • MATRICES &amp; DETERMINANTS'
+        : 'ریاضی • کالب، مقطع اور کرائمر کا قانون';
+      const headerSub = isEn
+        ? '2×2 Matrix Structure, |A| = ad − bc, Inverse &amp; Cramer’s Rule'
+        : '2×2 کالب کی ساخت، مقطع، معکوس اور لکیری مساوات کا حل';
 
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%">
         ${commonDefs}
+        <defs>
+          <marker id="arrowBlue" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+            <polygon points="0 0, 7 3.5, 0 7" fill="#2563eb" />
+          </marker>
+          <marker id="arrowRed" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+            <polygon points="0 0, 7 3.5, 0 7" fill="#dc2626" />
+          </marker>
+        </defs>
         <rect width="${width}" height="${height}" fill="#ffffff" rx="16" />
         <rect width="${width}" height="${height}" fill="none" stroke="#e2e8f0" stroke-width="2" rx="16" />
 
-        <!-- Top Header -->
-        <g transform="translate(35, 25)">
-          <rect width="320" height="32" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
-          <text x="16" y="20" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#1d4ed8">
-            ${headerTitle}
+        <!-- Top Header (Clean non-overlapping badge + subtitle) -->
+        <g transform="translate(35, 22)">
+          <rect width="295" height="32" rx="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" />
+          <text x="147.5" y="20" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#1d4ed8">
+            ${headerBadge}
           </text>
-          <text x="340" y="21" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0f172a">
-            ${isEn ? '2x2 Matrix Structure, Determinant |A| = ad - bc, Inverse &amp; Linear Systems' : '2x2 کالب کی ساخت، مقطع، انورس اور لکیری مساوات کا حل'}
+          <text x="346" y="21" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a">
+            ${headerSub}
           </text>
         </g>
 
-        <!-- Left Card: Matrix Structure & Determinant -->
-        <g transform="translate(45, 75)" filter="url(#cardShadow)">
-          <rect width="365" height="395" rx="12" fill="#fafafa" stroke="#3b82f6" stroke-width="1.5" />
-          <text x="20" y="32" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#1d4ed8">
-            ${isEn ? '1. Matrix Notation &amp; Determinant' : '1. کالب کی معیاری شکل اور مقطع (|A|)'}
+        <!-- Left Card: Matrix Structure, Rows/Columns & Determinant -->
+        <g transform="translate(35, 72)" filter="url(#cardShadow)">
+          <rect width="375" height="404" rx="12" fill="#fafafa" stroke="#3b82f6" stroke-width="1.5" />
+          <text x="18" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#1d4ed8">
+            ${isEn ? '1. Matrix Rows, Columns &amp; Determinant |A|' : '1. کالب کی قطاریں، کالم اور مقطع (|A|)'}
           </text>
 
-          <!-- 2x2 Matrix Visual Bracket -->
-          <g transform="translate(40, 60)">
-            <rect width="280" height="120" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2" />
-            <!-- Left Bracket -->
-            <path d="M 40,25 L 25,25 L 25,95 L 40,95" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
-            <!-- Right Bracket -->
-            <path d="M 240,25 L 255,25 L 255,95 L 240,95" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
-            <!-- Elements -->
-            <text x="80" y="55" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#2563eb">a</text>
-            <text x="180" y="55" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#dc2626">b</text>
-            <text x="80" y="85" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#16a34a">c</text>
-            <text x="180" y="85" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#7c3aed">d</text>
+          <!-- 2x2 Matrix Visual Diagram with Row/Col labels & Diagonal Arrows -->
+          <g transform="translate(18, 44)">
+            <rect width="339" height="148" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2" />
+
+            <!-- Column Headers -->
+            <text x="148" y="20" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#0369a1">Col 1 (C₁)</text>
+            <text x="238" y="20" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#0369a1">Col 2 (C₂)</text>
+
+            <!-- Matrix Name -->
+            <text x="24" y="80" font-family="system-ui, sans-serif" font-size="20" font-weight="bold" fill="#0f172a">A =</text>
+
+            <!-- Matrix Brackets -->
+            <path d="M 96,34 L 82,34 L 82,118 L 96,118" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
+            <path d="M 284,34 L 298,34 L 298,118 L 284,118" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
+
+            <!-- Diagonal Arrows for Determinant -->
+            <line x1="160" y1="62" x2="224" y2="92" stroke="#2563eb" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#arrowBlue)" />
+            <line x1="224" y1="62" x2="160" y2="92" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 2" marker-end="url(#arrowRed)" />
+
+            <!-- Matrix Entries -->
+            <circle cx="148" cy="56" r="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+            <text x="148" y="62" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#1d4ed8">a</text>
+
+            <circle cx="238" cy="56" r="16" fill="#fef2f2" stroke="#fca5a5" stroke-width="1" />
+            <text x="238" y="62" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#dc2626">b</text>
+
+            <circle cx="148" cy="98" r="16" fill="#fef2f2" stroke="#fca5a5" stroke-width="1" />
+            <text x="148" y="104" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#dc2626">c</text>
+
+            <circle cx="238" cy="98" r="16" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+            <text x="238" y="104" text-anchor="middle" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#1d4ed8">d</text>
+
+            <!-- Row Labels -->
+            <text x="306" y="60" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#475569">← R₁</text>
+            <text x="306" y="102" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#475569">← R₂</text>
+
+            <!-- Diagonal Legend -->
+            <text x="170" y="137" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#0f172a">
+              <tspan fill="#1d4ed8">Main Diagonal (a·d)</tspan>  −  <tspan fill="#dc2626">Secondary Diagonal (b·c)</tspan>
+            </text>
           </g>
 
-          <!-- Determinant Formula -->
-          <g transform="translate(20, 200)">
-            <rect width="325" height="80" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
-            <text x="14" y="24" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#1d4ed8">
-              ${isEn ? 'Determinant Formula:' : 'مقطع معلوم کرنے کا کلیہ:'}
+          <!-- Determinant Formula + Numerical Example -->
+          <g transform="translate(18, 204)">
+            <rect width="339" height="96" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+            <text x="14" y="22" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8">
+              ${isEn ? 'Determinant Formula &amp; Worked Example:' : 'مقطع معلوم کرنے کا کلیہ اور مثال:'}
             </text>
-            <text x="14" y="55" font-family="system-ui, sans-serif" font-size="18" font-weight="bold" fill="#0f172a">
-              |A| = ad - bc
+            <text x="14" y="48" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
+              |A| = (a × d) − (b × c)
+            </text>
+            <text x="14" y="70" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="#1e40af">
+              Example: A = [3  2 ; 1  4]  ⇒  |A| = (3)(4) − (2)(1)
+            </text>
+            <text x="14" y="87" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#15803d">
+              |A| = 12 − 2 = 10 ≠ 0  (Non-Singular)
             </text>
           </g>
 
-          <g transform="translate(20, 295)">
-            <rect width="325" height="85" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
-            <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">
-              ${isEn ? 'Singular vs Non-Singular:' : 'نادر (Singular) بمقابلہ غیر نادر کالب:'}
+          <!-- Singular vs Non-Singular Box (NO markdown asterisks) -->
+          <g transform="translate(18, 312)">
+            <rect width="339" height="78" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1" />
+            <text x="12" y="20" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">
+              ${isEn ? 'Singular vs. Non-Singular Matrix:' : 'نادر (Singular) بمقابلہ غیر نادر کالب:'}
             </text>
-            <text x="12" y="44" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
-              • If |A| = 0: Matrix is **Singular** (No Multiplicative Inverse).
+            <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10.5" fill="#dc2626" font-weight="600">
+              ${isEn ? '• |A| = 0  → Singular Matrix (No Inverse A⁻¹ exists)' : '• |A| = 0  → نادر کالب (معکوس ضرب ممکن نہیں)'}
             </text>
-            <text x="12" y="66" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
-              • If |A| ≠ 0: Matrix is **Non-Singular** (Inverse exists: A⁻¹).
+            <text x="12" y="64" font-family="system-ui, sans-serif" font-size="10.5" fill="#15803d" font-weight="600">
+              ${isEn ? '• |A| ≠ 0  → Non-Singular Matrix (Unique Inverse A⁻¹)' : '• |A| ≠ 0  → غیر نادر کالب (معکوس A⁻¹ موجود ہے)'}
             </text>
           </g>
         </g>
 
         <!-- Right Card: Cramer's Rule & Inversion Method -->
-        <g transform="translate(430, 75)" filter="url(#cardShadow)">
-          <rect width="365" height="395" rx="12" fill="#fafafa" stroke="#16a34a" stroke-width="1.5" />
-          <text x="20" y="32" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#15803d">
-            ${isEn ? '2. Cramer’s Rule for Linear Equations' : '2. کرائمر کا قانون (Cramer’s Rule)'}
+        <g transform="translate(430, 72)" filter="url(#cardShadow)">
+          <rect width="375" height="404" rx="12" fill="#fafafa" stroke="#16a34a" stroke-width="1.5" />
+          <text x="18" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#15803d">
+            ${isEn ? '2. Solving Systems: Cramer’s Rule &amp; Inverse' : '2. کرائمر کا قانون اور معکوس طریقہ'}
           </text>
 
-          <g transform="translate(20, 50)">
-            <rect width="325" height="60" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1" />
-            <text x="12" y="24" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#166534">
-              ax + by = m  &amp;  cx + dy = n
+          <g transform="translate(18, 44)">
+            <rect width="339" height="72" rx="8" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1" />
+            <text x="12" y="22" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#166534">
+              System:  ax + by = m   &amp;   cx + dy = n
             </text>
-            <text x="12" y="44" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
-              A = [[a, b], [c, d]],  A_x = [[m, b], [n, d]],  A_y = [[a, m], [c, n]]
+            <text x="12" y="43" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
+              A = [a  b ; c  d],   A<tspan baseline-shift="sub" font-size="8">x</tspan> = [m  b ; n  d],   A<tspan baseline-shift="sub" font-size="8">y</tspan> = [a  m ; c  n]
             </text>
-          </g>
-
-          <g transform="translate(20, 125)">
-            <rect width="325" height="110" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
-            <text x="14" y="24" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#15803d">
-              ${isEn ? 'Solution for Variables (x &amp; y):' : 'متغیرات کی قیمتیں معلوم کرنا:'}
-            </text>
-            <text x="14" y="60" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
-              x = |A_x| / |A|
-            </text>
-            <text x="14" y="92" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
-              y = |A_y| / |A|
+            <text x="12" y="61" font-family="system-ui, sans-serif" font-size="9.8" fill="#475569">
+              ${isEn ? 'Replace column 1 by [m, n] for Aₓ; column 2 for Aᵧ' : 'Aₓ کے لیے پہلا کالم اور Aᵧ کے لیے دوسرا کالم [m, n] سے بدلیں'}
             </text>
           </g>
 
-          <g transform="translate(20, 250)">
-            <rect width="325" height="130" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
+          <g transform="translate(18, 128)">
+            <rect width="339" height="118" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+            <text x="14" y="22" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#15803d">
+              ${isEn ? 'Cramer’s Rule Solution (for |A| ≠ 0):' : 'کرائمر کے قانون سے x اور y کی قیمت:'}
+            </text>
+            <text x="18" y="54" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
+              x = |A<tspan baseline-shift="sub" font-size="11">x</tspan>| / |A| = (md − bn) / (ad − bc)
+            </text>
+            <text x="18" y="86" font-family="system-ui, sans-serif" font-size="16" font-weight="bold" fill="#0f172a">
+              y = |A<tspan baseline-shift="sub" font-size="11">y</tspan>| / |A| = (an − mc) / (ad − bc)
+            </text>
+            <text x="14" y="108" font-family="system-ui, sans-serif" font-size="9.8" fill="#475569">
+              ${isEn ? 'Check: Substitute (x, y) back into ax + by = m.' : 'تصدیق: حاصل شدہ (x, y) کو مساوات میں درج کر کے چیک کریں۔'}
+            </text>
+          </g>
+
+          <g transform="translate(18, 258)">
+            <rect width="339" height="132" rx="8" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1" />
             <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8">
-              ${isEn ? 'Matrix Inversion Method (معکوس طریقہ):' : 'معکوس طریقہ (Matrix Inversion):'}
+              ${isEn ? 'Matrix Inversion Method:' : 'معکوس طریقہ (Matrix Inversion Method):'}
             </text>
-            <text x="12" y="46" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#0f172a">
-              X = A⁻¹ · B
+            <text x="12" y="46" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#0f172a">
+              A·X = B   ⇒   X = A⁻¹ · B
             </text>
-            <text x="12" y="70" font-family="system-ui, sans-serif" font-size="12" fill="#334155">
+            <text x="12" y="70" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="#1e40af">
               A⁻¹ = (1 / |A|) · Adj(A)
             </text>
-            <text x="12" y="96" font-family="system-ui, sans-serif" font-size="10.5" fill="#475569">
-              Adj(A) swaps diagonal entries (a ↔ d) and changes signs of (-b, -c).
+            <text x="12" y="94" font-family="system-ui, sans-serif" font-size="10.2" fill="#334155">
+              Adj(A) = [d  −b ; −c  a]
+            </text>
+            <text x="12" y="114" font-family="system-ui, sans-serif" font-size="9.5" fill="#475569">
+              ${isEn ? 'Swap diagonal (a ↔ d) and negate off-diagonal (−b, −c).' : 'وتر (a ↔ d) کی جگہ بدلیں اور (−b, −c) کی علامت بدلیں۔'}
             </text>
           </g>
         </g>
@@ -1173,10 +1285,10 @@ export function generateEducationalSvg(options: DiagramOptions): string {
         <g transform="translate(35, 492)" filter="url(#cardShadow)">
           <rect width="770" height="62" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
           <text x="18" y="24" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8">
-            ✦ FBISE &amp; BISE Board Exam Alert (Class 9 &amp; 10):
+            ✦ FBISE &amp; BISE Board Exam Key Point (Class 9 Math, Unit 1):
           </text>
           <text x="18" y="44" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
-            ${isEn ? 'Matrix question carries compulsory 8 marks in FBISE/Punjab Section B. Always write Solution Set {(x, y)}.' : 'بورڈ امتحانات میں کالب کا لانگ سوال لازمی آتا ہے۔ آخر میں حل سیٹ {(x, y)} لکھنا ہرگز نہ بھولیں۔'}
+            ${isEn ? 'Always verify |A| ≠ 0 first; write the final answer clearly as Solution Set {(x, y)}.' : 'سب سے پہلے |A| ≠ 0 ثابت کریں اور آخر میں حل سیٹ {(x, y)} لکھنا ہرگز نہ بھولیں۔'}
           </text>
         </g>
       </svg>`;
@@ -1347,14 +1459,21 @@ export function generateEducationalSvg(options: DiagramOptions): string {
       </svg>`;
     }
 
-    // 2D. Calculus & Derivatives (or general Quadratic default)
-    // Default Quadratic Function & Parabola Plot for Math
-    const headerTitle = isEn
-      ? '📐 MATHEMATICS • QUADRATIC FUNCTIONS &amp; PARABOLA'
-      : '📐 ریاضی • دو درجی تفاعل اور پیرابولا گراف';
-    const headerSubtitle = isEn
-      ? 'Graph: y = ax² + bx + c, Vertex (h,k), Roots &amp; Quadratic Formula'
-      : 'گراف: y = ax² + bx + c، راس (Vertex)، اصل جڑیں (Roots) اور کلیہ';
+    // 2D. Quadratic Functions & Parabola (strictly matched so other Math topics don't wrongly show Parabola)
+    const isQuadratic =
+      text.includes('quadratic') ||
+      text.includes('parabola') ||
+      text.includes('discriminant') ||
+      text.includes('دو درجی') ||
+      text.includes('پیرابولا');
+
+    if (isQuadratic) {
+      const headerTitle = isEn
+        ? '📐 MATHEMATICS • QUADRATIC FUNCTIONS &amp; PARABOLA'
+        : '📐 ریاضی • دو درجی تفاعل اور پیرابولا گراف';
+      const headerSubtitle = isEn
+        ? 'Graph: y = ax² + bx + c, Vertex (h,k), Roots &amp; Quadratic Formula'
+        : 'گراف: y = ax² + bx + c، راس (Vertex)، اصل جڑیں (Roots) اور کلیہ';
 
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%">
       ${commonDefs}
@@ -1494,6 +1613,7 @@ export function generateEducationalSvg(options: DiagramOptions): string {
         </text>
       </g>
     </svg>`;
+    }
   }
 
   // =========================================================================
@@ -1881,47 +2001,49 @@ export function generateEducationalSvg(options: DiagramOptions): string {
         <g transform="translate(18, 45)">
           <rect width="304" height="60" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
           <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#7c3aed">
-            1. پہلا قانون حرکت (Law of Inertia):
+            ${isEn ? '1. First Law (Law of Inertia):' : '1. پہلا قانون حرکت (Law of Inertia):'}
           </text>
           <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-            جسم ساکن ہے تو ساکن رہے گا جب تک غیر متوازن قوت اثر نہ کرے۔
+            ${isEn ? 'State of rest or uniform motion persists unless net force acts.' : 'جسم ساکن ہے تو ساکن رہے گا جب تک غیر متوازن قوت اثر نہ کرے۔'}
           </text>
         </g>
 
         <g transform="translate(18, 115)">
           <rect width="304" height="65" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2" />
           <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#15803d">
-            2. دوسرا قانون حرکت: F = m × a ★
+            ${isEn ? '2. Second Law: F = m × a ★' : '2. دوسرا قانون حرکت: F = m × a ★'}
           </text>
           <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#166534">
-            قوت (F) اسراع (a) کے راست متناسب اور کمیت (m) کے الٹ متناسب ہے۔
+            ${isEn ? 'Acceleration a ∝ F (direct) and a ∝ 1/m (inverse).' : 'قوت (F) اسراع (a) کے راست متناسب اور کمیت (m) کے الٹ متناسب ہے۔'}
           </text>
         </g>
 
         <g transform="translate(18, 190)">
           <rect width="304" height="60" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
           <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#0284c7">
-            3. تیسرا قانون حرکت (Action = Reaction):
+            ${isEn ? '3. Third Law (Action = Reaction):' : '3. تیسرا قانون حرکت (Action = Reaction):'}
           </text>
           <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-            ہر عمل کا ایک برابر مگر مخالف سمت میں ردعمل ہوتا ہے۔
+            ${isEn ? 'Every action has an equal and opposite reaction force.' : 'ہر عمل کا ایک برابر مگر مخالف سمت میں ردعمل ہوتا ہے۔'}
           </text>
         </g>
 
-        <!-- Solved Box -->
-        <rect x="18" y="265" width="304" height="110" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
-        <text x="14" y="24" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">
-          📝 عددی مسئلہ (Numerical Solution):
-        </text>
-        <text x="14" y="46" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
-          Given: Mass m = 10 kg, Acceleration a = 5 m/s²
-        </text>
-        <text x="14" y="68" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#15803d">
-          Formula: F = m × a = 10 × 5 = 50 N
-        </text>
-        <text x="14" y="92" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          قوت کی SI اکائی نیوٹن (Newton = kg·m/s²) ہے۔
-        </text>
+        <!-- Solved Box (properly translated inside container) -->
+        <g transform="translate(18, 265)">
+          <rect width="304" height="110" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1" />
+          <text x="14" y="24" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">
+            ${isEn ? 'Solved Numerical Example:' : '📝 عددی مسئلہ (Numerical Solution):'}
+          </text>
+          <text x="14" y="46" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
+            Given: Mass m = 10 kg, Acceleration a = 5 m/s²
+          </text>
+          <text x="14" y="68" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#15803d">
+            Formula: F = m × a = 10 × 5 = 50 N
+          </text>
+          <text x="14" y="92" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+            ${isEn ? 'SI unit of Force is Newton (1 N = 1 kg·m/s²).' : 'قوت کی SI اکائی نیوٹن (Newton = kg·m/s²) ہے۔'}
+          </text>
+        </g>
       </g>
 
       <!-- Bottom Bar -->
@@ -1940,9 +2062,8 @@ export function generateEducationalSvg(options: DiagramOptions): string {
   // =========================================================================
   // PRIORITY 5: UNIVERSAL EDUCATIONAL CONCEPT WHITEBOARD SCHEMATIC
   // Tailored directly to the exact requested topic and subject!
-  // NEVER defaults to an unrelated animal cell or misleading diagram!
   // =========================================================================
-  const safeTopic = escapeXmlText(title || prompt.slice(0, 48));
+  const safeTopic = escapeXmlText((title || prompt || 'Concept Overview').slice(0, 52));
   const safeSubject = escapeXmlText(category || 'General Science');
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%">
@@ -1951,117 +2072,114 @@ export function generateEducationalSvg(options: DiagramOptions): string {
     <rect width="${width}" height="${height}" fill="none" stroke="#e2e8f0" stroke-width="2" rx="16" />
 
     <!-- Top Header -->
-    <g transform="translate(35, 25)">
-      <rect width="320" height="32" rx="16" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2" />
-      <text x="16" y="20" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#15803d">
-        📚 ${safeSubject.toUpperCase()} • CURRICULUM STUDY GUIDE
+    <g transform="translate(35, 22)">
+      <rect width="265" height="32" rx="16" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2" />
+      <text x="132.5" y="20" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#15803d">
+        ${safeSubject.toUpperCase()} • CONCEPT GUIDE
       </text>
-      <text x="340" y="21" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0f172a">
+      <text x="315" y="21" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#0f172a">
         ${safeTopic}
       </text>
     </g>
 
-    <!-- Left Column: Core Principles & Definitions -->
-    <g transform="translate(45, 75)" filter="url(#cardShadow)">
-      <rect width="400" height="395" rx="12" fill="#fafafa" stroke="#e2e8f0" stroke-width="1.2" />
+    <!-- Left Column: Visual Concept Flow -->
+    <g transform="translate(35, 72)" filter="url(#cardShadow)">
+      <rect width="380" height="404" rx="12" fill="#fafafa" stroke="#e2e8f0" stroke-width="1.2" />
       <text x="18" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#15803d">
-        ✦ موضوع کی بنیادی سائنسی و تعلیمی تعریف:
+        ${isEn ? '✦ Core Principles &amp; Concept Map' : '✦ موضوع کی بنیادی سائنسی و تعلیمی تعریف'}
       </text>
 
       <g transform="translate(18, 45)">
-        <rect width="364" height="65" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+        <rect width="344" height="68" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
         <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">
-          1. بنیادی تصور (Core Concept):
+          ${isEn ? '1. Definition &amp; Core Idea' : '1. بنیادی تصور (Core Concept)'}
         </text>
-        <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          ${safeTopic} نصاب کا لازمی حصہ ہے جو اہم اصولوں کی وضاحت کرتا ہے۔
+        <text x="12" y="43" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? `${safeTopic} defines essential relationships &amp; rules.` : `${safeTopic} نصاب کا لازمی حصہ ہے جو اہم اصول واضح کرتا ہے۔`}
         </text>
       </g>
 
-      <g transform="translate(18, 120)">
-        <rect width="364" height="75" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+      <g transform="translate(18, 124)">
+        <rect width="344" height="78" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
         <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#1d4ed8">
-          2. سائنسی میکانزم اور مراحل (Step Mechanics):
+          ${isEn ? '2. Step-by-Step Mechanism' : '2. سائنسی میکانزم اور مراحل'}
         </text>
-        <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          • مرحلہ وار فہم اور بنیادی متغیرات کی شناخت
+        <text x="12" y="44" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? '• Identify given quantities, inputs, or variables' : '• مرحلہ وار فہم اور بنیادی متغیرات کی شناخت'}
         </text>
-        <text x="12" y="58" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          • متعلقہ فارمولوں اور قواعد کا منظم اطلاق
+        <text x="12" y="62" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? '• Apply governing equations &amp; verify units' : '• متعلقہ فارمولوں اور قواعد کا منظم اطلاق'}
         </text>
       </g>
 
-      <g transform="translate(18, 205)">
-        <rect width="364" height="80" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+      <g transform="translate(18, 214)">
+        <rect width="344" height="78" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
         <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#7c3aed">
-          3. اہم اصطلاحات (Key Terminology):
+          ${isEn ? '3. Key Terminology' : '3. اہم اصطلاحات (Key Terminology)'}
         </text>
-        <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          سائنسی اصطلاحات کو انگریزی اور اردو دونوں میں یاد رکھیں۔
+        <text x="12" y="44" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? 'Master standard symbols, laws, and definitions.' : 'سائنسی اصطلاحات کو انگریزی اور اردو دونوں میں یاد رکھیں۔'}
         </text>
-        <text x="12" y="58" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          امتحانات میں درست اصطلاح پورے نمبر دلاتی ہے۔
+        <text x="12" y="62" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? 'Accurate notation secures full marks in exams.' : 'امتحانات میں درست اصطلاح پورے نمبر دلاتی ہے۔'}
         </text>
       </g>
 
-      <rect x="18" y="295" width="364" height="85" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2" />
-      <text x="24" y="322" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#15803d">
-        ✦ تصدیق شدہ سائنسی و تعلیمی خاکہ
+      <rect x="18" y="304" width="344" height="84" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2" />
+      <text x="28" y="330" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#15803d">
+        ${isEn ? '✦ Curriculum Study Overview' : '✦ تصدیق شدہ سائنسی و تعلیمی خاکہ'}
       </text>
-      <text x="24" y="344" font-family="system-ui, sans-serif" font-size="10" fill="#166534">
-        پاک لینگو تعلیمی نظام: وفاقی و صوبائی بورڈز کے عین مطابق تیار کردہ۔
+      <text x="28" y="352" font-family="system-ui, sans-serif" font-size="10" fill="#166534">
+        ${isEn ? 'Structured for FBISE &amp; Provincial BISE board syllabi.' : 'پاک لینگو تعلیمی نظام: وفاقی و صوبائی بورڈز کے عین مطابق۔'}
       </text>
     </g>
 
     <!-- Right Column: Curriculum Takeaways & Exam Tips -->
-    <g transform="translate(465, 75)" filter="url(#cardShadow)">
-      <rect width="340" height="395" rx="12" fill="#fafafa" stroke="#e2e8f0" stroke-width="1.2" />
+    <g transform="translate(430, 72)" filter="url(#cardShadow)">
+      <rect width="375" height="404" rx="12" fill="#fafafa" stroke="#e2e8f0" stroke-width="1.2" />
       <text x="18" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#0f172a">
-        ✦ بورڈ امتحانی رہنمائی (Exam Mastery):
+        ${isEn ? '✦ Board Exam Mastery Guide' : '✦ بورڈ امتحانی رہنمائی (Exam Mastery)'}
       </text>
 
       <g transform="translate(18, 45)">
-        <rect width="304" height="80" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+        <rect width="339" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
         <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#1d4ed8">
-          • امتحانی ساخت (Paper Pattern):
+          ${isEn ? '• Exam Question Pattern' : '• امتحانی ساخت (Paper Pattern)'}
         </text>
-        <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          اس موضوع سے کثیر الانتخابی (MCQs) اور
+        <text x="12" y="44" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? 'Covers MCQs, short definitions, and long derivations.' : 'اس موضوع سے MCQs اور مختصر سوالات لازمی آتے ہیں۔'}
         </text>
-        <text x="12" y="58" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          مختصر سوالات (Short Questions) لازمی پوچھے جاتے ہیں۔
+        <text x="12" y="62" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? 'Practice past 5-year FBISE/BISE board papers.' : 'سابقہ 5 سالہ بورڈ پیپرز کی مشق کریں۔'}
         </text>
       </g>
 
-      <g transform="translate(18, 135)">
-        <rect width="304" height="80" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+      <g transform="translate(18, 138)">
+        <rect width="339" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
         <text x="12" y="22" font-family="system-ui, sans-serif" font-size="11" font-weight="bold" fill="#ea580c">
-          • جوابی پرچے کا طریقہ (Presentation):
+          ${isEn ? '• Presentation Checklist' : '• جوابی پرچے کا طریقہ'}
         </text>
-        <text x="12" y="42" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          سب سے پہلے جامع تعریف، پھر فارمولا یا خاکہ،
+        <text x="12" y="44" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? '1. State definition  2. Write formula  3. Solve example' : 'سب سے پہلے تعریف، پھر فارمولا اور مثال درج کریں۔'}
         </text>
-        <text x="12" y="58" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
-          اور آخر میں روزمرہ مثال درج کریں۔
+        <text x="12" y="62" font-family="system-ui, sans-serif" font-size="10" fill="#475569">
+          ${isEn ? 'Box your final result with proper SI units.' : 'حتمی نتیجہ اور اکائیوں کو نمایاں باکس میں لکھیں۔'}
         </text>
       </g>
 
-      <g transform="translate(18, 225)">
-        <rect width="304" height="150" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
+      <g transform="translate(18, 232)">
+        <rect width="339" height="156" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1" />
         <text x="14" y="24" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#1d4ed8">
-          ★ سنہری نصابی اصول (Key Takeaway):
+          ${isEn ? '★ Key Summary Takeaways' : '★ سنہری نصابی اصول (Key Takeaway)'}
         </text>
-        <text x="14" y="48" font-family="system-ui, sans-serif" font-size="10.5" fill="#1e40af">
-          موضوع: ${safeTopic}
+        <text x="14" y="50" font-family="system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#1e40af">
+          ${isEn ? `Topic: ${safeTopic}` : `موضوع: ${safeTopic}`}
         </text>
-        <text x="14" y="70" font-family="system-ui, sans-serif" font-size="10" fill="#334155">
-          • کسی بھی سوال میں اکائیوں (Units) کا اندراج نہ بھولیں
+        <text x="14" y="74" font-family="system-ui, sans-serif" font-size="10" fill="#334155">
+          ${isEn ? '• Label every diagram axis, component, and unit cleanly' : '• کسی بھی سوال میں اکائیوں کا اندراج نہ بھولیں'}
         </text>
-        <text x="14" y="90" font-family="system-ui, sans-serif" font-size="10" fill="#334155">
-          • ریاضیاتی و سائنسی مساواتوں کو نمایاں باکس میں لکھیں
-        </text>
-        <text x="14" y="110" font-family="system-ui, sans-serif" font-size="10" fill="#334155">
-          • سابقہ 5 سالہ بورڈ پیپرز کے سوالات کی مشق کریں
+        <text x="14" y="96" font-family="system-ui, sans-serif" font-size="10" fill="#334155">
+          ${isEn ? '• Click Regenerate for a fresh custom visual breakdown' : '• مزید وضاحت کے لیے Regenerate بٹن استعمال کریں'}
         </text>
       </g>
     </g>
@@ -2070,10 +2188,10 @@ export function generateEducationalSvg(options: DiagramOptions): string {
     <g transform="translate(35, 492)" filter="url(#cardShadow)">
       <rect width="770" height="62" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" />
       <text x="18" y="24" font-family="system-ui, sans-serif" font-size="11.5" font-weight="bold" fill="#15803d">
-        ✦ بورڈ نصاب تصدیق (FBISE &amp; Provincial BISE Boards):
+        ${isEn ? '✦ Academic Alignment (FBISE &amp; Provincial BISE Boards):' : '✦ بورڈ نصاب تصدیق (FBISE &amp; Provincial BISE Boards):'}
       </text>
       <text x="18" y="44" font-family="system-ui, sans-serif" font-size="10.5" fill="#334155">
-        ${isEn ? 'PakLingo AI verified curriculum diagram strictly aligned with Pakistani academic syllabi.' : 'پاک لینگو سائنسی تصدیق شدہ نصابی خاکہ: وفاقی و صوبائی تعلیمی بورڈز کے نصاب کے عین مطابق۔'}
+        ${isEn ? 'PakLingo AI educational visual guide tailored to Pakistani board curricula.' : 'پاک لینگو سائنسی تصدیق شدہ نصابی خاکہ: وفاقی و صوبائی تعلیمی بورڈز کے عین مطابق۔'}
       </text>
     </g>
   </svg>`;

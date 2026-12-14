@@ -6,11 +6,15 @@ import {
   getFastModelConfig,
   extractGeminiTextOrThrow,
   sendGeminiError,
+  ServerLRUCache,
+  deduplicateRequest,
 } from '../geminiService.js';
 import { getGlobalLanguageDirective } from '../languageDirectives.js';
 import { validateBase64Payload, ALLOWED_DOCUMENT_MIMES } from '../utils/fileValidation.js';
 
 export const legalRouter = Router();
+
+const legalQueryCache = new ServerLRUCache<any>(250, 2 * 60 * 60 * 1000);
 
 // Helper for Legal Language Prompting
 export function getLegalLanguageInstruction(lang?: string): string {
@@ -56,29 +60,44 @@ CORE PRINCIPLES & SAFETY RULES:
 "> Notice: This information is for general educational awareness only and does not constitute formal legal advice or create an attorney-client relationship. Always consult a qualified, licensed advocate registered with a Provincial Bar Council for case-specific matters."
 ${getLegalLanguageInstruction(language)}`;
 
+  const canCache = !context || !String(context).trim();
+  const cacheKey = canCache ? `legal_ask_${language}_${category || 'all'}_${province || 'all'}_${question.toLowerCase().slice(0, 220)}` : null;
+  if (cacheKey) {
+    const cached = legalQueryCache.get(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache-Status', 'HIT');
+      return res.json({ ...cached, cached: true });
+    }
+  }
+
   const prompt = `Category: ${category || 'General Law'}\nProvince/Jurisdiction: ${province || 'All Pakistan / Provincial'}\nCitizen Question: "${question}"\n${context ? `Additional Context Provided by Citizen: "${context}"` : ''}`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Legal Ask',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      22000
-    );
-    const legalResponse = extractGeminiTextOrThrow(response, 'Legal question', usedModel);
-    return res.json({
-      legalResponse,
-      guidance: legalResponse,
-      answer: legalResponse,
-      text: legalResponse,
-    });
+    const runAsk = async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Legal Ask',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        22000
+      );
+      const legalResponse = extractGeminiTextOrThrow(response, 'Legal question', usedModel);
+      return {
+        legalResponse,
+        guidance: legalResponse,
+        answer: legalResponse,
+        text: legalResponse,
+      };
+    };
+    const payload = cacheKey ? await deduplicateRequest(cacheKey, runAsk) : await runAsk();
+    if (cacheKey) legalQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Legal Ask Error:', err?.message || err);
     return sendGeminiError(res, err, 'Legal question');
@@ -405,24 +424,35 @@ CORE PRINCIPLES & STATUTORY ACCURACY:
 "> Notice: Educational awareness of citizen rights under Pakistani statutes. For active legal disputes or enforcement, engage a qualified advocate."
 ${getLegalLanguageInstruction(language)}`;
 
+  const cacheKey = `legal_rights_${language}_${String(category || '').toLowerCase()}_${String(topic || '').toLowerCase().slice(0, 200)}`;
+  const cached = legalQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Rights Category: ${category || 'Fundamental Rights'}\nSpecific Question / Topic: "${topic || 'General Rights Overview'}"`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Legal Rights',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      24000
-    );
-    const rightsInfo = extractGeminiTextOrThrow(response, 'Legal rights lookup', usedModel);
-    return res.json({ rightsInfo });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Legal Rights',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        24000
+      );
+      const rightsInfo = extractGeminiTextOrThrow(response, 'Legal rights lookup', usedModel);
+      return { rightsInfo };
+    });
+    legalQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Legal Rights Error:', err?.message || err);
     return sendGeminiError(res, err, 'Legal rights lookup');
@@ -459,24 +489,35 @@ CORE PRINCIPLES:
 "> Notice: General terminology definition for civic literacy under Pakistani legal practice."
 ${getLegalLanguageInstruction(language)}`;
 
+  const cacheKey = `legal_term_${language}_${String(category || '').toLowerCase()}_${term.trim().toLowerCase().slice(0, 180)}`;
+  const cached = legalQueryCache.get(cacheKey);
+  if (cached) {
+    res.setHeader('X-Cache-Status', 'HIT');
+    return res.json({ ...cached, cached: true });
+  }
+
   const prompt = `Term to Explain: "${term}"\nCategory: ${category || 'General Legal / Revenue Term'}`;
 
   try {
-    let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
-    const response = await callWithCandidateModels(
-      'Legal Term Definition',
-      (modelName, signal) => {
-        usedModel = modelName;
-        return ai.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
-        });
-      },
-      22000
-    );
-    const definition = extractGeminiTextOrThrow(response, 'Legal term explanation', usedModel);
-    return res.json({ definition });
+    const payload = await deduplicateRequest(cacheKey, async () => {
+      let usedModel = getOrderedCandidateModels()[0] || 'gemini-4-hydrogen';
+      const response = await callWithCandidateModels(
+        'Legal Term Definition',
+        (modelName, signal) => {
+          usedModel = modelName;
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: getFastModelConfig(modelName, { systemInstruction, abortSignal: signal }),
+          });
+        },
+        22000
+      );
+      const definition = extractGeminiTextOrThrow(response, 'Legal term explanation', usedModel);
+      return { definition };
+    });
+    legalQueryCache.set(cacheKey, payload);
+    return res.json(payload);
   } catch (err: any) {
     console.error('Legal Term Error:', err?.message || err);
     return sendGeminiError(res, err, 'Legal term explanation');

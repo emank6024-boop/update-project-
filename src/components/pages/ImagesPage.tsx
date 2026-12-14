@@ -9,16 +9,30 @@ import {
   X,
   RefreshCw,
   AlertCircle,
-  ExternalLink,
   BookmarkPlus,
   Check,
+  Copy,
 } from 'lucide-react';
 import { LanguageCode } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { workspaceService, WorkspaceImageItem } from '../../lib/workspaceService';
+import { saveAssetToFirestore } from '../../lib/firestoreService';
 import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Bdi } from '../../utils/bidi';
+import {
+  buildDiagramKey,
+  copyImageToClipboard,
+  downloadImageFile,
+  isLegacyBrokenExternalUrl,
+  loadPersistedDiagram,
+  persistDiagramToCloud,
+} from '../../lib/diagramStorageService';
+import {
+  useDebouncedValue,
+  useAbortableRequest,
+  isAbortError,
+} from '../../utils/useOptimizedSearch';
 
 interface ImagesPageProps {
   selectedLanguage: LanguageCode;
@@ -51,10 +65,13 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState('');
+  const debouncedHistoryFilter = useDebouncedValue(historyFilter, 250);
   const [lightboxItem, setLightboxItem] = useState<WorkspaceImageItem | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [failedIds, setFailedIds] = useState<Record<string, boolean>>({});
   const [savedLibraryIds, setSavedLibraryIds] = useState<Record<string, boolean>>({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { nextSignal } = useAbortableRequest();
 
   const loadImages = useCallback(async () => {
     setIsLoadingGallery(true);
@@ -72,62 +89,133 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
     loadImages();
   }, [loadImages]);
 
-  const handleGenerateImage = async (e?: React.FormEvent, overridePrompt?: string) => {
+  const handleGenerateImage = async (
+    e?: React.FormEvent,
+    overridePrompt?: string,
+    forceRegenerate = false
+  ) => {
     if (e) e.preventDefault();
     const targetPrompt = (overridePrompt !== undefined ? overridePrompt : prompt).trim();
-    if (!targetPrompt || isGenerating) return;
+    if (!targetPrompt) return;
 
     setError(null);
+    const targetLang = selectedLanguage === 'ur' ? 'ur' : 'en';
+    const diagramKey = buildDiagramKey({
+      topic: targetPrompt,
+      subject: category,
+      category,
+      aspectRatio,
+      language: targetLang,
+    });
+
+    if (!forceRegenerate) {
+      const cached = await loadPersistedDiagram({
+        userId: user?.id,
+        diagramKey,
+      });
+      if (cached?.imageUrl) {
+        const existing = images.find((item) => item.imageUrl === cached.imageUrl);
+        if (existing) {
+          setImages((prev) => [existing, ...prev.filter((i) => i.id !== existing.id)]);
+          setLightboxItem(existing);
+        } else {
+          const saved = await workspaceService.saveImageItem(
+            {
+              title: cached.title || targetPrompt.slice(0, 90),
+              prompt: targetPrompt,
+              imageUrl: cached.imageUrl,
+              sourceName: cached.sourceName,
+              category,
+              aspectRatio,
+            },
+            user?.id
+          );
+          setImages((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)]);
+          setLightboxItem(saved);
+        }
+        if (overridePrompt === undefined) {
+          setPrompt('');
+        }
+        return;
+      }
+    }
+
+    const { signal, isCurrent } = nextSignal();
     setIsGenerating(true);
 
     try {
       const res = await apiFetch('/api/image/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal,
         body: JSON.stringify({
           prompt: targetPrompt,
           title: targetPrompt.slice(0, 80),
+          subject: category,
           category,
           aspectRatio,
-          language: selectedLanguage,
+          language: targetLang,
+          forceRegenerate,
         }),
       });
 
       const data = await parseApiJsonOrThrow(
         res,
         '/api/image/generate',
-        t('images.notFoundError', 'No matching verified image or diagram was found for this query.')
+        t('images.notFoundError', 'Could not generate a diagram for this topic.')
       );
+      if (!isCurrent()) return;
+
       if (!data.imageUrl) {
         throw new Error(
           data.message ||
             data.error ||
-            t('images.notFoundError', 'No matching verified image or diagram was found for this query.')
+            t('images.notFoundError', 'Could not generate a diagram for this topic.')
         );
       }
 
+      const persisted = await persistDiagramToCloud({
+        userId: user?.id,
+        diagramKey,
+        topic: targetPrompt,
+        title: data.title || targetPrompt.slice(0, 90),
+        subject: category,
+        category,
+        aspectRatio,
+        language: targetLang,
+        imageUrl: data.imageUrl,
+        provider: data.provider,
+        sourceName: data.sourceName,
+      });
+      if (!isCurrent()) return;
+
+      const finalUrl = persisted.imageUrl || data.imageUrl;
       const saved = await workspaceService.saveImageItem(
         {
           title: data.title || targetPrompt.slice(0, 90),
           prompt: targetPrompt,
-          imageUrl: data.imageUrl,
-          sourceUrl: data.sourceUrl,
+          imageUrl: finalUrl,
           sourceName: data.sourceName,
           category,
           aspectRatio,
         },
         user?.id
       );
+      if (!isCurrent()) return;
 
+      setFailedIds({});
       setImages((prev) => [saved, ...prev.filter((i) => i.id !== saved.id)]);
       if (overridePrompt === undefined) {
         setPrompt('');
       }
       setLightboxItem(saved);
     } catch (err: any) {
-      setError(err?.message || t('images.notFoundError', 'Unable to find or load an image for this prompt.'));
+      if (isAbortError(err) || !isCurrent()) return;
+      setError(err?.message || t('images.notFoundError', 'Unable to generate or load a diagram for this prompt.'));
     } finally {
-      setIsGenerating(false);
+      if (isCurrent()) {
+        setIsGenerating(false);
+      }
     }
   };
 
@@ -140,29 +228,55 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
     await workspaceService.deleteImageItem(id, user?.id);
   };
 
-  const handleDownload = (item: WorkspaceImageItem) => {
-    const a = document.createElement('a');
-    a.href = item.imageUrl;
-    a.download = `${(item.title || 'paklingo-image').replace(/[^a-z0-9-_]+/gi, '_').slice(0, 48)}.png`;
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  const handleDownload = async (item: WorkspaceImageItem) => {
+    await downloadImageFile(item.imageUrl, item.title || item.prompt || 'paklingo-diagram');
+  };
+
+  const handleCopyImage = async (item: WorkspaceImageItem) => {
+    try {
+      await copyImageToClipboard(item.imageUrl);
+      setCopiedId(item.id);
+      setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 2000);
+    } catch {}
   };
 
   const handleSaveToLibrary = async (item: WorkspaceImageItem) => {
     try {
-      await workspaceService.saveLibraryItem(
+      const saved = await workspaceService.saveLibraryItem(
         {
           title: item.title || item.prompt,
           itemType: 'image',
           dataUrl: item.imageUrl,
-          content: `Prompt: ${item.prompt}${item.sourceName ? `\nSource: ${item.sourceName}` : ''}`,
+          mimeType: item.imageUrl.endsWith('.svg') ? 'image/svg+xml' : 'image/png',
+          content: `Prompt: ${item.prompt}${item.sourceName ? `\nSource: ${item.sourceName}` : ''}\n[Diagram URL]: ${item.imageUrl}`,
           subject: item.category || 'Visual',
           language: selectedLanguage,
         },
         user?.id
       );
+      if (user?.id) {
+        await saveAssetToFirestore(user.id, {
+          id: saved?.id || item.id,
+          title: item.title || item.prompt,
+          itemType: 'image',
+          imageUrl: item.imageUrl,
+          sourceName: item.sourceName,
+          mimeType: item.imageUrl.endsWith('.svg') ? 'image/svg+xml' : 'image/png',
+          content: `Prompt: ${item.prompt}${item.sourceName ? `\nSource: ${item.sourceName}` : ''}\n[Diagram URL]: ${item.imageUrl}`,
+          subject: item.category || 'Visual',
+          language: selectedLanguage,
+        }).catch(async () => {
+          await saveAssetToFirestore(user.id!, {
+            id: saved?.id || item.id,
+            title: item.title || item.prompt,
+            itemType: 'image',
+            mimeType: item.imageUrl.endsWith('.svg') ? 'image/svg+xml' : 'image/png',
+            content: `Prompt: ${item.prompt}${item.sourceName ? `\nSource: ${item.sourceName}` : ''}\n[Diagram URL]: ${item.imageUrl}`,
+            subject: item.category || 'Visual',
+            language: selectedLanguage,
+          }).catch(() => {});
+        });
+      }
       setSavedLibraryIds((prev) => ({ ...prev, [item.id]: true }));
       onImageSavedToLibrary?.();
     } catch (err: any) {
@@ -171,7 +285,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
   };
 
   const filteredImages = useMemo(() => {
-    const q = historyFilter.trim().toLowerCase();
+    const q = (historyFilter.trim() ? debouncedHistoryFilter : '').trim().toLowerCase();
     if (!q) return images;
     return images.filter(
       (item) =>
@@ -179,7 +293,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
         (item.prompt || '').toLowerCase().includes(q) ||
         (item.category || '').toLowerCase().includes(q)
     );
-  }, [images, historyFilter]);
+  }, [images, historyFilter, debouncedHistoryFilter]);
 
   const starterTopics = [
     {
@@ -232,12 +346,22 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
               onChange={(e) => setPrompt(e.target.value)}
               placeholder={t('images.promptPlaceholder', 'Describe a diagram or visual...')}
               aria-label={t('images.promptPlaceholder', 'Image search or diagram prompt')}
-              className="w-full ps-9 pe-3 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start"
+              className="w-full ps-9 pe-8 py-2.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] text-sm text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start"
             />
+            {prompt && (
+              <button
+                type="button"
+                onClick={() => setPrompt('')}
+                aria-label={t('common.clear', 'Clear search')}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <button
             type="submit"
-            disabled={!prompt.trim() || isGenerating}
+            disabled={!prompt.trim()}
             className="px-4 py-2.5 rounded-lg bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 shrink-0"
           >
             {isGenerating ? (
@@ -289,8 +413,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                 key={topic.query}
                 type="button"
                 onClick={() => handleGenerateImage(undefined, topic.query)}
-                disabled={isGenerating}
-                className="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer disabled:opacity-45"
+                className="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[11px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer"
               >
                 {topic.label}
               </button>
@@ -370,9 +493,10 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredImages.map((item) => {
-            const isFailed = Boolean(failedIds[item.id]);
+            const isFailed = Boolean(failedIds[item.id]) || isLegacyBrokenExternalUrl(item.imageUrl);
             const isConfirming = confirmDeleteId === item.id;
             const isSavedToLib = Boolean(savedLibraryIds[item.id]);
+            const isItemCopied = copiedId === item.id;
 
             return (
               <div
@@ -381,14 +505,26 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
               >
                 <div
                   onClick={() => setLightboxItem(item)}
-                  className="relative aspect-[4/3] bg-[var(--surface-secondary)] flex items-center justify-center overflow-hidden cursor-pointer group"
+                  className="relative aspect-[4/3] bg-white flex items-center justify-center overflow-hidden cursor-pointer group"
                 >
                   {isFailed ? (
-                    <div className="p-4 text-center space-y-1">
+                    <div
+                      className="p-4 text-center space-y-2 bg-[var(--surface-secondary)] w-full h-full flex flex-col items-center justify-center"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <ImageIcon className="w-6 h-6 text-[var(--text-secondary)] mx-auto opacity-70" />
                       <p className="text-[11px] text-[var(--text-secondary)]">
-                        {t('images.previewUnavailable', 'Preview unavailable from source host')}
+                        {t('images.previewUnavailable', 'Legacy image unavailable — regenerate to refresh')}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateImage(undefined, item.prompt || item.title, true)}
+                        disabled={isGenerating}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>{t('visual.regenerate', 'Regenerate')}</span>
+                      </button>
                     </div>
                   ) : (
                     <img
@@ -419,12 +555,35 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
+                        onClick={() => handleCopyImage(item)}
+                        className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        title={isItemCopied ? t('common.copied', 'Copied!') : t('visual.copyImage', 'Copy Image')}
+                        aria-label={t('visual.copyImage', 'Copy Image')}
+                      >
+                        {isItemCopied ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDownload(item)}
                         className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                        title={t('images.download', 'Download image')}
-                        aria-label={t('images.download', 'Download image')}
+                        title={t('images.download', 'Download PNG')}
+                        aria-label={t('images.download', 'Download PNG')}
                       >
                         <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleGenerateImage(undefined, item.prompt || item.title, true)}
+                        disabled={isGenerating}
+                        className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                        title={t('visual.regenerate', 'Regenerate')}
+                        aria-label={t('visual.regenerate', 'Regenerate')}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
                       </button>
                       <button
                         type="button"
@@ -500,17 +659,29 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
                 )}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {lightboxItem.sourceUrl && (
-                  <a
-                    href={lightboxItem.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{t('images.sourceLabel', 'Source')}</span>
-                  </a>
-                )}
+                <button
+                  type="button"
+                  onClick={() => handleGenerateImage(undefined, lightboxItem.prompt || lightboxItem.title, true)}
+                  disabled={isGenerating}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">{t('visual.regenerate', 'Regenerate')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopyImage(lightboxItem)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedId === lightboxItem.id ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {copiedId === lightboxItem.id ? t('common.copied', 'Copied!') : t('visual.copyImage', 'Copy')}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleDownload(lightboxItem)}
@@ -530,7 +701,7 @@ export const ImagesPage: React.FC<ImagesPageProps> = ({
               </div>
             </div>
 
-            <div className="flex-1 bg-[var(--background)] p-4 flex items-center justify-center overflow-auto">
+            <div className="flex-1 bg-white p-4 flex items-center justify-center overflow-auto">
               <img
                 src={lightboxItem.imageUrl}
                 alt={lightboxItem.title}

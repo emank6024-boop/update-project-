@@ -11,6 +11,7 @@ import {
   Scale,
   Building2,
   Bot,
+  X,
 } from 'lucide-react';
 import { LanguageCode, PageId } from '../../types';
 import { useAuth } from '../../context/AuthContext';
@@ -26,6 +27,7 @@ import {
 } from '../../lib/firestoreService';
 import { workspaceService } from '../../lib/workspaceService';
 import { Bdi } from '../../utils/bidi';
+import { useDebouncedValue } from '../../utils/useOptimizedSearch';
 
 interface HistoryPageProps {
   onSelectPage: (page: PageId) => void;
@@ -41,13 +43,15 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [items, setItems] = useState<FeatureHistoryItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [immediateSearch, setImmediateSearch] = useState<string | null>(null);
+  const debouncedSearch = useDebouncedValue(search, 260);
   const [activeTab, setActiveTab] = useState<string>('all');
 
-  const loadHistory = useCallback(async () => {
+  const loadHistory = useCallback(async (forceRefresh = false) => {
     setIsLoading(true);
     try {
       const localHistory = loadAllFeaturesHistory(user?.id);
-      const workspace = await workspaceService.getWorkspaceState(user?.id).catch(() => null);
+      const workspace = await workspaceService.getWorkspaceState(user?.id, forceRefresh).catch(() => null);
 
       const mergedMap = new Map<string, FeatureHistoryItem>();
       for (const localItem of localHistory) {
@@ -85,7 +89,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   }, [user?.id]);
 
   useEffect(() => {
-    loadHistory();
+    loadHistory(false);
   }, [loadHistory]);
 
   const handleDelete = async (item: FeatureHistoryItem) => {
@@ -215,15 +219,16 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     { id: 'government', label: t('history.moduleGovernment', 'Government Assistant') },
   ];
 
+  const effectiveSearch = (immediateSearch ?? (search.trim() ? debouncedSearch : '')).trim().toLowerCase();
+
   const filtered = items.filter((item) => {
     const matchesTab = activeTab === 'all' || item.module === activeTab;
-    const q = search.toLowerCase();
     const matchesSearch =
-      !q ||
-      item.title.toLowerCase().includes(q) ||
-      (item.subtitle && item.subtitle.toLowerCase().includes(q)) ||
-      (item.query && item.query.toLowerCase().includes(q)) ||
-      item.module.toLowerCase().includes(q);
+      !effectiveSearch ||
+      item.title.toLowerCase().includes(effectiveSearch) ||
+      (item.subtitle && item.subtitle.toLowerCase().includes(effectiveSearch)) ||
+      (item.query && item.query.toLowerCase().includes(effectiveSearch)) ||
+      item.module.toLowerCase().includes(effectiveSearch);
     return matchesTab && matchesSearch;
   });
 
@@ -249,7 +254,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
         <button
           type="button"
-          onClick={loadHistory}
+          onClick={() => loadHistory(true)}
           className="px-3.5 py-2 rounded-xl border border-[var(--border)] hover:bg-[var(--surface-secondary)] text-xs font-semibold flex items-center gap-1.5 transition-colors self-start sm:self-auto cursor-pointer text-[var(--text-primary)]"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -282,27 +287,65 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           type="text"
           dir="auto"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setImmediateSearch(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              setImmediateSearch(search);
+            }
+          }}
           placeholder={t('history.searchPlaceholder', 'Search conversation titles, questions, or subjects...')}
-          className="w-full py-2.5 ps-9 pe-3 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
+          aria-label={t('history.searchPlaceholder', 'Search history')}
+          className="w-full py-2.5 ps-9 pe-9 bg-[var(--surface)] border border-[var(--border)] rounded-xl text-xs text-[var(--text-primary)] placeholder-[var(--input-placeholder)] text-start focus:outline-hidden focus:ring-2 focus:ring-emerald-600"
         />
+        {search && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearch('');
+              setImmediateSearch(null);
+            }}
+            aria-label={t('common.clear', 'Clear search')}
+            className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* List */}
-      {isLoading ? (
+      {isLoading && items.length === 0 ? (
         <div className="p-10 text-center text-xs text-[var(--text-secondary)] flex items-center justify-center gap-2">
           <RefreshCw className="w-4 h-4 animate-spin text-emerald-700 dark:text-emerald-400" />
           <span>{t('common.loading', 'Loading history...')}</span>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="p-12 text-center rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2">
+        <div className="p-12 text-center rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
           <Clock className="w-8 h-8 text-[var(--text-secondary)] mx-auto opacity-60" />
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-            {t('history.emptyTitle', 'No Saved History for this Category')}
+            {search || activeTab !== 'all'
+              ? t('history.noSearchResults', 'No matching history items found')
+              : t('history.emptyTitle', 'No Saved History for this Category')}
           </h3>
           <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
             {t('history.emptyDesc', 'Inquiries made across PakLingo AI persist automatically.')}
           </p>
+          {(search || activeTab !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setImmediateSearch(null);
+                setActiveTab('all');
+              }}
+              className="mt-1 px-3.5 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+            >
+              {t('common.clear', 'Clear filters')}
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -322,7 +365,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                       <span className="text-xs font-bold text-[var(--text-primary)] truncate max-w-md" dir="auto">
                         {item.title || item.query}
                       </span>
-                      <span className={`px-2 py-0.5 rounded-full border text-[9px] font-bold shrink-0 ${badge.bg}`}>
+                      <span className={`px-2 py-0.5 rounded-md border text-[9px] font-bold shrink-0 ${badge.bg}`}>
                         {badge.label}
                       </span>
                       {item.subject && (

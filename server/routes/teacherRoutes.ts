@@ -19,7 +19,11 @@ import {
   ServerLRUCache,
   deduplicateRequest,
 } from '../geminiService.js';
-import { getGlobalLanguageDirective, getLanguageName } from '../languageDirectives.js';
+import {
+  getGlobalLanguageDirective,
+  getLanguageName,
+  MATH_FORMATTING_DIRECTIVE,
+} from '../languageDirectives.js';
 import { requireAuth, requireRole, AuthenticatedRequest } from '../firebaseAuth.js';
 import { ALLOWED_DOCUMENT_MIMES, validateBase64Payload } from '../utils/fileValidation.js';
 import { extractPdfFromBase64 } from '../utils/pdfExtractor.js';
@@ -95,12 +99,7 @@ export function getEducationLanguageInstruction(lang?: string): string {
 ADDITIONAL EDUCATIONAL INSTRUCTION:
 Deliver the entire educational response, headings, definitions, examples, and exam tips strictly in ${langName}. Do NOT mix English and Urdu together or add parenthetical English terms inside non-English text (keep only standard KaTeX formulas, SI unit symbols, chemical symbols, or programming code where appropriate).
 
-MATHEMATICAL AND SCIENTIFIC FORMULA DIRECTIVE:
-All mathematical formulas, equations, fractions, square roots, powers, and chemical equations MUST be properly formatted with LaTeX math delimiters so they render via KaTeX:
-- Inline math: $x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$ or $a^2 + b^2 = c^2$
-- Display math: $$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$
-- Chemical equations: $6\\mathrm{CO}_2 + 6\\mathrm{H}_2\\mathrm{O} \\longrightarrow \\mathrm{C}_6\\mathrm{H}_{12}\\mathrm{O}_6 + 6\\mathrm{O}_2$
-- Never leave raw un-delimited LaTeX or raw backslash formulas without $ delimiters.`;
+${MATH_FORMATTING_DIRECTIVE}`;
 }
 
 // Subject Visual Meta and Domain Boundaries for Teacher
@@ -187,12 +186,7 @@ export function getSubjectVisual(subject: string): { icon: string; name: string;
 }
 
 const MATH_AND_SCIENCE_FORMATTING_RULE = `
-4. MATHEMATICAL & SCIENTIFIC FORMULA FORMATTING:
-   - Format ALL mathematical formulas, fractions, powers, roots, and chemical equations using standard KaTeX markdown syntax.
-   - Use inline math $formula$ within sentences, e.g. $x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$, $a^2 + b^2 = c^2$, $\\mathrm{H_2O}$.
-   - Use block math $$ formula $$ on separate lines for main formulas, steps, derivations, and chemical equations.
-   - NEVER output raw un-bracketed LaTeX commands like \\frac or \\sqrt without enclosing in $ or $$.
-   - Never display raw dollar signs for currency; write 'Rs.' or 'PKR'.`;
+4. ${MATH_FORMATTING_DIRECTIVE}`;
 
 // Helper to stream or return JSON for text-based teacher endpoints
 async function handleTeacherTextGeneration(

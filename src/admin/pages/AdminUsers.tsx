@@ -8,11 +8,20 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  X,
 } from 'lucide-react';
 import { AdminAPI } from '../api';
 import { AppUserRecord, Pagination } from '../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { Bdi } from '../../utils/bidi';
+import {
+  useDebouncedValue,
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface AdminUsersProps {
   onSelectUserDetail: (userId: string) => void;
@@ -25,29 +34,61 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 280);
+  const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [providerFilter, setProviderFilter] = useState<string>('all');
   const [actionBanner, setActionBanner] = useState<string | null>(null);
   const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
+  const { nextSignal } = useAbortableRequest();
 
-  const loadUsers = useCallback(async () => {
+  const effectiveSearch = (immediateQuery ?? debouncedSearch).trim();
+
+  const loadUsers = useCallback(async (forceRefresh = false) => {
+    const cacheKey = buildSearchCacheKey({
+      search: effectiveSearch,
+      status: statusFilter,
+      page: pagination.page,
+      limit: pagination.limit,
+    });
+    if (!forceRefresh) {
+      const cached = getCachedSearchResult<{ users: AppUserRecord[]; pagination: Pagination }>(
+        'admin-users',
+        cacheKey,
+        'admin'
+      );
+      if (cached) {
+        setUsers(cached.users);
+        setPagination(cached.pagination);
+        setIsLoading(false);
+        return;
+      }
+    }
+
+    const { signal, isCurrent } = nextSignal();
     setIsLoading(true);
     setError(null);
     try {
       const res = await AdminAPI.getUsers({
         page: pagination.page,
         limit: pagination.limit,
-        search,
+        search: effectiveSearch || undefined,
         status: statusFilter === 'all' ? undefined : statusFilter,
+        signal,
       });
+      if (!isCurrent()) return;
       setUsers(res.users);
       setPagination(res.pagination);
+      setCachedSearchResult('admin-users', cacheKey, res, 25_000, 'admin');
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err.message || t('admin.errorFetchUsers', 'Failed to fetch user directory.'));
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+      }
     }
-  }, [pagination.page, pagination.limit, search, statusFilter, t]);
+  }, [pagination.page, pagination.limit, effectiveSearch, statusFilter, nextSignal, t]);
 
   useEffect(() => {
     loadUsers();
@@ -103,7 +144,7 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={loadUsers}
+            onClick={() => loadUsers(true)}
             className="px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -121,14 +162,47 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({ onSelectUserDetail }) =>
             dir="auto"
             placeholder={t('admin.searchUsersPlaceholder', 'Search by citizen name or email address...')}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full ps-9 pe-4 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:border-[var(--accent)]"
+            onChange={(e) => {
+              setImmediateQuery(null);
+              setSearch(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setImmediateQuery(search);
+                setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+              }
+            }}
+            className="w-full ps-9 pe-16 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:border-[var(--accent)]"
           />
+          <div className="absolute end-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+            {isLoading && visibleUsers.length > 0 && (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+            )}
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setImmediateQuery('');
+                  setSearch('');
+                  setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+                }}
+                aria-label={t('common.clearSearch', 'Clear search')}
+                className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2 w-full md:w-auto">
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
             aria-label={t('admin.colStatus', 'Status')}
             className="px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] cursor-pointer"
           >

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { Telemetry } from '../lib/telemetry';
 import {
   auth,
@@ -13,7 +13,14 @@ import {
   signOut,
   checkRedirectResult,
 } from '../lib/firebase';
-import { syncUserProfileToFirestore } from '../lib/firestoreService';
+import {
+  syncUserProfileToFirestore,
+  loadUserProfileFromFirestore,
+  syncUserSettingsToFirestore,
+  clearFirestoreUserCache,
+} from '../lib/firestoreService';
+import { workspaceService, clearWorkspaceCache } from '../lib/workspaceService';
+import { clearClientSearchCache } from '../utils/useOptimizedSearch';
 import { apiFetch, parseApiJsonOrThrow, parseJsonSafely } from '../lib/apiClient';
 import { LanguageCode } from '../types';
 
@@ -83,10 +90,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const activeUserIdRef = useRef<string | null>(null);
+
+  const clearAllUserCaches = useCallback(() => {
+    clearFirestoreUserCache();
+    clearWorkspaceCache();
+    clearClientSearchCache();
+  }, []);
 
   // Validate active session token against server on initial load
   const validateSession = useCallback(async (authToken: string | null) => {
     if (!authToken) {
+      if (activeUserIdRef.current) {
+        activeUserIdRef.current = null;
+        clearAllUserCaches();
+      }
       setUser(null);
       setIsLoading(false);
       return;
@@ -102,6 +120,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (res.ok) {
         const data = await parseJsonSafely<any>(res, '/api/auth/me');
         if (data.user) {
+          if (activeUserIdRef.current && activeUserIdRef.current !== data.user.id) {
+            clearAllUserCaches();
+          }
+          activeUserIdRef.current = data.user.id;
           setUser(data.user);
           Telemetry.syncUser({
             id: data.user.id,
@@ -111,12 +133,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         } else {
           // Stale session
+          activeUserIdRef.current = null;
+          clearAllUserCaches();
           setUser(null);
           localStorage.removeItem(TOKEN_STORAGE_KEY);
           setToken(null);
         }
       } else {
         // Token invalid or expired
+        activeUserIdRef.current = null;
+        clearAllUserCaches();
         setUser(null);
         localStorage.removeItem(TOKEN_STORAGE_KEY);
         setToken(null);
@@ -126,7 +152,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [clearAllUserCaches]);
 
   useEffect(() => {
     let isMounted = true;
@@ -182,6 +208,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           const idToken = await fbUser.getIdToken();
           const isGoogle = fbUser.providerData?.some((p) => p.providerId === 'google.com');
+          let remoteProfile: { preferredLanguage?: LanguageCode } | null = null;
+          try {
+            remoteProfile = await loadUserProfileFromFirestore(fbUser.uid);
+          } catch {
+            // ignore if initial profile does not exist or permissions are not yet deployed
+          }
           const profile: UserProfile = {
             id: fbUser.uid,
             email: fbUser.email || '',
@@ -189,6 +221,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             avatar: fbUser.photoURL || undefined,
             provider: isGoogle ? 'google' : 'email',
             emailVerified: fbUser.emailVerified,
+            preferredLanguage: remoteProfile?.preferredLanguage,
             createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
           };
 
@@ -224,6 +257,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [validateSession]);
 
   const saveSession = (authToken: string, authUser: UserProfile) => {
+    if (activeUserIdRef.current && activeUserIdRef.current !== authUser.id) {
+      clearAllUserCaches();
+    }
+    activeUserIdRef.current = authUser.id;
     setToken(authToken);
     setUser(authUser);
     try {
@@ -575,6 +612,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
       } catch {}
     }
+    activeUserIdRef.current = null;
+    clearAllUserCaches();
     setToken(null);
     setUser(null);
     try {
@@ -610,20 +649,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             }
           }
         } catch {
-          // Non-fatal: localStorage still retains user choice
+          // Non-fatal: localStorage and workspace settings retain user choice
         }
       }
 
+      workspaceService.saveUserSettings({ preferredLanguage: normalized }, user?.id).catch(() => {});
+
       if (user?.id) {
-        syncUserProfileToFirestore(user.id, {
-          email: user.email,
-          name: user.name,
-          provider: user.provider,
+        syncUserSettingsToFirestore(user.id, {
           preferredLanguage: normalized,
         }).catch(() => {});
       }
     },
-    [token, user?.id, user?.email, user?.name, user?.provider]
+    [token, user?.id]
   );
 
   return (

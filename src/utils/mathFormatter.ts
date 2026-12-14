@@ -69,7 +69,9 @@ const GREEK_AND_SYMBOLS: Record<string, string> = {
   '\\infty': '∞',
   '\\to': '→',
   '\\rightarrow': '→',
+  '\\longrightarrow': '→',
   '\\leftarrow': '←',
+  '\\longleftarrow': '←',
   '\\Rightarrow': '⇒',
   '\\Leftarrow': '⇐',
   '\\leftrightarrow': '↔',
@@ -104,10 +106,6 @@ function toSuperscript(digits: string): string {
     .join('');
 }
 
-/**
- * Safely renders a LaTeX mathematical string directly to KaTeX HTML.
- * Includes graceful error handling so no crash or raw error breaks the UI.
- */
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -117,10 +115,69 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Safely renders a LaTeX mathematical string directly to KaTeX HTML.
+ * Includes graceful error handling so no crash or raw error breaks the UI.
+ */
+function sanitizeMathExpression(raw: string): string {
+  if (!raw) return '';
+  let expr = raw.trim();
+
+  // Remove accidental outer delimiters if passed directly
+  expr = expr
+    .replace(/^\\{1,2}\[([\s\S]*)\\{1,2}\]$/, '$1')
+    .replace(/^\\{1,2}\(([\s\S]*)\\{1,2}\)$/, '$1')
+    .replace(/^\${1,3}([\s\S]*?)\${1,3}$/, '$1')
+    .trim();
+
+  // Strip any rogue unescaped inner $ signs (e.g. from nested "$$\text{LHS} =$\frac{...}$$$")
+  expr = expr.replace(/(?<!\\)\$/g, ' ').replace(/\s{2,}/g, ' ').trim();
+
+  // Decode stray HTML entities inside math formulas
+  expr = expr
+    .replace(/&minus;|&#8722;|&#x2212;/gi, '-')
+    .replace(/&plus;|&#43;/gi, '+')
+    .replace(/&times;|&#215;/gi, '\\times ')
+    .replace(/&divide;|&div;|&#247;/gi, '\\div ')
+    .replace(/&plusmn;|&#177;/gi, '\\pm ')
+    .replace(/&le;|&#8804;/gi, '\\le ')
+    .replace(/&ge;|&#8805;/gi, '\\ge ')
+    .replace(/&ne;|&#8800;/gi, '\\ne ')
+    .replace(/&approx;|&#8776;/gi, '\\approx ')
+    .replace(/&theta;|&#952;/gi, '\\theta ')
+    .replace(/&alpha;|&#945;/gi, '\\alpha ')
+    .replace(/&beta;|&#946;/gi, '\\beta ')
+    .replace(/&gamma;|&#947;/gi, '\\gamma ')
+    .replace(/&pi;|&#960;/gi, '\\pi ')
+    .replace(/&infin;|&#8734;/gi, '\\infty ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>');
+
+  // Normalize Unicode math operators/superscripts inside LaTeX formulas
+  expr = expr
+    .replace(/\u2212/g, '-')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    .replace(/¹/g, '^1')
+    .replace(/⁰/g, '^0')
+    .replace(/×/g, '\\times ')
+    .replace(/÷/g, '\\div ')
+    .replace(/±/g, '\\pm ')
+    .replace(/≤/g, '\\le ')
+    .replace(/≥/g, '\\ge ')
+    .replace(/≠/g, '\\ne ')
+    .replace(/≈/g, '\\approx ')
+    .replace(/∞/g, '\\infty ');
+
+  return expr.trim();
+}
+
 export function renderKaTeXSafely(expr: string, isBlock = false): string {
   if (!expr) return '';
   try {
-    const clean = expr.replace(/^(\${1,2})([\s\S]*?)\1$/, '$2').trim();
+    const clean = sanitizeMathExpression(expr);
+    if (!clean) return '';
     return katex.renderToString(clean, {
       displayMode: isBlock,
       throwOnError: false,
@@ -149,88 +206,264 @@ function findBalancedClosing(str: string, startIndex: number, openChar = '{', cl
   return -1;
 }
 
-/**
- * Checks whether index is inside an active single-dollar math delimiter
- */
-function isInsideMath(text: string, index: number): boolean {
-  const before = text.slice(0, index);
-  const singleDollars = (before.match(/(?<!\\)\$/g) || []).length;
-  return singleDollars % 2 === 1;
+type MarkdownSegment =
+  | { type: 'code'; raw: string }
+  | { type: 'displayMath'; content: string }
+  | { type: 'inlineMath'; content: string }
+  | { type: 'text'; raw: string };
+
+const LATEX_INLINE_CODE_REGEX =
+  /\\(frac|sqrt|pm|times|cdot|approx|ne|neq|leq|le|geq|ge|sum|int|partial|alpha|beta|gamma|theta|pi|infty|mu|sigma|to|rightarrow|longrightarrow|right|left|mathbf|mathrm|text|sin|cos|tan|log|lim|begin)/;
+
+function isLikelyCurrencyPair(betweenDollars: string, afterClosingIndex: number, source: string): boolean {
+  if (!/^\s*\d/.test(betweenDollars)) return false;
+  if (/[\^_{}\\]|=/.test(betweenDollars)) return false;
+  const charAfterClosing = source[afterClosingIndex] || '';
+  if (/[\d,]/.test(charAfterClosing) && /\s/.test(betweenDollars)) return true;
+  if (/\b(?:to|and|or|for|per|from|between|vs)\b/i.test(betweenDollars)) return true;
+  return false;
 }
 
 /**
- * Pre-processes markdown text so that all mathematical formulas, fractions,
- * equations, roots, powers, LaTeX expressions, and chemical formulas are properly
- * converted into standard delimiters ($...$ and $$...$$) for KaTeX rendering.
- * Never displays raw $, $$, \frac, or LaTeX code to users.
+ * Splits markdown into non-overlapping tokens: fenced/inline code, display math,
+ * inline math, and plain text. This guarantees auto-wrapping rules never run
+ * inside existing math or code blocks and never create nested $ delimiters.
  */
-export function normalizeMathInMarkdown(content: string): string {
-  if (!content || typeof content !== 'string') return '';
+function tokenizeMarkdown(input: string): MarkdownSegment[] {
+  const segments: MarkdownSegment[] = [];
+  let textBuf = '';
+  let i = 0;
 
-  let text = content;
-
-  // 1. Convert display LaTeX brackets \[ ... \] and \\[ ... \\] to \n\n$$ ... $$\n\n
-  text = text.replace(/\\{1,2}\[([\s\S]*?)\\{1,2}\]/g, (_m, inner) => `\n\n$$${inner.trim()}$$\n\n`);
-
-  // 2. Convert inline LaTeX parentheses \( ... \) and \\( ... \\) to $ ... $
-  text = text.replace(/\\{1,2}\(([\s\S]*?)\\{1,2}\)/g, (_m, inner) => `$${inner.trim()}$`);
-
-  // 3. Convert standard LaTeX environments to $$ \begin{...} ... \end{...} $$
-  text = text.replace(
-    /\\begin\{(?:equation|align|gather|matrix|pmatrix|bmatrix|vmatrix|cases)\*?\}([\s\S]*?)\\end\{(?:equation|align|gather|matrix|pmatrix|bmatrix|vmatrix|cases)\*?\}/g,
-    (fullBlock) => `\n\n$$${fullBlock.trim()}$$\n\n`
-  );
-
-  // 4. Convert inline backticks containing explicit LaTeX commands or equations to KaTeX formulas
-  // e.g. `x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}` -> $x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$
-  text = text.replace(/`([^`\n]*\\[a-zA-Z]+[^`\n]*)`/g, (_m, inner) => {
-    if (
-      /\\(frac|sqrt|pm|times|cdot|approx|ne|leq|geq|sum|int|partial|alpha|beta|gamma|theta|pi|infty|mu|sigma|to|right|left|mathbf|mathrm|text)/.test(
-        inner
-      )
-    ) {
-      return `$${inner.trim()}$`;
+  const flushText = () => {
+    if (textBuf) {
+      segments.push({ type: 'text', raw: textBuf });
+      textBuf = '';
     }
-    return _m;
-  });
+  };
 
-  // Convert inline backticks with equations having exponents/powers or formulas like `c² = a² + b²`, `LCM = 2² × 3² = 36`
-  text = text.replace(/`([^`\n]*[²³\^][^`\n]*=[^`\n]*)`/g, (_m, inner) => {
-    const mathClean = inner
-      .replace(/²/g, '^2')
-      .replace(/³/g, '^3')
-      .replace(/×/g, '\\times ')
-      .replace(/÷/g, '\\div ')
-      .trim();
-    return `$${mathClean}$`;
-  });
+  while (i < input.length) {
+    // 1. Fenced code block (``` or ~~~) at start of line or string
+    if (
+      (i === 0 || input[i - 1] === '\n') &&
+      (input.startsWith('```', i) || input.startsWith('~~~', i))
+    ) {
+      const fence = input.startsWith('```', i) ? '```' : '~~~';
+      const firstNewline = input.indexOf('\n', i);
+      if (firstNewline !== -1) {
+        const langTag = input.slice(i + 3, firstNewline).trim().toLowerCase();
+        const closeRegex = new RegExp(`\\n[ \\t]*${fence}[ \\t]*(?:\\n|$)`);
+        const rest = input.slice(firstNewline);
+        const closeMatch = closeRegex.exec(rest);
+        if (closeMatch) {
+          const endIdx = firstNewline + closeMatch.index + closeMatch[0].length;
+          if (langTag === 'math' || langTag === 'latex' || langTag === 'katex') {
+            flushText();
+            const body = input.slice(firstNewline + 1, firstNewline + closeMatch.index).trim();
+            segments.push({ type: 'displayMath', content: sanitizeMathExpression(body) });
+            i = endIdx;
+            continue;
+          }
+          flushText();
+          segments.push({ type: 'code', raw: input.slice(i, endIdx) });
+          i = endIdx;
+          continue;
+        }
+      }
+    }
 
-  text = text.replace(/`([^`\n]*(?:LCM|HCF|GCD|\\times|×)[^`\n]*=[^`\n]*)`/gi, (_m, inner) => {
-    const mathClean = inner
-      .replace(/×/g, '\\times ')
-      .replace(/÷/g, '\\div ')
-      .trim();
-    return `$${mathClean}$`;
-  });
+    // 2. Inline code (`...`)
+    if (input[i] === '`') {
+      const closeTick = input.indexOf('`', i + 1);
+      const nextNewline = input.indexOf('\n', i + 1);
+      if (closeTick !== -1 && (nextNewline === -1 || closeTick < nextNewline)) {
+        const inner = input.slice(i + 1, closeTick);
+        const trimmedInner = inner.trim();
+        if (LATEX_INLINE_CODE_REGEX.test(trimmedInner)) {
+          flushText();
+          segments.push({ type: 'inlineMath', content: sanitizeMathExpression(trimmedInner) });
+          i = closeTick + 1;
+          continue;
+        }
+        if (/[²³\^][^`\n]*=/.test(trimmedInner) || /(?:LCM|HCF|GCD|\\times|×)[^`\n]*=/i.test(trimmedInner)) {
+          flushText();
+          segments.push({ type: 'inlineMath', content: sanitizeMathExpression(trimmedInner) });
+          i = closeTick + 1;
+          continue;
+        }
+        flushText();
+        segments.push({ type: 'code', raw: input.slice(i, closeTick + 1) });
+        i = closeTick + 1;
+        continue;
+      }
+    }
 
-  // 5. Wrap raw standalone \frac{...}{...} using balanced brace parser so nested braces like \sqrt inside \frac never fail!
+    // 3. Display LaTeX brackets: \[ ... \] or \\[ ... \\]
+    if (input[i] === '\\' && (input.startsWith('\\[', i) || input.startsWith('\\\\[', i))) {
+      const openLen = input.startsWith('\\\\[', i) ? 3 : 2;
+      const closeDouble = input.indexOf('\\\\]', i + openLen);
+      const closeSingle = input.indexOf('\\]', i + openLen);
+      const closeIdx =
+        closeDouble !== -1 && (closeSingle === -1 || closeDouble <= closeSingle)
+          ? closeDouble
+          : closeSingle;
+      const closeLen = closeIdx === closeDouble && closeDouble !== -1 ? 3 : 2;
+      if (closeIdx !== -1) {
+        flushText();
+        segments.push({
+          type: 'displayMath',
+          content: sanitizeMathExpression(input.slice(i + openLen, closeIdx)),
+        });
+        i = closeIdx + closeLen;
+        continue;
+      }
+    }
+
+    // 4. Inline LaTeX parens: \( ... \) or \\( ... \\)
+    if (input[i] === '\\' && (input.startsWith('\\(', i) || input.startsWith('\\\\(', i))) {
+      const openLen = input.startsWith('\\\\(', i) ? 3 : 2;
+      const closeDouble = input.indexOf('\\\\)', i + openLen);
+      const closeSingle = input.indexOf('\\)', i + openLen);
+      const closeIdx =
+        closeDouble !== -1 && (closeSingle === -1 || closeDouble <= closeSingle)
+          ? closeDouble
+          : closeSingle;
+      const closeLen = closeIdx === closeDouble && closeDouble !== -1 ? 3 : 2;
+      if (closeIdx !== -1 && !input.slice(i + openLen, closeIdx).includes('\n\n')) {
+        flushText();
+        segments.push({
+          type: 'inlineMath',
+          content: sanitizeMathExpression(input.slice(i + openLen, closeIdx)),
+        });
+        i = closeIdx + closeLen;
+        continue;
+      }
+    }
+
+    // 5. LaTeX environment blocks: \begin{equation}...\end{equation}, matrix, align, cases, etc.
+    if (input.startsWith('\\begin{', i)) {
+      const envMatch = input
+        .slice(i)
+        .match(
+          /^\\begin\{(equation|align|gather|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|Bmatrix|cases|split|array)\*?\}([\s\S]*?)\\end\{\1\*?\}/
+        );
+      if (envMatch) {
+        flushText();
+        segments.push({
+          type: 'displayMath',
+          content: sanitizeMathExpression(envMatch[0]),
+        });
+        i += envMatch[0].length;
+        continue;
+      }
+    }
+
+    // 6. Display math $$ ... $$ (also gracefully repairs $$$ closing delimiters caused by nested $)
+    if (input[i] === '$' && (i === 0 || input[i - 1] !== '\\') && input[i + 1] === '$') {
+      let openCount = 2;
+      if (input[i + 2] === '$') openCount = 3;
+      const bodyStart = i + openCount;
+      // Search for matching $$ or $$$
+      let searchIdx = bodyStart;
+      let matchedCloseStart = -1;
+      let matchedCloseEnd = -1;
+      while (searchIdx < input.length - 1) {
+        if (input[searchIdx] === '\\') {
+          searchIdx += 2;
+          continue;
+        }
+        if (input[searchIdx] === '$' && input[searchIdx + 1] === '$') {
+          let closeCount = 2;
+          while (input[searchIdx + closeCount] === '$' && closeCount < 4) {
+            closeCount++;
+          }
+          matchedCloseStart = searchIdx;
+          matchedCloseEnd = searchIdx + closeCount;
+          break;
+        }
+        searchIdx++;
+      }
+
+      if (matchedCloseStart !== -1) {
+        flushText();
+        const rawBody = input.slice(bodyStart, matchedCloseStart);
+        segments.push({
+          type: 'displayMath',
+          content: sanitizeMathExpression(rawBody),
+        });
+        i = matchedCloseEnd;
+        continue;
+      }
+    }
+
+    // 7. Inline math $ ... $ (single dollar, same paragraph, not currency)
+    if (input[i] === '$' && (i === 0 || input[i - 1] !== '\\') && input[i + 1] !== '$') {
+      let searchIdx = i + 1;
+      let closeIdx = -1;
+      while (searchIdx < input.length) {
+        if (input[searchIdx] === '\\') {
+          searchIdx += 2;
+          continue;
+        }
+        if (input[searchIdx] === '\n' && input[searchIdx + 1] === '\n') {
+          break;
+        }
+        if (input[searchIdx] === '$') {
+          if (input[searchIdx + 1] === '$') {
+            // Reached a display delimiter before finding a closing single $: stop so display block parses cleanly
+            break;
+          }
+          closeIdx = searchIdx;
+          break;
+        }
+        searchIdx++;
+      }
+
+      if (closeIdx !== -1 && closeIdx > i + 1) {
+        const inner = input.slice(i + 1, closeIdx);
+        if (!isLikelyCurrencyPair(inner, closeIdx + 1, input)) {
+          flushText();
+          segments.push({
+            type: 'inlineMath',
+            content: sanitizeMathExpression(inner),
+          });
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+    }
+
+    textBuf += input[i];
+    i++;
+  }
+
+  flushText();
+  return segments;
+}
+
+/**
+ * Auto-wraps bare un-delimited LaTeX, chemical equations/formulas, and algebraic
+ * power expressions ONLY within plain-text segments (never inside existing math or code).
+ */
+function transformPlainTextSegment(segmentText: string): string {
+  let text = segmentText;
+
+  // 1. Wrap bare \frac{...}{...} using balanced brace parser
   let fracProcessed = '';
   let i = 0;
   while (i < text.length) {
-    if (text.startsWith('\\frac{', i) && !isInsideMath(text, i)) {
+    if (text.startsWith('\\frac{', i)) {
       const numEnd = findBalancedClosing(text, i + 5);
       if (numEnd !== -1 && text[numEnd + 1] === '{') {
         const denEnd = findBalancedClosing(text, numEnd + 1);
         if (denEnd !== -1) {
           const fracBody = text.slice(i, denEnd + 1);
-          // Check if preceded by a single math variable / function assignment like "x = " or "y = " or "f(x) = "
           const prefixMatch = fracProcessed.match(/([a-zA-Z](?:\([a-zA-Z0-9]\))?\s*=\s*)$/);
-          if (prefixMatch && !prefixMatch[1].includes('$')) {
+          if (prefixMatch) {
             const prefix = prefixMatch[1];
             fracProcessed = fracProcessed.slice(0, fracProcessed.length - prefix.length);
-            fracProcessed += `$${prefix.trim()} ${fracBody}$`;
+            fracProcessed += `$${sanitizeMathExpression(`${prefix.trim()} ${fracBody}`)}$`;
           } else {
-            fracProcessed += `$${fracBody}$`;
+            fracProcessed += `$${sanitizeMathExpression(fracBody)}$`;
           }
           i = denEnd + 1;
           continue;
@@ -242,77 +475,134 @@ export function normalizeMathInMarkdown(content: string): string {
   }
   text = fracProcessed;
 
-  // 6. Wrap raw standalone \sqrt{...} or \sqrt[n]{...} using balanced brace parser
-  let sqrtProcessed = '';
-  i = 0;
-  while (i < text.length) {
-    if (text.startsWith('\\sqrt', i) && !isInsideMath(text, i)) {
-      let argStart = i + 5;
-      if (text[argStart] === '[') {
-        const optEnd = findBalancedClosing(text, argStart, '[', ']');
-        if (optEnd !== -1) argStart = optEnd + 1;
-      }
-      if (text[argStart] === '{') {
-        const argEnd = findBalancedClosing(text, argStart, '{', '}');
-        if (argEnd !== -1) {
-          const sqrtBody = text.slice(i, argEnd + 1);
-          sqrtProcessed += `$${sqrtBody}$`;
-          i = argEnd + 1;
-          continue;
+  // Helper to apply plain-text transforms ONLY to segments tokenizeMarkdown marks as plain text
+  const wrapNonMathPlain = (src: string, fn: (plain: string) => string): string => {
+    const segs = tokenizeMarkdown(src);
+    return segs
+      .map((seg) => {
+        if (seg.type === 'code') return seg.raw;
+        if (seg.type === 'displayMath') return `\n\n$$\n${seg.content}\n$$\n\n`;
+        if (seg.type === 'inlineMath') return `$${seg.content}$`;
+        return fn(seg.raw);
+      })
+      .join('');
+  };
+
+  // 2. Wrap bare \sqrt{...} or \sqrt[n]{...}
+  text = wrapNonMathPlain(text, (plain) => {
+    let out = '';
+    let idx = 0;
+    while (idx < plain.length) {
+      if (plain.startsWith('\\sqrt', idx)) {
+        let argStart = idx + 5;
+        if (plain[argStart] === '[') {
+          const optEnd = findBalancedClosing(plain, argStart, '[', ']');
+          if (optEnd !== -1) argStart = optEnd + 1;
+        }
+        if (plain[argStart] === '{') {
+          const argEnd = findBalancedClosing(plain, argStart, '{', '}');
+          if (argEnd !== -1) {
+            out += `$${sanitizeMathExpression(plain.slice(idx, argEnd + 1))}$`;
+            idx = argEnd + 1;
+            continue;
+          }
         }
       }
+      out += plain[idx];
+      idx++;
     }
-    sqrtProcessed += text[i];
-    i++;
+    return out;
+  });
+
+  // 3. Chemical reaction equations with arrows: e.g. 6CO2 + 6H2O -> C6H12O6 + 6O2
+  text = wrapNonMathPlain(text, (plain) =>
+    plain.replace(
+      /((?:\d*\s*[A-Z][a-zA-Z0-9()]+\s*[+-]\s*)+[\d\s]*[A-Z][a-zA-Z0-9()]+\s*(?:⟶|->|→|\\longrightarrow)\s*(?:[\d\s]*[A-Z][a-zA-Z0-9()]+(?:\s*[+-]\s*[\d\s]*[A-Z][a-zA-Z0-9()]+)*))/g,
+      (match) => {
+        const clean = match
+          .replace(/(?:⟶|->|→)/g, ' \\longrightarrow ')
+          .replace(/([A-Z][a-z]?)(\d+)/g, '$1_{$2}');
+        return `\n\n$$\n\\mathrm{${clean.trim()}}\n$$\n\n`;
+      }
+    )
+  );
+
+  // 4. Individual chemical formulas in prose: H2O, CO2, C6H12O6, H2SO4, NaCl, etc.
+  text = wrapNonMathPlain(text, (plain) =>
+    plain.replace(
+      /(^|[^\w$])(H_?2O|CO_?2|C_?6H_?12O_?6|C_?6H_?\{12\}O_?6|O_?2|N_?2|H_?2|Cl_?2|NaCl|CaCO_?3|H_?2SO_?4|Ca\(OH\)_?2|NH_?3|CH_?4|HCl|NaOH|CaCl_?2|KMnO_?4|Fe_?2O_?3|HNO_?3)(?=[^\w$]|$)/g,
+      (_m, prefix, chem) => {
+        const latexChem = chem.replace(/_?\{?(\d+)\}?/g, '_$1').replace(/_(\d+)/g, '_{$1}');
+        return `${prefix}$\\mathrm{${latexChem}}$`;
+      }
+    )
+  );
+
+  // 5. Algebraic/exponent equations in plain text: e.g. a^2 - b^2 = (a - b)(a + b), c² = a² + b², y = x^2 - 4, E = mc^2
+  text = wrapNonMathPlain(text, (plain) =>
+    plain.replace(
+      /(^|[\s(:;,])((?:[a-zA-Z0-9()+\-−*/²³^]|sin|cos|tan|log|ln){1,}(?:\s*[+\-−*/=]\s*(?:[a-zA-Z0-9()+\-−*/²³^]|sin|cos|tan|log|ln)+)*)(?=[\s.,;:!?)]|$)/g,
+      (full, prefix, candidate) => {
+        const trimmed = candidate.trim();
+        if (trimmed.length < 5 || !trimmed.includes('=') || !/[²³^]/.test(trimmed)) {
+          return full;
+        }
+        // Reject if any standalone word in candidate is 4+ plain letters (excluding trig/log functions)
+        const words = trimmed.match(/[a-zA-Z]{4,}/g) || [];
+        if (words.some((w) => !/^(?:sin|cos|tan|csc|sec|cot|log|sqrt|frac|left|right)$/i.test(w))) {
+          return full;
+        }
+        return `${prefix}$${sanitizeMathExpression(trimmed)}$`;
+      }
+    )
+  );
+
+  return text;
+}
+
+/**
+ * Pre-processes markdown text so that all mathematical formulas, fractions,
+ * equations, roots, powers, LaTeX expressions, and chemical formulas are properly
+ * converted into standard delimiters ($...$ and $$...$$) for KaTeX rendering.
+ * Never nests $ inside $$, never leaks raw LaTeX delimiters, and never corrupts formulas with "Rs.".
+ */
+export function normalizeMathInMarkdown(content: string): string {
+  if (!content || typeof content !== 'string') return '';
+
+  const segments = tokenizeMarkdown(content.replace(/\r\n/g, '\n'));
+  const rebuilt: string[] = [];
+
+  for (const seg of segments) {
+    if (seg.type === 'code') {
+      rebuilt.push(seg.raw);
+    } else if (seg.type === 'displayMath') {
+      let body = seg.content;
+      if (!body) continue;
+      // Separate accidental prose step labels like "Step 1:" out of equation boxes
+      let prefix = '';
+      const stepMatch = body.match(/^((?:\\text\{)?Step\s+\d+\s*:?\}?\s*[:\-]?\s*)/i);
+      if (stepMatch) {
+        const cleanLabel = stepMatch[1].replace(/\\text\{([^}]+)\}/g, '$1').trim();
+        body = body.slice(stepMatch[0].length).trim();
+        prefix = `${cleanLabel}\n\n`;
+      }
+      if (body) {
+        rebuilt.push(`${prefix}\n\n$$\n${body}\n$$\n\n`);
+      } else if (prefix) {
+        rebuilt.push(prefix);
+      }
+    } else if (seg.type === 'inlineMath') {
+      if (seg.content) {
+        rebuilt.push(`$${seg.content}$`);
+      }
+    } else {
+      rebuilt.push(transformPlainTextSegment(seg.raw));
+    }
   }
-  text = sqrtProcessed;
 
-  // 7. Chemical reaction equations with arrows: e.g. 6CO2 + 6H2O -> C6H12O6 + 6O2, 2H2 + O2 -> 2H2O
-  text = text.replace(
-    /((?:\d*\s*[A-Z][a-zA-Z0-9\(\)]+\s*[\+\-]\s*)+[\d\s]*[A-Z][a-zA-Z0-9\(\)]+\s*(?:⟶|->|→|\\longrightarrow)\s*(?:[\d\s]*[A-Z][a-zA-Z0-9\(\)]+(?:\s*[\+\-]\s*[\d\s]*[A-Z][a-zA-Z0-9\(\)]+)*))/g,
-    (match) => {
-      if (match.includes('$') || match.includes('```')) return match;
-      const clean = match
-        .replace(/(?:⟶|->|→)/g, ' \\longrightarrow ')
-        .replace(/([A-Z][a-z]?)(\d+)/g, '$1_{$2}');
-      return `\n\n$$\\mathrm{${clean.trim()}}$$\n\n`;
-    }
-  );
+  let text = rebuilt.join('');
 
-  // 8. Individual chemical formulas written in text: e.g. H2O, CO2, C6H12O6, Ca(OH)2, H2SO4, NaCl, CH4, NH3
-  text = text.replace(
-    /(^|[^\w\$])(H_?2O|CO_?2|C_?6H_?12O_?6|C_?6H_?\{12\}O_?6|O_?2|N_?2|H_?2|Cl_?2|NaCl|CaCO_?3|H_?2SO_?4|Ca\(OH\)_?2|NH_?3|CH_?4|HCl|NaOH|CaCl_?2|KMnO_?4|Fe_?2O_?3|HNO_?3)(?=[^\w\$]|$)/g,
-    (_m, prefix, chem) => {
-      const latexChem = chem
-        .replace(/_?\{?(\d+)\}?/g, '_$1')
-        .replace(/_(\d+)/g, '_{$1}');
-      return `${prefix}$\\mathrm{${latexChem}}$`;
-    }
-  );
-
-  // 9. Equations with powers and exponents like c² = a² + b² or a^2 + b^2 = c^2, y = x^2 - 4
-  text = text.replace(
-    /(^|[^\w\$])([a-zA-Z\d\s\+\-\*\/]+[²³\^][a-zA-Z\d\s\+\-\*\/]*=[a-zA-Z\d\s\+\-\*\/]+[²³\^]?[a-zA-Z\d\s\+\-\*\/]*)(?=[^\w\$]|$)/g,
-    (_m, prefix, eq) => {
-      if (eq.includes('$') || eq.includes('```') || eq.length < 5) return _m;
-      const clean = eq
-        .replace(/²/g, '^2')
-        .replace(/³/g, '^3')
-        .replace(/×/g, '\\times ')
-        .replace(/÷/g, '\\div ')
-        .trim();
-      return `${prefix}$${clean}$`;
-    }
-  );
-
-  // 10. Fix spaces inside $ ... $ delimiters so remark-math never skips them: e.g. `$ x = 5 $` -> `$x = 5$`
-  text = text.replace(/\$([ \t]+)([^$\n]+?)([ \t]*)\$/g, (_m, _s1, inner) => `$${inner.trim()}$`);
-  text = text.replace(/\$([^$\n]+?)([ \t]+)\$/g, (_m, inner) => `$${inner.trim()}$`);
-
-  // 11. Escape isolated currency dollar amounts like "$50" or "$100" so remark-math doesn't open an unclosed math block
-  text = text.replace(/\$(\d+(?:\.\d+)?)(?!\$)/g, 'Rs. $1');
-
-  // 12. Text formatting, paragraph spacing, and divider cleanup:
+  // Text formatting, paragraph spacing, and divider cleanup:
   // Remove horizontal divider lines (---, ***, ___) between paragraphs
   text = text.replace(/^[ \t]*[-*_]{3,}[ \t]*$/gm, '');
 
@@ -324,7 +614,7 @@ export function normalizeMathInMarkdown(content: string): string {
   text = text.replace(/(^[^\n\-*+\d].*)\n([ \t]*[-*+]\s+)/gm, '$1\n\n$2');
   text = text.replace(/(^[^\n\-*+\d].*)\n([ \t]*\d+\.\s+)/gm, '$1\n\n$2');
 
-  // Ensure single line gap at the end of each paragraph (collapse 3+ newlines to 2 newlines)
+  // Collapse 3+ newlines to 2 newlines
   text = text.replace(/\n{3,}/g, '\n\n');
 
   return text.trim();
@@ -335,18 +625,21 @@ export function normalizeMathInMarkdown(content: string): string {
  */
 export function formatLatexFormula(expr: string): string {
   if (!expr) return '';
-  let out = expr.trim();
+  let out = sanitizeMathExpression(expr);
 
-  // Strip outer math delimiters $...$ or $$...$$
-  out = out.replace(/^(\${1,2})([\s\S]*?)\1$/, '$2').trim();
+  // Subscripts & superscripts first so nested braces inside \mathrm/\frac simplify cleanly
+  out = out.replace(/_\{([0-9a-zA-Z+-]+)\}/g, (_m, sub) => toSubscript(sub));
+  out = out.replace(/_([0-9a-zA-Z+-])/g, (_m, sub) => toSubscript(sub));
+  out = out.replace(/\^\{([0-9a-zA-Z+-]+)\}/g, (_m, sup) => toSuperscript(sup));
+  out = out.replace(/\^([0-9a-zA-Z+-])/g, (_m, sup) => toSuperscript(sup));
 
-  // Strip text wrappers like \text{...}, \mathrm{...}, \mathbf{...}, \mathit{...}
-  out = out.replace(/\\(text|mathrm|mathbf|mathit|textbf|textrm)\{([^{}]+)\}/g, '$2');
-
-  // Fractions: \frac{a}{b} -> (a)/(b) or a/b
+  // Iterative pass for \text/\mathrm wrappers, \sqrt, and nested \frac
   let prev = '';
   while (prev !== out) {
     prev = out;
+    out = out.replace(/\\(text|mathrm|mathbf|mathit|textbf|textrm)\{([^{}]+)\}/g, '$2');
+    out = out.replace(/\\sqrt\[([0-9]+)\]\{([^{}]+)\}/g, (_m, n, rad) => `${toSuperscript(n)}√(${rad.trim()})`);
+    out = out.replace(/\\sqrt\{([^{}]+)\}/g, (_m, rad) => `√(${rad.trim()})`);
     out = out.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_m, num, den) => {
       const cleanNum = num.trim();
       const cleanDen = den.trim();
@@ -356,25 +649,16 @@ export function formatLatexFormula(expr: string): string {
     });
   }
 
-  // Square roots: \sqrt[n]{x} -> ⁿ√(x) and \sqrt{x} -> √(x)
-  out = out.replace(/\\sqrt\[([0-9]+)\]\{([^{}]+)\}/g, (_m, n, rad) => `${toSuperscript(n)}√(${rad.trim()})`);
-  out = out.replace(/\\sqrt\{([^{}]+)\}/g, (_m, rad) => `√(${rad.trim()})`);
-
-  // Subscripts: _{12} or _2
-  out = out.replace(/_\{([0-9a-zA-Z+-]+)\}/g, (_m, sub) => toSubscript(sub));
-  out = out.replace(/_([0-9a-zA-Z+-])/g, (_m, sub) => toSubscript(sub));
-
-  // Superscripts: ^{12} or ^2
-  out = out.replace(/\^\{([0-9a-zA-Z+-]+)\}/g, (_m, sup) => toSuperscript(sup));
-  out = out.replace(/\^([0-9a-zA-Z+-])/g, (_m, sup) => toSuperscript(sup));
-
   // Replace LaTeX symbols and Greek characters
   for (const [cmd, unicode] of Object.entries(GREEK_AND_SYMBOLS)) {
     const regex = new RegExp(cmd.replace(/\\/g, '\\\\') + '(?![a-zA-Z])', 'g');
     out = out.replace(regex, unicode);
   }
 
-  // Clean up standard chemical reaction state symbols e.g. \text{(s)}, (aq), (g), (l)
+  // Clean up trig / log / limit commands
+  out = out.replace(/\\(sin|cos|tan|csc|sec|cot|log|ln|lim|exp)(?![a-zA-Z])/g, '$1');
+
+  // Clean up standard sizing & spacing commands
   out = out.replace(/\\left\(|\\right\)/g, '');
   out = out.replace(/\\left\[|\\right\]/g, '');
   out = out.replace(/\\left\{|\\right\}/g, '');
@@ -393,27 +677,27 @@ export function formatLatexFormula(expr: string): string {
 
 /**
  * Prepares full markdown text for user clipboard copying:
- * Converts all embedded $...$ and $$...$$ LaTeX formulas into clean Unicode math,
- * ensuring no raw '$C_6H_{12}O_6$' remains, while preserving formatting.
+ * Converts all embedded math LaTeX formulas into clean Unicode math,
+ * ensuring no raw LaTeX delimiters remain, while preserving currency and formatting.
  */
 export function formatTextForClipboard(text: string): string {
   if (!text) return '';
 
-  // 1. Process block math $$...$$
-  let cleaned = text.replace(/\$\$([\s\S]*?)\$\$/g, (_match, expr) => {
-    return `\n${formatLatexFormula(expr)}\n`;
-  });
+  const normalized = normalizeMathInMarkdown(text);
+  const segments = tokenizeMarkdown(normalized);
 
-  // 2. Process inline math $...$
-  cleaned = cleaned.replace(/\$([^\$\n]+?)\$/g, (_match, expr) => {
-    return formatLatexFormula(expr);
-  });
+  let cleaned = segments
+    .map((seg) => {
+      if (seg.type === 'displayMath') return `\n${formatLatexFormula(seg.content)}\n`;
+      if (seg.type === 'inlineMath') return formatLatexFormula(seg.content);
+      return seg.raw;
+    })
+    .join('');
 
-  // 3. Convert any remaining chemical formulas written with raw underscores/carets:
-  // e.g. C_6H_{12}O_6 -> C₆H₁₂O₆
+  // Convert any remaining chemical formulas written with raw underscores:
   cleaned = cleaned.replace(/([A-Z][a-z]?)_\{?([0-9]+)\}?/g, (_m, elem, num) => {
     return `${elem}${toSubscript(num)}`;
   });
 
-  return cleaned.trim();
+  return cleaned.replace(/\n{3,}/g, '\n\n').trim();
 }

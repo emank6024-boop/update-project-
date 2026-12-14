@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
@@ -24,6 +25,13 @@ import { getAuthHeaders } from '../../lib/workspaceService';
 import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
+import {
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface LegalAssistantProps {
   selectedLanguage: LanguageCode;
@@ -32,6 +40,7 @@ interface LegalAssistantProps {
 type LegalTab = 'ask' | 'document' | 'property' | 'notice' | 'rights' | 'terms';
 
 export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage }) => {
+  const { user } = useAuth();
   const { isRTL, t, currentLanguage } = useLanguage();
   const [activeTab, setActiveTab] = useState<LegalTab>('ask');
   const [docSubMode, setDocSubMode] = useState<'document' | 'contract'>('document');
@@ -45,6 +54,7 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal, abortCurrent } = useAbortableRequest();
 
   const tabs: Array<{ id: LegalTab; label: string; icon: React.ComponentType<any> }> = [
     { id: 'ask', label: t('legal.tabAsk', 'Legal Q&A'), icon: Scale },
@@ -133,7 +143,6 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
   const handleSubmit = useCallback(
     async (textOverride?: string) => {
       const q = (textOverride !== undefined ? textOverride : query).trim();
-      if (isLoading) return;
       if (supportsFileUpload) {
         if (!q && !uploadedFileData) {
           setError(t('legal.needDocOrText', 'Please paste document/notice text or upload an image/PDF.'));
@@ -143,8 +152,23 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
         return;
       }
 
-      setIsLoading(true);
       setError(null);
+
+      // Never cache private legal contracts, uploaded documents, or court notices
+      const canCachePublicTopic = !supportsFileUpload;
+      const cacheKey = canCachePublicTopic
+        ? buildSearchCacheKey({ tab: activeTab, province, q, language: selectedLanguage })
+        : '';
+      if (canCachePublicTopic && cacheKey) {
+        const cached = getCachedSearchResult<any>('legal_public_info', cacheKey, user?.id);
+        if (cached) {
+          setResult(cached);
+          return;
+        }
+      }
+
+      const { signal, isCurrent } = nextSignal();
+      setIsLoading(true);
       try {
         let endpoint = '/api/legal/ask';
         let body: Record<string, any> = { language: selectedLanguage };
@@ -192,6 +216,7 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
         const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
+          signal,
           body: JSON.stringify(body),
         });
 
@@ -200,6 +225,11 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
           endpoint,
           t('common.error', 'Legal query failed.')
         );
+        if (!isCurrent()) return;
+
+        if (canCachePublicTopic && cacheKey) {
+          setCachedSearchResult('legal_public_info', cacheKey, data, 180_000, user?.id);
+        }
         setResult(data);
         Telemetry.trackEvent('legal_query', {
           feature: 'legal-assistant',
@@ -207,12 +237,15 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
           summary: `${activeTab}: ${(q || uploadedFileName).slice(0, 80)}`,
         });
       } catch (err: any) {
+        if (isAbortError(err) || !isCurrent()) return;
         setError(err.message || t('common.error', 'Error consulting legal awareness engine.'));
       } finally {
-        setIsLoading(false);
+        if (isCurrent()) {
+          setIsLoading(false);
+        }
       }
     },
-    [activeTab, docSubMode, isLoading, province, query, selectedLanguage, supportsFileUpload, t, uploadedFileData, uploadedFileName, uploadedMimeType]
+    [activeTab, docSubMode, nextSignal, province, query, selectedLanguage, supportsFileUpload, t, uploadedFileData, uploadedFileName, uploadedMimeType, user?.id]
   );
 
   const {
@@ -254,7 +287,7 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('legal.title', 'Legal Rights & Citizen Awareness')}
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] font-bold">
+            <span className="text-[10px] px-2 py-0.5 rounded-md bg-[var(--accent-subtle)] text-[var(--accent-text)] font-bold">
               {currentLanguage.nativeName}
             </span>
           </div>
@@ -277,6 +310,8 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
               key={tabItem.id}
               type="button"
               onClick={() => {
+                abortCurrent();
+                setIsLoading(false);
                 setActiveTab(tabItem.id);
                 setError(null);
                 setResult(null);
@@ -382,19 +417,32 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            dir="auto"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
-            placeholder={
-              supportsFileUpload
-                ? t('legal.docSearchPlaceholder', 'Paste clause/notice text or add notes alongside your uploaded image/PDF...')
-                : t('legal.searchPlaceholder', 'Ask about residential tenancy, labor notice periods, inheritance distribution, or consumer court...')
-            }
-            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
-          />
+          <div className="relative flex-1 min-w-[200px]">
+            <input
+              type="text"
+              dir="auto"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
+              placeholder={
+                supportsFileUpload
+                  ? t('legal.docSearchPlaceholder', 'Paste clause/notice text or add notes alongside your uploaded image/PDF...')
+                  : t('legal.searchPlaceholder', 'Ask about residential tenancy, labor notice periods, inheritance distribution, or consumer court...')
+              }
+              aria-label={t('legal.searchPlaceholder', 'Legal awareness query')}
+              className="w-full ps-4 pe-9 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label={t('common.clear', 'Clear search')}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={toggleListening}
@@ -426,7 +474,7 @@ export const LegalAssistant: React.FC<LegalAssistantProps> = ({ selectedLanguage
           <button
             type="button"
             onClick={() => handleSubmit()}
-            disabled={isLoading || (supportsFileUpload ? !query.trim() && !uploadedFileData : !query.trim())}
+            disabled={supportsFileUpload ? !query.trim() && !uploadedFileData : !query.trim()}
             className="px-5 py-2.5 rounded-xl bg-[var(--button-primary-bg)] hover:bg-[var(--accent-hover)] text-[var(--button-primary-text)] disabled:opacity-40 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
           >
             {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}

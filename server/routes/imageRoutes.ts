@@ -1,324 +1,381 @@
 import { Router, Request, Response } from 'express';
-import { ServerLRUCache } from '../geminiService.js';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { callGeminiWithTimeout, deduplicateRequest, getGemini, ServerLRUCache } from '../geminiService.js';
+import { generateEducationalSvg, hasDedicatedDiagramMatch } from '../diagramGenerator.js';
 
 export const imageRouter = Router();
 
-const imageCache = new ServerLRUCache<any>(500, 4 * 60 * 60 * 1000); // 4 hours
+const imageCache = new ServerLRUCache<DiagramGenerationResult>(500, 4 * 60 * 60 * 1000); // 4 hours
+const DIAGRAMS_DIR = path.join(process.cwd(), 'data', 'diagrams');
 
-interface RealEducationalImage {
-  keywords: string[];
-  subjectMatch?: (s: string) => boolean;
+try {
+  fs.mkdirSync(DIAGRAMS_DIR, { recursive: true });
+} catch (err) {
+  console.warn('Could not initialize diagrams directory:', err);
+}
+
+interface DiagramGenerationResult {
+  success: true;
   imageUrl: string;
-  sourceUrl: string;
+  sourceUrl: null;
   sourceName: string;
   title: string;
+  prompt: string;
+  category: string;
+  subject: string;
+  aspectRatio: string;
+  language: string;
+  provider: 'gemini-image' | 'gemini-diagram' | 'curriculum-diagram' | 'curriculum-fallback';
+  isRealImage: boolean;
+  isFallback: boolean;
+}
+
+const VALID_RATIOS = new Set(['1:1', '3:4', '4:3', '16:9', '9:16']);
+
+function ensureDiagramsDir(): void {
+  if (!fs.existsSync(DIAGRAMS_DIR)) {
+    fs.mkdirSync(DIAGRAMS_DIR, { recursive: true });
+  }
+}
+
+function saveDiagramFile(bufferOrSvg: Buffer | string, ext: 'svg' | 'png' | 'jpg' | 'webp', cacheSeed: string, uniqueSalt?: string): string {
+  ensureDiagramsDir();
+  const hash = crypto
+    .createHash('sha256')
+    .update(`${cacheSeed}:${uniqueSalt || 'v1'}`)
+    .digest('hex')
+    .slice(0, 16);
+  const filename = `diag_${hash}.${ext}`;
+  const fullPath = path.join(DIAGRAMS_DIR, filename);
+  if (typeof bufferOrSvg === 'string') {
+    fs.writeFileSync(fullPath, bufferOrSvg, 'utf8');
+  } else {
+    fs.writeFileSync(fullPath, bufferOrSvg);
+  }
+  return `/api/image/assets/${filename}`;
 }
 
 /**
- * Curated, verified library of authentic educational diagrams and illustrations
- * from reliable sources (Wikimedia Commons, OpenStax, Pinterest Educational, IUPAC).
- * All images are in English with clean labels and original source links.
+ * Validates and sanitizes an AI-generated SVG string so it cannot execute scripts
+ * and always renders cleanly on a crisp white canvas.
  */
-const VERIFIED_EDUCATIONAL_ARCHIVE: RealEducationalImage[] = [
-  // 1. Biology: Plant Cell
-  {
-    keywords: ['plant cell', 'chloroplast', 'cell wall', 'vacuole', 'photosynthetic cell'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Plant_cell_structure_svg.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Plant_cell_structure_svg.svg',
-    sourceName: 'Wikimedia Commons / Plant Cell Anatomy',
-    title: 'Labeled Plant Cell Structure with Cell Wall & Chloroplasts',
-  },
-  // 2. Biology: Animal Cell
-  {
-    keywords: ['animal cell', 'centriole', 'lysosome', 'nucleus', 'mitochondria'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Animal_cell_structure_en.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Animal_cell_structure_en.svg',
-    sourceName: 'Wikimedia Commons / Molecular Biology Educational Archive',
-    title: 'Biological Animal Cell Structure and Organelles',
-  },
-  // 3. Biology: Cellular Respiration
-  {
-    keywords: ['respiration', 'cellular respiration', 'glycolysis', 'krebs', 'atp synthesis', 'aerobic respiration'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Cellular_respiration_flowchart_(en).svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Cellular_respiration_flowchart_(en).svg',
-    sourceName: 'Wikimedia Commons / Cellular Respiration Flowchart',
-    title: 'Stages of Cellular Respiration: Glycolysis, Krebs Cycle & Electron Transport',
-  },
-  // 4. Biology: Photosynthesis
-  {
-    keywords: ['photosynthesis', 'chlorophyll', 'light dependent', 'calvin cycle'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Photosynthesis.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Photosynthesis.svg',
-    sourceName: 'Wikimedia Commons / Photosynthesis Educational Chart',
-    title: 'Photosynthesis Light Reactions and Carbon Fixation Cycle',
-  },
-  // 5. Biology: Human Heart & Circulation
-  {
-    keywords: ['heart', 'circulatory', 'blood circulation', 'ventricle', 'atrium', 'cardiac'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Diagram_of_the_human_heart_(cropped).svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Diagram_of_the_human_heart_(cropped).svg',
-    sourceName: 'Wikimedia Commons / Human Heart Anatomy',
-    title: 'Anatomy of the Human Heart and Blood Flow Pathways',
-  },
-  // 6. Biology: DNA Structure
-  {
-    keywords: ['dna', 'double helix', 'nucleotide', 'genetics', 'base pair', 'adenine', 'thymine'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/DNA_chemical_structure.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:DNA_chemical_structure.svg',
-    sourceName: 'Wikimedia Commons / Molecular Genetics',
-    title: 'DNA Double Helix Molecular Structure and Base Pairing',
-  },
-  // 7. Mathematics: Quadratic Equations
-  {
-    keywords: ['quadratic', 'quadratic equation', 'quadratic formula', 'parabola', 'roots of quadratic'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Polynomialdeg2.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Polynomialdeg2.svg',
-    sourceName: 'Wikimedia Commons / Pure Mathematics Repository',
-    title: 'Quadratic Equation Parabola Graph and Real Roots',
-  },
-  // 8. Mathematics: Pythagoras Theorem
-  {
-    keywords: ['pythagor', 'pythagorean', 'hypotenuse', 'right triangle', 'triangle theorem'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Pythagorean.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Pythagorean.svg',
-    sourceName: 'Wikimedia Commons / Geometry Reference',
-    title: 'Pythagorean Theorem Geometric Proof (a² + b² = c²)',
-  },
-  // 9. Mathematics: Factorization & Algebra
-  {
-    keywords: ['algebra', 'identity', 'algebraic identities', 'factorization', 'factoring', 'polynomial'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Factorisatie.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Factorisatie.svg',
-    sourceName: 'Wikimedia Commons / Algebra Proof Archive',
-    title: 'Factorization and Algebraic Identities Geometric Representation',
-  },
-  // 10. Mathematics: Matrices & Determinants
-  {
-    keywords: ['matrix', 'matrices', 'determinant', 'cramer rule'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Matrix_multiplication_diagram_2.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Matrix_multiplication_diagram_2.svg',
-    sourceName: 'Wikimedia Commons / Linear Algebra',
-    title: 'Matrix Multiplication and Row-by-Column Operations',
-  },
-  // 11. Chemistry: Periodic Table
-  {
-    keywords: ['periodic', 'periodic table', 'elements', 'mendeleev', 'atomic radius', 'moseley'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Periodic_table_large.svg?width=1200',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Periodic_table_large.svg',
-    sourceName: 'Wikimedia Commons / IUPAC Periodic Table of Elements',
-    title: 'Standard Periodic Table of Elements with Atomic Numbers & Symbols',
-  },
-  // 12. Chemistry: Chemical Bonding
-  {
-    keywords: ['chemical bond', 'ionic bond', 'covalent bond', 'electron sharing', 'valence electron'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Covalent_bond_hydrogen.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Covalent_bond_hydrogen.svg',
-    sourceName: 'Wikimedia Commons / Chemical Bonding',
-    title: 'Covalent and Ionic Chemical Bonding Diagrams',
-  },
-  // 13. Chemistry: Acids, Bases and pH Scale
-  {
-    keywords: ['acid', 'base', 'ph scale', 'neutralization', 'alkali', 'litmus'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/PH_Scale.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:PH_Scale.svg',
-    sourceName: 'Wikimedia Commons / Chemistry Education',
-    title: 'Standard pH Scale from Strong Acids to Strong Bases',
-  },
-  // 14. Physics: Newton’s Laws of Motion
-  {
-    keywords: ['newton', 'laws of motion', 'force', 'acceleration', 'f=ma', 'inertia'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Newton%27s_second_law_3F%3D2ma.png?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Newton%27s_second_law_3F%3D2ma.png',
-    sourceName: 'Wikimedia Commons / Classical Mechanics',
-    title: 'Newton’s Second Law: Force, Mass, and Acceleration (F = ma)',
-  },
-  // 15. Physics: Ohm’s Law & Electricity
-  {
-    keywords: ['ohm', 'ohms law', 'electric circuit', 'resistance', 'voltage', 'current', 'v=ir'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/OhmsLaw.svg?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:OhmsLaw.svg',
-    sourceName: 'Wikimedia Commons / Electronics & Circuits',
-    title: 'Ohm’s Law Relationship Diagram: Voltage, Current, and Resistance',
-  },
-  // 16. Physics: Optics & Reflection/Refraction
-  {
-    keywords: ['optics', 'reflection', 'refraction', 'lens', 'prism', 'snell law'],
-    imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Refraction_photo.png?width=1000',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Refraction_photo.png',
-    sourceName: 'Wikimedia Commons / Optical Physics',
-    title: 'Light Ray Refraction and Snell’s Law Demonstration',
-  },
-];
+function validateAndSanitizeSvg(rawText: string): string | null {
+  if (!rawText) return null;
+  let cleaned = rawText
+    .replace(/```xml\s*/gi, '')
+    .replace(/```svg\s*/gi, '')
+    .replace(/```\s*/g, '')
+    .trim();
 
-/**
- * Searches real educational images from indexed web sources (Google/Bing/Pinterest/Wikimedia).
- * NEVER generates images using AI.
- */
-async function searchRealEducationalWebImages(
-  queryText: string,
-  subjectHint: string = ''
-): Promise<{ imageUrl: string; sourceUrl: string; sourceName: string; title: string } | null> {
-  const cleanTopic = queryText.replace(/[^a-zA-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-  const searchKeywords = `${cleanTopic} ${subjectHint} educational diagram diagrammatic`.trim();
-
-  // 1. First, check curated verified archive
-  const qLower = cleanTopic.toLowerCase();
-  for (const item of VERIFIED_EDUCATIONAL_ARCHIVE) {
-    if (item.keywords.some((kw) => qLower.includes(kw.toLowerCase()))) {
-      return {
-        imageUrl: item.imageUrl,
-        sourceUrl: item.sourceUrl,
-        sourceName: item.sourceName,
-        title: item.title,
-      };
-    }
+  const startIdx = cleaned.search(/<svg\b/i);
+  const endIdx = cleaned.lastIndexOf('</svg>');
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
+    return null;
   }
 
-  // 2. Fetch live indexed real educational web images
+  let svg = cleaned.slice(startIdx, endIdx + '</svg>'.length);
+
+  // Strip dangerous tags / attributes
+  svg = svg
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '')
+    .replace(/javascript\s*:/gi, '');
+
+  // Ensure xmlns and viewBox exist on root <svg>
+  if (!/xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i.test(svg)) {
+    svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  if (!/viewBox\s*=/i.test(svg)) {
+    svg = svg.replace(/<svg\b/i, '<svg viewBox="0 0 840 580"');
+  }
+
+  // Require enough actual drawing primitives + text so empty shells are rejected
+  const primitiveCount = (svg.match(/<(rect|circle|ellipse|line|polygon|polyline|path|text)\b/gi) || []).length;
+  const textCount = (svg.match(/<text\b/gi) || []).length;
+  if (primitiveCount < 8 || textCount < 3 || svg.length < 400) {
+    return null;
+  }
+
+  // Fix bare ampersands that break strict SVG/XML image rendering
+  svg = svg.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
+
+  return svg;
+}
+
+async function generateGeminiRasterImage(
+  prompt: string,
+  title: string,
+  subject: string,
+  aspectRatio: string,
+  language: string
+): Promise<{ buffer: Buffer; ext: 'png' | 'jpg' | 'webp' } | null> {
+  const imageModel = (process.env.GEMINI_IMAGE_MODEL || '').trim();
+  if (!imageModel) return null;
+
+  const ai = getGemini();
+  if (!ai) return null;
+
+  const langLabel = language === 'ur' ? 'Urdu and English bilingual' : 'clear English';
+  const fullPrompt = [
+    `Create a clean, textbook-quality educational scientific/mathematical diagram on a crisp white background.`,
+    `Topic: ${title || prompt}`,
+    `Subject: ${subject}`,
+    `Details: ${prompt}`,
+    `Labels: Accurate, legible ${langLabel} academic labels, symbols, arrows, and formulas with high visual contrast.`,
+    `No decorative clutter, watermarks, or random stock photo collage.`,
+  ].join('\n');
+
   try {
-    const tokenRes = await fetch(
-      'https://duckduckgo.com/?q=' + encodeURIComponent(searchKeywords)
+    const response = await callGeminiWithTimeout(
+      () =>
+        ai.models.generateContent({
+          model: imageModel,
+          contents: [fullPrompt],
+          config: {
+            imageConfig: {
+              aspectRatio: VALID_RATIOS.has(aspectRatio) ? aspectRatio : '4:3',
+            },
+          },
+        }),
+      25000
     );
-    const text = await tokenRes.text();
-    const vqdMatch = text.match(/vqd=([\d-]+)/);
-    if (vqdMatch) {
-      const vqd = vqdMatch[1];
-      const imgRes = await fetch(
-        'https://duckduckgo.com/i.js?l=us-en&o=json&q=' +
-          encodeURIComponent(searchKeywords) +
-          '&vqd=' +
-          vqd
-      );
-      if (imgRes.ok) {
-        const data = (await imgRes.json()) as any;
-        if (data && Array.isArray(data.results) && data.results.length > 0) {
-          // Find high quality educational image with genuine host
-          const candidate =
-            data.results.find((r: any) => {
-              if (!r.image || typeof r.image !== 'string') return false;
-              const imgUrl = r.image.toLowerCase();
-              return (
-                imgUrl.startsWith('https://') &&
-                (imgUrl.endsWith('.jpg') ||
-                  imgUrl.endsWith('.png') ||
-                  imgUrl.endsWith('.jpeg') ||
-                  imgUrl.endsWith('.webp') ||
-                  imgUrl.includes('wikimedia') ||
-                  imgUrl.includes('pinimg') ||
-                  imgUrl.includes('khanacademy') ||
-                  imgUrl.includes('dreamstime') ||
-                  imgUrl.includes('geeksforgeeks') ||
-                  imgUrl.includes('science'))
-              );
-            }) || data.results[0];
 
-          if (candidate && candidate.image) {
-            let host = 'Educational Source';
-            try {
-              if (candidate.url) {
-                host = new URL(candidate.url).hostname.replace('www.', '');
-              }
-            } catch {}
-
-            return {
-              imageUrl: candidate.image,
-              sourceUrl: candidate.url || 'https://www.google.com/search?q=' + encodeURIComponent(cleanTopic) + '&tbm=isch',
-              sourceName: host,
-              title: (candidate.title || `${cleanTopic} Educational Diagram`).replace(/<[^>]+>/g, '').slice(0, 90),
-            };
-          }
-        }
+    const parts = response?.candidates?.[0]?.content?.parts || [];
+    for (const part of parts as any[]) {
+      if (part?.thought) continue;
+      if (part?.inlineData?.data) {
+        const mime = String(part.inlineData.mimeType || 'image/png').toLowerCase();
+        const ext: 'png' | 'jpg' | 'webp' = mime.includes('jpeg') || mime.includes('jpg')
+          ? 'jpg'
+          : mime.includes('webp')
+            ? 'webp'
+            : 'png';
+        return {
+          buffer: Buffer.from(part.inlineData.data, 'base64'),
+          ext,
+        };
       }
     }
   } catch (err) {
-    console.warn('Real web image fetch attempt failed, using verified fallback:', err);
+    console.warn('[Diagram] Gemini raster image generation skipped:', err instanceof Error ? err.message : err);
   }
+  return null;
+}
 
-  // 3. Fallback to Wikimedia Commons API search
-  try {
-    const wikiUrl = `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=${encodeURIComponent(
-      cleanTopic + ' diagram'
-    )}&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url|extmetadata`;
-    const wikiRes = await fetch(wikiUrl);
-    if (wikiRes.ok) {
-      const wikiData = (await wikiRes.json()) as any;
-      const pages = wikiData?.query?.pages;
-      if (pages) {
-        for (const pageId of Object.keys(pages)) {
-          const info = pages[pageId]?.imageinfo?.[0];
-          if (info?.url) {
-            return {
-              imageUrl: info.url,
-              sourceUrl: info.descriptionurl || 'https://commons.wikimedia.org',
-              sourceName: 'Wikimedia Commons / Open Educational Resources',
-              title: (pages[pageId].title || cleanTopic).replace('File:', '').replace(/_/g, ' ').replace(/\.[^.]+$/, ''),
-            };
-          }
-        }
+async function generateGeminiEducationalSvg(
+  prompt: string,
+  title: string,
+  subject: string,
+  language: string
+): Promise<string | null> {
+  const ai = getGemini();
+  if (!ai) return null;
+
+  const isUr = language === 'ur';
+  const svgPrompt = `Generate a high-precision, textbook-grade educational SVG diagram for Pakistani & international academic curricula.
+Topic: ${title || prompt}
+Subject: ${subject}
+Details: ${prompt}
+Primary label language: ${isUr ? 'Urdu (with standard English scientific/math terms in parentheses)' : 'English'}
+
+STRICT SVG REQUIREMENTS:
+1. Return ONLY raw valid XML starting with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 580" width="100%" height="100%"> and ending with </svg>. No markdown fences.
+2. Crisp white background (#ffffff) with subtle #e2e8f0 outer border and clean multi-panel educational layout.
+3. Draw accurate topic-specific visual illustrations (axes, geometric figures, labeled structures, matrices, circuits, arrows, reaction steps, formulas, worked examples) using <rect>, <circle>, <path>, <line>, <polygon>, and <text>.
+4. Every <text> MUST fit cleanly inside its box without overlapping other text or overflowing margins (0..840 x 0..580).
+5. Escape all XML entities (&amp;, &lt;, &gt;). Never use <script>, <foreignObject>, or event handlers.
+6. Never include markdown syntax like **bold** inside <text> elements.`;
+
+  const models = [
+    process.env.GEMINI_DIAGRAM_MODEL || 'gemini-4-hydrogen',
+    'gemini-3.5-flash-lite',
+  ];
+
+  for (const model of models) {
+    try {
+      const response = await callGeminiWithTimeout(
+        () =>
+          ai.models.generateContent({
+            model,
+            contents: svgPrompt,
+            config: {
+              temperature: 0.25,
+            },
+          }),
+        20000
+      );
+
+      const rawText = response?.text || '';
+      const sanitized = validateAndSanitizeSvg(rawText);
+      if (sanitized) {
+        return sanitized;
       }
+    } catch (err) {
+      console.warn(`[Diagram] Gemini SVG synthesis (${model}) failed:`, err instanceof Error ? err.message : err);
     }
-  } catch (err) {
-    console.warn('Wikimedia API image fallback failed:', err);
   }
 
   return null;
 }
 
 /**
- * POST /api/image/generate
- * Fetches real, topic-relevant educational images from Wikimedia/web search.
- * Returns 404 if no matching diagram is found instead of substituting an unrelated image.
+ * GET /api/image/assets/:file
+ * Serves persisted generated educational diagrams securely with same-origin caching headers.
  */
-imageRouter.post('/api/image/generate', async (req: Request, res: Response) => {
-  const { prompt, title, category, subject, aspectRatio } = req.body || {};
+imageRouter.get('/api/image/assets/:file', (req: Request, res: Response) => {
+  const file = String(req.params.file || '').trim();
+  if (!/^[a-zA-Z0-9_-]+\.(svg|png|jpg|webp)$/.test(file)) {
+    return res.status(400).json({ error: 'Invalid diagram asset filename.' });
+  }
+
+  const fullPath = path.join(DIAGRAMS_DIR, file);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'Diagram asset not found.' });
+  }
+
+  const ext = path.extname(file).toLowerCase();
+  const contentType =
+    ext === '.svg'
+      ? 'image/svg+xml; charset=utf-8'
+      : ext === '.png'
+        ? 'image/png'
+        : ext === '.webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.sendFile(fullPath);
+});
+
+async function handleGenerateDiagram(req: Request, res: Response) {
+  const { prompt, title, category, subject, aspectRatio, language, forceRegenerate } = req.body || {};
 
   const rawQuery = String(prompt || title || subject || '').trim();
   if (!rawQuery) {
-    return res.status(400).json({ error: 'Topic or prompt is required to search diagrams.' });
-  }
-  const searchSubject = String(subject || category || 'Science');
-  const validAspectRatio = aspectRatio || '4:3';
-
-  const englishQuery = rawQuery
-    .replace(/[\u0600-\u06FF]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim() || rawQuery;
-
-  const cacheKey = `real_img_${searchSubject.toLowerCase()}_${englishQuery.toLowerCase().slice(0, 100)}`;
-  const cached = imageCache.get(cacheKey);
-  if (cached) {
-    return res.json({ ...cached, cached: true });
+    return res.status(400).json({ error: 'Topic or prompt is required to generate a diagram.' });
   }
 
-  const realImage = await searchRealEducationalWebImages(englishQuery, searchSubject);
-  if (!realImage) {
-    return res.status(404).json({
-      success: false,
-      error: 'No matching verified diagram found for this topic.',
-      query: englishQuery,
-    });
+  const searchSubject = String(subject || category || 'Science').trim();
+  const cleanTitle = String(title || rawQuery).trim().slice(0, 120);
+  const validAspectRatio = VALID_RATIOS.has(String(aspectRatio)) ? String(aspectRatio) : '4:3';
+  const targetLang = language === 'ur' ? 'ur' : 'en';
+  const shouldRegenerate = Boolean(forceRegenerate);
+
+  const cacheKey = `diag_${searchSubject.toLowerCase()}_${targetLang}_${validAspectRatio}_${rawQuery.toLowerCase().slice(0, 140)}`;
+  if (!shouldRegenerate) {
+    const cached = imageCache.get(cacheKey);
+    if (cached) {
+      const localFile = cached.imageUrl.startsWith('/api/image/assets/')
+        ? path.join(DIAGRAMS_DIR, path.basename(cached.imageUrl))
+        : null;
+      if (!localFile || fs.existsSync(localFile)) {
+        res.setHeader('X-Cache-Status', 'HIT');
+        return res.json({ ...cached, cached: true });
+      }
+    }
   }
 
-  const result = {
-    success: true,
-    imageUrl: realImage.imageUrl,
-    sourceUrl: realImage.sourceUrl,
-    sourceName: realImage.sourceName,
-    title: realImage.title || englishQuery,
-    prompt: englishQuery,
-    category: category || 'student',
-    aspectRatio: validAspectRatio,
-    language: 'en',
-    provider: 'real-educational-source',
-    isRealImage: true,
-  };
+  const uniqueSalt = shouldRegenerate ? `${Date.now()}_${Math.random().toString(36).slice(2, 6)}` : undefined;
+
+  const result = await deduplicateRequest(
+    shouldRegenerate ? `${cacheKey}_${uniqueSalt}` : cacheKey,
+    async (): Promise<DiagramGenerationResult> => {
+      // 1. Prefer Gemini raster image generation when GEMINI_IMAGE_MODEL is configured
+      const raster = await generateGeminiRasterImage(
+        rawQuery,
+        cleanTitle,
+        searchSubject,
+        validAspectRatio,
+        targetLang
+      );
+      if (raster) {
+        const assetUrl = saveDiagramFile(raster.buffer, raster.ext, cacheKey, uniqueSalt);
+        return {
+          success: true,
+          imageUrl: assetUrl,
+          sourceUrl: null,
+          sourceName: 'PakLingo AI Visual Studio',
+          title: cleanTitle,
+          prompt: rawQuery,
+          category: String(category || 'student'),
+          subject: searchSubject,
+          aspectRatio: validAspectRatio,
+          language: targetLang,
+          provider: 'gemini-image',
+          isRealImage: true,
+          isFallback: false,
+        };
+      }
+
+      const diagramOpts = {
+        title: cleanTitle,
+        prompt: rawQuery,
+        category: searchSubject,
+        aspectRatio: validAspectRatio,
+        language: targetLang,
+      };
+      const hasDedicated = hasDedicatedDiagramMatch(diagramOpts);
+
+      // 2. For open-ended topics (or explicit Regenerate on non-dedicated topics), synthesize a topic-specific SVG with Gemini
+      if (!hasDedicated || (shouldRegenerate && !hasDedicated)) {
+        const aiSvg = await generateGeminiEducationalSvg(rawQuery, cleanTitle, searchSubject, targetLang);
+        if (aiSvg) {
+          const assetUrl = saveDiagramFile(aiSvg, 'svg', cacheKey, uniqueSalt);
+          return {
+            success: true,
+            imageUrl: assetUrl,
+            sourceUrl: null,
+            sourceName: 'PakLingo AI Diagram Engine',
+            title: cleanTitle,
+            prompt: rawQuery,
+            category: String(category || 'student'),
+            subject: searchSubject,
+            aspectRatio: validAspectRatio,
+            language: targetLang,
+            provider: 'gemini-diagram',
+            isRealImage: true,
+            isFallback: false,
+          };
+        }
+      }
+
+      // 3. Dedicated high-precision Pakistani curriculum schematic (or clean localized fallback)
+      const svg = generateEducationalSvg(diagramOpts);
+      const assetUrl = saveDiagramFile(svg, 'svg', cacheKey, uniqueSalt);
+      return {
+        success: true,
+        imageUrl: assetUrl,
+        sourceUrl: null,
+        sourceName: hasDedicated ? 'PakLingo Curriculum Diagram' : 'PakLingo Study Schematic',
+        title: cleanTitle,
+        prompt: rawQuery,
+        category: String(category || 'student'),
+        subject: searchSubject,
+        aspectRatio: validAspectRatio,
+        language: targetLang,
+        provider: hasDedicated ? 'curriculum-diagram' : 'curriculum-fallback',
+        isRealImage: true,
+        isFallback: !hasDedicated,
+      };
+    }
+  );
 
   imageCache.set(cacheKey, result);
+  res.setHeader('X-Cache-Status', shouldRegenerate ? 'REGENERATED' : 'MISS');
   return res.json(result);
-});
+}
+
+/**
+ * POST /api/image/generate
+ * Generates, caches, and persists topic-accurate educational diagrams on same-origin storage.
+ */
+imageRouter.post('/api/image/generate', handleGenerateDiagram);
 
 // Alias for diagram requests
-imageRouter.post('/api/image/diagram', async (req: Request, res: Response) => {
-  req.url = '/api/image/generate';
-  return (imageRouter as any).handle(req, res);
-});
+imageRouter.post('/api/image/diagram', handleGenerateDiagram);

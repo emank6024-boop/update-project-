@@ -22,6 +22,7 @@ import {
 import {
   getGlobalLanguageDirective,
   getLanguageName,
+  MATH_FORMATTING_DIRECTIVE,
   resolveEffectiveLanguage,
 } from '../languageDirectives.js';
 import {
@@ -47,26 +48,37 @@ interface IncomingAttachment {
 interface HistoryTurn {
   role?: 'user' | 'model' | 'assistant';
   text?: string;
+  attachments?: IncomingAttachment[];
 }
 
 // Primary Multimodal AI Assistant Chat Endpoint (Supports both SSE Streaming and JSON)
 chatRouter.post('/api/chat', async (req: Request, res: Response) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
   const {
     message = '',
     language = 'ur',
     attachments = [],
+    referenceImages = [],
     history = [],
     isRegenerate = false,
     stream = false,
     conversationId = '',
-  } = req.body;
+  } = body;
 
   const hasText = typeof message === 'string' && message.trim().length > 0;
   const validAttachments: IncomingAttachment[] = Array.isArray(attachments) ? attachments : [];
+  const validReferenceImages: IncomingAttachment[] = Array.isArray(referenceImages)
+    ? referenceImages.slice(0, 4)
+    : [];
   const hasAttachments = validAttachments.length > 0;
+  const hasReferenceImages = validReferenceImages.length > 0;
 
-  if (!hasText && !hasAttachments) {
-    return res.status(400).json({ error: 'A message or file attachment is required.' });
+  if (!hasText && !hasAttachments && !hasReferenceImages) {
+    return res.status(400).json({
+      error: 'INVALID_REQUEST',
+      code: 'INVALID_REQUEST',
+      message: 'A message, file attachment, or reference image is required.',
+    });
   }
 
   const cleanBotGreeting = (text: string): string => {
@@ -88,18 +100,11 @@ chatRouter.post('/api/chat', async (req: Request, res: Response) => {
     language,
     historyTurns: Array.isArray(history) ? history.length : 0,
     attachmentCount: validAttachments.length,
+    referenceImageCount: validReferenceImages.length,
     hasText,
   });
 
-  const ai = getGemini();
-  if (!ai) {
-    return res.status(503).json({
-      error: 'AI_UNAVAILABLE',
-      code: 'AI_UNAVAILABLE',
-      failureCategory: 'MISSING_ENV_VAR',
-      message: 'PakLingo AI service is not configured. Please ensure GEMINI_API_KEY is set in Settings > Secrets.',
-    });
-  }
+  // AI availability is verified immediately after payload/attachment validation below.
 
   const effectiveLang = resolveEffectiveLanguage(message, language);
   const langDirective = getGlobalLanguageDirective(effectiveLang);
@@ -115,8 +120,10 @@ CRITICAL INSTRUCTION — NO REPEATED INTRODUCTIONS OR GREETINGS:
 CORE RESPONSIBILITIES:
 1. Provide accurate, well-structured, practical, and empathetic guidance tailored to Pakistani citizens, students, teachers, farmers, and professionals.
 2. Understand questions written in English, Urdu (اردو), Punjabi (پنجابی), Sindhi (سنڌي), Pashto (پښتو), Balochi (بلوچی), Saraiki (سرائیکی), or Roman Urdu. Maintain full conversation context across follow-up questions.
-3. When images or documents are attached (such as NADRA CNIC/B-Form, electricity/gas bills, legal stamp papers, textbooks, handwritten Urdu/English notes, crop photos, or sign language gestures):
+3. When images, reference images, or documents are attached (such as NADRA CNIC/B-Form, electricity/gas bills, legal stamp papers, textbooks, handwritten Urdu/English notes, crop photos, or sign language gestures):
    - Carefully inspect every visible detail, heading, table, number, and text in the attachment.
+   - When multiple reference images are provided (Reference Image #1, #2, etc.), explicitly compare and cross-reference them accurately by number/name.
+   - NEVER guess or pretend to read an image/document that was not provided or failed transmission; if anything is blurry or unreadable, state that clearly.
    - Answer the user's specific question about the attachment, or if no question was typed, provide a complete, clear breakdown, summary, and explanation of the uploaded image/document.
 4. For Pakistani public services (NADRA, Passports, BISP 8171, FBR, DLIMS, Education Boards), cite official portals and standard procedures clearly.
 
@@ -133,6 +140,8 @@ Format every response so it is clean, visual, scannable, and easy to read:
 - Leave clean spacing between sections. Never output walls of unformatted text or raw escaped symbols.
 ${isRegenerate ? '- The user requested a fresh regenerated response: provide a well-structured, comprehensive, and freshly articulated explanation.' : ''}
 
+${MATH_FORMATTING_DIRECTIVE}
+
 LANGUAGE DIRECTIVE (STRICT):
 ${langDirective}
 Respond ENTIRELY in ${langName} (including all section headings, bullet points, and summaries). Do NOT mix languages or insert parenthetical English translations inside Urdu/regional answers unless explicitly asked to translate.`;
@@ -142,22 +151,53 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
   const contents: Array<{ role: 'user' | 'model'; parts: any[] }> = [];
 
   if (Array.isArray(history) && history.length > 0) {
-    const recentHistory: HistoryTurn[] = history.slice(-12);
+    const recentHistory: HistoryTurn[] = history.slice(-8);
     for (const turn of recentHistory) {
-      if (!turn || typeof turn.text !== 'string' || !turn.text.trim()) continue;
+      if (!turn) continue;
       const role: 'user' | 'model' = turn.role === 'user' ? 'user' : 'model';
-      const trimmedText = turn.text.trim();
+      const trimmedText = typeof turn.text === 'string' ? turn.text.trim() : '';
+      const turnAttachments = Array.isArray(turn.attachments) ? turn.attachments : [];
 
+      if (!trimmedText && turnAttachments.length === 0) continue;
       if (contents.length === 0 && role === 'model') {
         continue;
       }
+
+      const turnParts: any[] = [];
+      for (const att of turnAttachments.slice(0, 3)) {
+        if (!att) continue;
+        if (att.textContent && typeof att.textContent === 'string' && att.textContent.trim()) {
+          turnParts.push({
+            text: `[Previous Document: ${att.name || 'Document'}]\n"""\n${att.textContent.slice(0, 12000)}\n"""`,
+          });
+        } else if (att.dataBase64 && typeof att.dataBase64 === 'string') {
+          const checked = validateBase64Payload(
+            att.dataBase64,
+            att.mimeType || (att.type === 'image' ? 'image/jpeg' : 'application/pdf'),
+            ALLOWED_DOCUMENT_MIMES
+          );
+          if (checked.ok) {
+            turnParts.push({
+              inlineData: {
+                mimeType: checked.mimeType,
+                data: checked.cleanBase64,
+              },
+            });
+          }
+        }
+      }
+      if (trimmedText) {
+        turnParts.push({ text: trimmedText });
+      }
+      if (turnParts.length === 0) continue;
+
       const prev = contents[contents.length - 1];
       if (prev && prev.role === role) {
-        prev.parts.push({ text: trimmedText });
+        prev.parts.push(...turnParts);
       } else {
         contents.push({
           role,
-          parts: [{ text: trimmedText }],
+          parts: turnParts,
         });
       }
     }
@@ -166,7 +206,38 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
   // Construct current user turn parts
   const currentUserParts: any[] = [];
 
-  for (const att of validAttachments) {
+  // Validate and attach active conversation reference images first (with explicit indices for multi-image comparison)
+  for (let i = 0; i < validReferenceImages.length; i++) {
+    const refImg = validReferenceImages[i];
+    if (!refImg || !refImg.dataBase64 || typeof refImg.dataBase64 !== 'string') {
+      return res.status(400).json({
+        error: `Reference image "${refImg?.name || `#${i + 1}`}" failed transmission or has empty payload.`,
+      });
+    }
+    const checked = validateBase64Payload(
+      refImg.dataBase64,
+      refImg.mimeType || 'image/jpeg',
+      ALLOWED_DOCUMENT_MIMES
+    );
+    if (!checked.ok) {
+      return res.status(400).json({
+        error: `Reference image "${refImg.name || `#${i + 1}`}": ${checked.error}`,
+      });
+    }
+    currentUserParts.push({
+      text: `[Active Reference Image #${i + 1}: ${refImg.name || `Reference_${i + 1}`}]`,
+    });
+    currentUserParts.push({
+      inlineData: {
+        mimeType: checked.mimeType,
+        data: checked.cleanBase64,
+      },
+    });
+  }
+
+  // Validate and attach per-message files / images / PDFs
+  for (let i = 0; i < validAttachments.length; i++) {
+    const att = validAttachments[i];
     if (!att) continue;
     if (att.textContent && typeof att.textContent === 'string' && att.textContent.trim()) {
       currentUserParts.push({
@@ -182,6 +253,9 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
         return res.status(400).json({ error: checked.error });
       }
       currentUserParts.push({
+        text: `[Attached ${att.type === 'image' ? 'Image' : 'File'}: ${att.name || `Attachment_${i + 1}`}]`,
+      });
+      currentUserParts.push({
         inlineData: {
           mimeType: checked.mimeType,
           data: checked.cleanBase64,
@@ -193,18 +267,41 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
           currentUserParts.push({
             text: `[Extracted PDF Text (${pdfExtracted.pageCount} pages) from ${att.name || 'document.pdf'}]\n"""\n${pdfExtracted.text.slice(0, 25000)}\n"""`,
           });
+        } else {
+          currentUserParts.push({
+            text: `[PDF Text Extraction Notice for ${att.name || 'document.pdf'}: No selectable text extracted. Analyze visually if scanned.]`,
+          });
         }
       }
+    } else {
+      return res.status(400).json({
+        error: `Attachment "${att.name || `#${i + 1}`}" did not contain readable file data.`,
+      });
     }
   }
 
+  const allAttachedNames = [
+    ...validReferenceImages.map((r, idx) => r.name || `Reference #${idx + 1}`),
+    ...validAttachments.map((a, idx) => a.name || `Attachment #${idx + 1}`),
+  ];
+
   const promptText = hasText
     ? message.trim()
-    : `Please analyze the attached ${validAttachments.length > 1 ? 'files/images' : 'file/image'} (${validAttachments
-        .map((a) => a.name || 'attachment')
-        .join(', ')}) and provide a clear, structured explanation and key takeaways in ${langName}.`;
+    : validReferenceImages.length >= 2
+      ? `Please inspect and compare all ${validReferenceImages.length} reference images (${allAttachedNames.join(', ')}) and explain key details, similarities, and differences in ${langName}.`
+      : `Please analyze the attached ${allAttachedNames.length > 1 ? 'files/images' : 'file/image'} (${allAttachedNames.join(', ')}) and provide a clear, structured explanation and key takeaways in ${langName}.`;
 
   currentUserParts.push({ text: promptText });
+
+  const ai = getGemini();
+  if (!ai) {
+    return res.status(503).json({
+      error: 'AI_UNAVAILABLE',
+      code: 'AI_UNAVAILABLE',
+      failureCategory: 'MISSING_ENV_VAR',
+      message: 'PakLingo AI service is not configured. Please ensure GEMINI_API_KEY is set in Settings > Secrets.',
+    });
+  }
 
   const lastTurn = contents[contents.length - 1];
   if (lastTurn && lastTurn.role === 'user') {
@@ -217,7 +314,7 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
   }
 
   const validHistoryCount = contents.length - 1;
-  const canUseCache = !isRegenerate && !hasAttachments && validHistoryCount === 0;
+  const canUseCache = !isRegenerate && !hasAttachments && !hasReferenceImages && validHistoryCount === 0;
   const cacheKey = `chat_${effectiveLang}_${promptText.toLowerCase()}`;
   const inflightKey = canUseCache
     ? `inflight_${cacheKey}`
@@ -490,6 +587,9 @@ Respond ENTIRELY in ${langName} (including all section headings, bullet points, 
     );
 
     const sanitizedReply = cleanBotGreeting(reply);
+    if (!sanitizedReply.trim()) {
+      throw buildEmptyResponseError({ candidateCount: 0 }, 'Multimodal AI Chat');
+    }
     if (canUseCache) {
       chatResponseCache.set(cacheKey, sanitizedReply);
     }

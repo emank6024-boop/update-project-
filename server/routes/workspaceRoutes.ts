@@ -103,6 +103,26 @@ export interface WorkspaceLibraryItem {
   updatedAt: string;
 }
 
+export interface WorkspaceUserSettings {
+  userId: string;
+  preferredLanguage?: string;
+  accessibility?: Record<string, any>;
+  voiceSettings?: Record<string, any>;
+  updatedAt: string;
+}
+
+export interface WorkspaceLearningProgress {
+  id: string;
+  userId: string;
+  topicId: string;
+  subject: string;
+  grade?: string;
+  status: 'not_started' | 'in_progress' | 'completed';
+  progressPercent: number;
+  lastScore?: number;
+  updatedAt: string;
+}
+
 interface WorkspaceState {
   notes: WorkspaceNote[];
   studyPlans: WorkspaceStudyPlan[];
@@ -111,6 +131,8 @@ interface WorkspaceState {
   facultyResources: FacultyResource[];
   images: WorkspaceImageItem[];
   libraryItems: WorkspaceLibraryItem[];
+  userSettings: Record<string, WorkspaceUserSettings>;
+  learningProgress: WorkspaceLearningProgress[];
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -132,6 +154,8 @@ let state: WorkspaceState = {
   facultyResources: [],
   images: [],
   libraryItems: [],
+  userSettings: {},
+  learningProgress: [],
 };
 
 function loadWorkspace() {
@@ -146,6 +170,8 @@ function loadWorkspace() {
         facultyResources: Array.isArray(parsed.facultyResources) ? parsed.facultyResources : [],
         images: Array.isArray(parsed.images) ? parsed.images : [],
         libraryItems: Array.isArray(parsed.libraryItems) ? parsed.libraryItems : [],
+        userSettings: parsed.userSettings && typeof parsed.userSettings === 'object' ? parsed.userSettings : {},
+        learningProgress: Array.isArray(parsed.learningProgress) ? parsed.learningProgress : [],
       };
     }
   } catch (err) {
@@ -153,12 +179,53 @@ function loadWorkspace() {
   }
 }
 
-function saveWorkspace() {
+let workspaceSaveTimer: NodeJS.Timeout | null = null;
+let workspaceWriting = false;
+let workspacePendingRewrite = false;
+
+async function writeWorkspaceAsync() {
+  if (workspaceWriting) {
+    workspacePendingRewrite = true;
+    return;
+  }
+  workspaceWriting = true;
   try {
-    fs.writeFileSync(WORKSPACE_FILE, JSON.stringify(state, null, 2), 'utf-8');
+    await fs.promises.writeFile(WORKSPACE_FILE, JSON.stringify(state), 'utf-8');
   } catch (err) {
     console.error('Failed to persist workspace-store.json:', err);
+  } finally {
+    workspaceWriting = false;
+    if (workspacePendingRewrite) {
+      workspacePendingRewrite = false;
+      void writeWorkspaceAsync();
+    }
   }
+}
+
+function flushWorkspaceSync() {
+  if (workspaceSaveTimer) {
+    clearTimeout(workspaceSaveTimer);
+    workspaceSaveTimer = null;
+    try {
+      fs.writeFileSync(WORKSPACE_FILE, JSON.stringify(state), 'utf-8');
+    } catch (err) {
+      console.error('Failed to flush workspace-store.json:', err);
+    }
+  }
+}
+
+process.once('beforeExit', flushWorkspaceSync);
+process.once('SIGINT', flushWorkspaceSync);
+process.once('SIGTERM', flushWorkspaceSync);
+
+function saveWorkspace() {
+  if (workspaceSaveTimer) {
+    clearTimeout(workspaceSaveTimer);
+  }
+  workspaceSaveTimer = setTimeout(() => {
+    workspaceSaveTimer = null;
+    void writeWorkspaceAsync();
+  }, 400);
 }
 
 loadWorkspace();
@@ -177,11 +244,81 @@ workspaceRouter.get('/api/workspace/state', requireAuth, (req: AuthenticatedRequ
     conversations: state.conversations.filter((c) => c.userId === uid),
     images: state.images.filter((img) => img.userId === uid),
     libraryItems: state.libraryItems.filter((item) => item.userId === uid),
+    userSettings: state.userSettings[uid] || null,
+    learningProgress: state.learningProgress.filter((lp) => lp.userId === uid),
     facultyResources:
       user.role === 'faculty' || user.role === 'admin'
         ? state.facultyResources.filter((r) => r.authorId === uid || user.role === 'admin')
         : undefined,
   });
+});
+
+// User Settings Persistence
+workspaceRouter.get('/api/workspace/settings', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.user!.id;
+  return res.json({ settings: state.userSettings[uid] || null });
+});
+
+workspaceRouter.post('/api/workspace/settings', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.user!.id;
+  const { preferredLanguage, accessibility, voiceSettings } = req.body || {};
+  const existing = state.userSettings[uid] || { userId: uid, updatedAt: new Date().toISOString() };
+  const next: WorkspaceUserSettings = {
+    ...existing,
+    userId: uid,
+    preferredLanguage:
+      typeof preferredLanguage === 'string' && preferredLanguage.trim()
+        ? preferredLanguage.trim().slice(0, 20)
+        : existing.preferredLanguage,
+    accessibility:
+      accessibility && typeof accessibility === 'object' ? accessibility : existing.accessibility,
+    voiceSettings:
+      voiceSettings && typeof voiceSettings === 'object' ? voiceSettings : existing.voiceSettings,
+    updatedAt: new Date().toISOString(),
+  };
+  state.userSettings[uid] = next;
+  saveWorkspace();
+  return res.json({ success: true, settings: next });
+});
+
+// Learning Progress Persistence
+workspaceRouter.get('/api/workspace/learning-progress', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.user!.id;
+  return res.json({ items: state.learningProgress.filter((lp) => lp.userId === uid) });
+});
+
+workspaceRouter.post('/api/workspace/learning-progress', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const uid = req.user!.id;
+  const { topicId, subject = 'General', grade = 'Matric', status = 'in_progress', progressPercent = 0, lastScore } = req.body || {};
+  if (!topicId || typeof topicId !== 'string' || !topicId.trim()) {
+    return res.status(400).json({ error: 'topicId is required.' });
+  }
+  const cleanTopicId = topicId.trim().slice(0, 120);
+  const now = new Date().toISOString();
+  const allowedStatuses = new Set(['not_started', 'in_progress', 'completed']);
+  const safeStatus = allowedStatuses.has(status) ? status : 'in_progress';
+  const safePct = Math.max(0, Math.min(100, Number(progressPercent) || 0));
+
+  const existingIdx = state.learningProgress.findIndex((lp) => lp.userId === uid && lp.topicId === cleanTopicId);
+  const item: WorkspaceLearningProgress = {
+    id: existingIdx >= 0 ? state.learningProgress[existingIdx].id : `lp_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    userId: uid,
+    topicId: cleanTopicId,
+    subject: String(subject || 'General').slice(0, 80),
+    grade: typeof grade === 'string' ? grade.slice(0, 60) : undefined,
+    status: safeStatus as 'not_started' | 'in_progress' | 'completed',
+    progressPercent: safePct,
+    lastScore: typeof lastScore === 'number' ? lastScore : undefined,
+    updatedAt: now,
+  };
+  if (existingIdx >= 0) {
+    state.learningProgress[existingIdx] = item;
+  } else {
+    state.learningProgress.unshift(item);
+  }
+  state.learningProgress = state.learningProgress.slice(0, 500);
+  saveWorkspace();
+  return res.json({ success: true, item });
 });
 
 // Notes CRUD
@@ -385,7 +522,12 @@ workspaceRouter.post('/api/workspace/images', requireAuth, (req: AuthenticatedRe
     return res.status(400).json({ error: 'Prompt and valid image URL are required.' });
   }
   const cleanUrl = imageUrl.trim();
-  if (!cleanUrl.startsWith('https://') && !cleanUrl.startsWith('http://') && !cleanUrl.startsWith('data:image/')) {
+  if (
+    !cleanUrl.startsWith('https://') &&
+    !cleanUrl.startsWith('http://') &&
+    !cleanUrl.startsWith('data:image/') &&
+    !cleanUrl.startsWith('/api/image/assets/')
+  ) {
     return res.status(400).json({ error: 'Invalid image URL scheme.' });
   }
   const item: WorkspaceImageItem = {

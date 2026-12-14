@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { ServerLRUCache } from '../geminiService.js';
+import { deduplicateRequest, ServerLRUCache } from '../geminiService.js';
 
 export const resourceRouter = Router();
 
@@ -221,18 +221,20 @@ export async function fetchTopicYouTubeVideos(
     }
   }
 
-  // 2. Fetch live real YouTube search results
-  try {
-    const searchUrl =
-      'https://www.youtube.com/results?search_query=' +
-      encodeURIComponent(`${cleanSubject} ${cleanTopic} lesson tutorial`);
-    const res = await fetch(searchUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-    });
+  return deduplicateRequest(cacheKey, async () => {
+    // 2. Fetch live real YouTube search results with bounded 3.5s timeout
+    try {
+      const searchUrl =
+        'https://www.youtube.com/results?search_query=' +
+        encodeURIComponent(`${cleanSubject} ${cleanTopic} lesson tutorial`);
+      const res = await fetch(searchUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(3500),
+      });
 
     if (res.ok) {
       const html = await res.text();
@@ -277,8 +279,9 @@ export async function fetchTopicYouTubeVideos(
     fallbackList = VERIFIED_YOUTUBE_VIDEOS.newton;
   }
 
-  youtubeCache.set(cacheKey, fallbackList);
-  return fallbackList;
+    youtubeCache.set(cacheKey, fallbackList);
+    return fallbackList;
+  });
 }
 
 /**

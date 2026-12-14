@@ -23,6 +23,14 @@ import { ConversationRecord, Pagination } from '../types';
 import { SUPPORTED_LANGUAGES } from '../../data/languages';
 import { useLanguage } from '../../context/LanguageContext';
 import { Bdi } from '../../utils/bidi';
+import {
+  useDebouncedValue,
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface AdminConversationsProps {
   onSelectUserDetail?: (userId: string) => void;
@@ -34,31 +42,64 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
   const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 12, total: 0, totalPages: 1 });
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 280);
+  const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
   const [selectedConv, setSelectedConv] = useState<ConversationRecord | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal } = useAbortableRequest();
 
-  const loadConversations = useCallback(async () => {
+  const effectiveSearch = (immediateQuery ?? debouncedSearch).trim();
+
+  const loadConversations = useCallback(async (forceRefresh = false) => {
+    const cacheKey = buildSearchCacheKey({
+      search: effectiveSearch,
+      category: categoryFilter,
+      language: languageFilter,
+      page: pagination.page,
+      limit: pagination.limit,
+    });
+    if (!forceRefresh) {
+      const cached = getCachedSearchResult<{ conversations: ConversationRecord[]; pagination: Pagination }>(
+        'admin-conversations',
+        cacheKey,
+        'admin'
+      );
+      if (cached) {
+        setConversations(cached.conversations);
+        setPagination(cached.pagination);
+        setIsLoading(false);
+        return;
+      }
+    }
+
+    const { signal, isCurrent } = nextSignal();
     setIsLoading(true);
     setError(null);
     try {
       const res = await AdminAPI.getConversations({
-        search: search.trim() || undefined,
+        search: effectiveSearch || undefined,
         category: categoryFilter,
         language: languageFilter,
         page: pagination.page,
         limit: pagination.limit,
+        signal,
       });
+      if (!isCurrent()) return;
       setConversations(res.conversations);
       setPagination(res.pagination);
+      setCachedSearchResult('admin-conversations', cacheKey, res, 25_000, 'admin');
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err.message || t('admin.errorLoadConversations', 'Failed to load conversations.'));
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+      }
     }
-  }, [search, categoryFilter, languageFilter, pagination.page, pagination.limit, t]);
+  }, [effectiveSearch, categoryFilter, languageFilter, pagination.page, pagination.limit, nextSignal, t]);
 
   useEffect(() => {
     loadConversations();
@@ -89,7 +130,7 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
         </div>
 
         <button
-          onClick={loadConversations}
+          onClick={() => loadConversations(true)}
           disabled={isLoading}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--button-primary-bg)] text-[var(--button-primary-text)] text-xs font-semibold hover:opacity-95 transition-all cursor-pointer shadow-xs disabled:opacity-50"
         >
@@ -113,16 +154,49 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
             type="text"
             dir="auto"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setImmediateQuery(null);
+              setSearch(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                setImmediateQuery(search);
+                setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+              }
+            }}
             placeholder={t('admin.searchConversationsPlaceholder', 'Search transcript, title, user...')}
-            className="w-full ps-9 pe-3.5 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
+            className="w-full ps-9 pe-14 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)]"
           />
+          <div className="absolute end-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+            {isLoading && conversations.length > 0 && (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent)]" />
+            )}
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setImmediateQuery('');
+                  setSearch('');
+                  setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+                }}
+                aria-label={t('common.clearSearch', 'Clear search')}
+                className="p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <div>
           <select
             value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
             aria-label={t('admin.colModule', 'Category')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >
@@ -139,7 +213,10 @@ export const AdminConversations: React.FC<AdminConversationsProps> = ({ onSelect
         <div>
           <select
             value={languageFilter}
-            onChange={(e) => setLanguageFilter(e.target.value)}
+            onChange={(e) => {
+              setLanguageFilter(e.target.value);
+              setPagination((p) => (p.page === 1 ? p : { ...p, page: 1 }));
+            }}
             aria-label={t('admin.colLanguage', 'Language')}
             className="w-full px-3 py-2 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--accent)] cursor-pointer"
           >

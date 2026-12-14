@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { LanguageCode } from '../../types';
 import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../../data/languages';
+import { useAuth } from '../../context/AuthContext';
 import { useVoiceSettings } from '../../context/VoiceSettingsContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
@@ -23,6 +24,13 @@ import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
 import { LiveAudioVisualizer } from '../LiveAudioVisualizer';
+import {
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface LiveTranslatorProps {
   selectedLanguage: LanguageCode;
@@ -40,6 +48,7 @@ interface TranslationHistoryEntry {
 }
 
 export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage }) => {
+  const { user } = useAuth();
   const { speak, stopSpeaking, isSpeaking } = useVoiceSettings();
   const { t, isRTL } = useLanguage();
 
@@ -53,18 +62,37 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage
   const [isLoading, setIsLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const { nextSignal } = useAbortableRequest();
 
   const performTranslate = useCallback(
     async (textToTranslate: string, src: SourceLangOption = sourceLang, tgt: LanguageCode = targetLang) => {
-      if (!textToTranslate.trim() || isLoading) return;
-      setIsLoading(true);
+      const clean = textToTranslate.trim();
+      if (!clean) return;
+
       setErrorNotice(null);
+      const cacheKey = buildSearchCacheKey({ text: clean, src, tgt });
+      const cached = getCachedSearchResult<{
+        translatedText: string;
+        phoneticText: string;
+        detectedSourceLang?: string | null;
+      }>('live_translate', cacheKey, user?.id);
+
+      if (cached) {
+        setTranslatedText(cached.translatedText);
+        setPhoneticText(cached.phoneticText);
+        setDetectedSourceLang(cached.detectedSourceLang || null);
+        return;
+      }
+
+      const { signal, isCurrent } = nextSignal();
+      setIsLoading(true);
       try {
         const res = await apiFetch('/api/translate', {
           method: 'POST',
           headers: getAuthHeaders(),
+          signal,
           body: JSON.stringify({
-            text: textToTranslate.trim(),
+            text: clean,
             sourceLang: src,
             targetLang: tgt,
           }),
@@ -75,6 +103,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage
           '/api/translate',
           t('common.error', 'Translation service temporarily unavailable.')
         );
+        if (!isCurrent()) return;
 
         const outText = data.translatedText || '';
         const outPhonetic = data.phoneticText || '';
@@ -83,13 +112,24 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage
         setDetectedSourceLang(data.detectedSourceLang || null);
 
         if (outText) {
+          setCachedSearchResult(
+            'live_translate',
+            cacheKey,
+            {
+              translatedText: outText,
+              phoneticText: outPhonetic,
+              detectedSourceLang: data.detectedSourceLang || null,
+            },
+            300_000,
+            user?.id
+          );
           setRecentTranslations((prev) =>
             [
               {
                 id: `${Date.now()}`,
                 sourceLang: data.detectedSourceLang || src,
                 targetLang: tgt,
-                sourceText: textToTranslate.trim(),
+                sourceText: clean,
                 translatedText: outText,
                 phoneticText: outPhonetic,
               },
@@ -99,19 +139,22 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage
           Telemetry.trackTranslation({
             sourceLang: data.detectedSourceLang || src,
             targetLang: tgt,
-            sourceTextSnippet: textToTranslate.trim().slice(0, 80),
+            sourceTextSnippet: clean.slice(0, 80),
             translatedSnippet: outText.slice(0, 80),
-            charCount: textToTranslate.trim().length,
+            charCount: clean.length,
             tool: 'live_translator',
           });
         }
       } catch (err: any) {
+        if (isAbortError(err) || !isCurrent()) return;
         setErrorNotice(err.message || t('common.error', 'Translation error occurred. Please try again.'));
       } finally {
-        setIsLoading(false);
+        if (isCurrent()) {
+          setIsLoading(false);
+        }
       }
     },
-    [isLoading, sourceLang, targetLang, t]
+    [nextSignal, sourceLang, targetLang, t, user?.id]
   );
 
   const sttLanguage: LanguageCode = sourceLang === 'auto' ? 'ur' : sourceLang;
@@ -269,6 +312,12 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage
             <textarea
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  performTranslate(inputText, sourceLang, targetLang);
+                }
+              }}
               placeholder={t('translator.inputPlaceholder', 'Type or paste text to translate...')}
               rows={6}
               dir={sourceLang === 'auto' ? 'auto' : srcIsRTL ? 'rtl' : 'ltr'}
@@ -345,7 +394,7 @@ export const LiveTranslator: React.FC<LiveTranslatorProps> = ({ selectedLanguage
             <button
               type="button"
               onClick={() => performTranslate(inputText, sourceLang, targetLang)}
-              disabled={!inputText.trim() || isLoading}
+              disabled={!inputText.trim()}
               className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />

@@ -59,6 +59,16 @@ export interface LandmarkPrototypeSignature {
   strictMask?: [boolean, boolean, boolean, boolean, boolean];
   /** Expected vertical anchor zone in camera frame */
   anchorZone?: 'upper' | 'mid' | 'lower' | 'any';
+  /** Body-relative anatomical anchor resolved via Face/Pose tracking */
+  bodyAnchorHint?: 'forehead' | 'chin' | 'mouth' | 'chest' | 'neutral';
+  /** Expected temporal motion cue */
+  motionHint?: 'hold' | 'tap' | 'outward' | 'inward' | 'upward' | 'downward' | 'wave' | 'circular';
+  /** Requires two hands simultaneously */
+  twoHanded?: boolean;
+  /** Semantic two-hand spatial configuration */
+  twoHandPattern?: 'stacked_lift' | 'symmetric_palms' | 'roof';
+  /** Expected facial non-manual expression */
+  expressionCue?: 'question' | 'warm' | 'urgent' | 'neutral';
   /** Requires thumb-index proximity */
   pinchThumbIndex?: boolean;
   /** Requires wrist lateral motion (wave/shake) */
@@ -639,7 +649,7 @@ export const PSL_VERIFIED_SIGNS: PSLSignEntry[] = [
     category: 'daily',
     verified: true,
     sourceReference: SOURCE_FESF,
-    aliases: ['i', 'me', 'my', 'myself', 'main', 'میں', 'میرا', 'زه'],
+    aliases: ['i', 'me', 'myself', 'main', 'میں', 'زه'],
     handShape: 'Index finger extended, other fingers curled cleanly',
     location: 'Center of chest',
     movement: 'Point inward gently to center of your chest',
@@ -669,7 +679,7 @@ export const PSL_VERIFIED_SIGNS: PSLSignEntry[] = [
     category: 'daily',
     verified: true,
     sourceReference: SOURCE_FESF,
-    aliases: ['need', 'want', 'require', 'chahiye', 'zaroorat', 'ضرورت', 'چاہیے', 'اړتیا', 'پکار'],
+    aliases: ['need', 'needed', 'needs', 'want', 'wants', 'require', 'required', 'chahiye', 'zaroorat', 'ضرورت', 'چاہیے', 'اړتیا', 'پکار'],
     handShape: 'Curved/hooked index finger (or cupped open hands pulling slightly inward)',
     location: 'Chest level',
     movement: 'Bend wrist downward/inward decisively once',
@@ -710,6 +720,140 @@ export const PSL_VERIFIED_SIGNS: PSLSignEntry[] = [
     ],
     practicePrompt: 'What visual shape represents Home in PSL?',
     practiceOptions: ['Fingertips meeting like a roof', 'A circle on the cheek', 'Thumbs crossed'],
+  },
+  {
+    id: 'you',
+    gloss: 'YOU',
+    word: 'You',
+    urdu: 'آپ / تم',
+    pashto: 'تاسو / ته',
+    category: 'daily',
+    verified: true,
+    sourceReference: SOURCE_FESF,
+    aliases: ['you', 'your', 'aap', 'tum', 'آپ', 'تم', 'تاسو', 'ته'],
+    handShape: 'Index finger extended pointing smoothly outward toward the listener',
+    location: 'Neutral chest/shoulder level facing outward',
+    movement: 'Gentle forward extension toward listener',
+    facialExpression: 'Direct eye contact',
+    instruction: 'Point your index finger smoothly forward toward the person you are addressing while maintaining eye contact.',
+    urduInstruction: 'شہادت کی انگلی سے نرمی سے سامنے والے شخص (آپ) کی طرف اشارہ کریں۔',
+    pashtoInstruction: 'د شهادت په ګوته په نرمۍ سره مخاطب لوري ته اشاره وکړئ.',
+    culturalNote: 'Directed outward away from the signer’s torso, contrasting with ME.',
+    pose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'down', bodyAnchor: 'neutral', motion: 'outward', expression: 'neutral' },
+    steps: [
+      { title: 'Point Forward (YOU)', detail: 'Extend index finger cleanly forward toward listener.', handPose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'down', bodyAnchor: 'neutral', motion: 'outward', expression: 'neutral' } },
+    ],
+    practicePrompt: 'How does YOU differ from ME in PSL?',
+    practiceOptions: ['Points forward toward listener instead of inward to chest', 'Uses closed eyes', 'Taps the chin twice'],
+  },
+  {
+    id: 'my',
+    gloss: 'MY',
+    word: 'My / Mine',
+    urdu: 'میرا / میری',
+    pashto: 'زما',
+    category: 'daily',
+    verified: true,
+    sourceReference: SOURCE_FESF,
+    aliases: ['my', 'mine', 'mera', 'meri', 'میرا', 'میری', 'زما'],
+    handShape: 'Open flat palm facing inward',
+    location: 'Center of chest',
+    movement: 'Place flat palm softly against chest',
+    facialExpression: 'Calm natural eye contact',
+    instruction: 'Rest your open flat palm gently on the center of your chest to indicate possession ("My / Mine").',
+    urduInstruction: 'کھلی ہتھیلی کو نرمی سے اپنے سینے کے درمیان رکھیں (میرا / میری)۔',
+    pashtoInstruction: 'خلاص ورغوی په نرمۍ د خپلې سینې په منځ کې کېږدئ (زما).',
+    culturalNote: 'Distinguished from PLEASE (circular rubbing) by a single steady chest contact.',
+    pose: { fingers: [0.9, 1, 1, 1, 1], palmOrientation: 'inward', bodyAnchor: 'chest', motion: 'inward', expression: 'neutral' },
+    steps: [
+      { title: 'Open Palm on Chest', detail: 'Press flat palm lightly against center of chest.', handPose: { fingers: [0.9, 1, 1, 1, 1], palmOrientation: 'inward', bodyAnchor: 'chest', motion: 'inward', expression: 'neutral' } },
+    ],
+    practicePrompt: 'What handshape expresses MY / MINE in PSL?',
+    practiceOptions: ['Flat open palm held calmly on the chest', 'Pointing behind the shoulder', 'Clenched fist overhead'],
+  },
+  {
+    id: 'name',
+    gloss: 'NAME',
+    word: 'Name',
+    urdu: 'نام',
+    pashto: 'نوم',
+    category: 'daily',
+    verified: true,
+    sourceReference: SOURCE_FESF,
+    aliases: ['name', 'naam', 'called', 'نام', 'نوم'],
+    handShape: 'Index and middle fingers extended together cleanly',
+    location: 'Neutral chest height',
+    movement: 'Double light tap or crisp forward nod of the two extended fingers',
+    facialExpression: 'Attentive polite expression',
+    instruction: 'Extend index and middle fingers together (or cross gently over opposite two fingers) and tap lightly twice.',
+    urduInstruction: 'شہادت اور درمیانی انگلی کو ملا کر سینے کے سامنے ہلکا سا دو بار حرکت دیں۔',
+    pashtoInstruction: 'د شهادت او منځنۍ ګوتې یوځای ونیسئ او دوه ځله یې په نرمۍ ووهئ.',
+    culturalNote: 'Essential introductory sign when paired with MY ([MY] [NAME] ...).',
+    pose: { fingers: [0.15, 1, 1, 0.1, 0.1], palmOrientation: 'side', bodyAnchor: 'chest', motion: 'tap', expression: 'warm' },
+    steps: [
+      { title: 'Two-Finger Shape', detail: 'Keep index and middle fingers straight and joined.', handPose: { fingers: [0.15, 1, 1, 0.1, 0.1], palmOrientation: 'side', bodyAnchor: 'chest', motion: 'hold', expression: 'warm' } },
+      { title: 'Double Tap', detail: 'Tap lightly twice in neutral space.', handPose: { fingers: [0.15, 1, 1, 0.1, 0.1], palmOrientation: 'side', bodyAnchor: 'chest', motion: 'tap', expression: 'warm' } },
+    ],
+    practicePrompt: 'How many fingers are extended on the active hand for Name?',
+    practiceOptions: ['Two (index and middle fingers)', 'All five spread wide', 'Only the pinky'],
+  },
+  {
+    id: 'go',
+    gloss: 'GO',
+    word: 'Go / Going',
+    urdu: 'جانا / جا رہے ہیں',
+    pashto: 'تلل',
+    category: 'daily',
+    verified: true,
+    sourceReference: SOURCE_FESF,
+    aliases: ['go', 'going', 'leave', 'jao', 'jana', 'ja rahe', 'جانا', 'جا رہے', 'تلل'],
+    handShape: 'Index finger(s) pointing forward',
+    location: 'In front of torso / chest',
+    movement: 'Sweep forward cleanly along the path of travel',
+    facialExpression: 'Matches sentence mood (question brows if asking "Where are you going?")',
+    instruction: 'Hold your index finger (or both index fingers) at chest height and sweep smoothly forward/outward.',
+    urduInstruction: 'شہادت کی انگلی کو سینے کے سامنے سے آگے کی طرف بڑھائیں (جانا)۔',
+    pashtoInstruction: 'د شهادت ګوته د سینې له مخې مخ ته وغځوئ (تلل).',
+    culturalNote: 'Direction of sweep indicates destination or direction of travel.',
+    pose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'down', bodyAnchor: 'neutral', motion: 'outward', expression: 'neutral' },
+    steps: [
+      { title: 'Forward Sweep (GO)', detail: 'Sweep index finger smoothly forward.', handPose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'down', bodyAnchor: 'neutral', motion: 'outward', expression: 'neutral' } },
+    ],
+    practicePrompt: 'Which direction does the hand move for GO in PSL?',
+    practiceOptions: ['Smoothly forward/outward', 'Tapping the chin twice', 'Circular rub on forehead'],
+  },
+  {
+    id: 'where',
+    gloss: 'WHERE',
+    word: 'Where',
+    urdu: 'کہاں',
+    pashto: 'چیرته',
+    category: 'daily',
+    verified: true,
+    sourceReference: SOURCE_FESF,
+    aliases: ['where', 'kahan', 'kidhar', 'کہاں', 'کدھر', 'چیرته'],
+    handShape: 'Single index finger extended upright',
+    location: 'Shoulder / chest level',
+    movement: 'Crisp side-to-side wagging motion',
+    facialExpression: 'Raised/furrowed wh-question eyebrows',
+    instruction: 'Raise your index finger upright and wag it briskly side-to-side while raising your eyebrows to ask "Where?".',
+    urduInstruction: 'شہادت کی انگلی اوپر کھڑی کر کے دائیں بائیں ہلائیں اور سوالیہ انداز میں بھویں اٹھائیں (کہاں؟)۔',
+    pashtoInstruction: 'د شهادت ګوته پورته ونیسئ، ښي او چپ یې وخوځوئ او وروځې پورته کړئ (چیرته؟).',
+    culturalNote: 'Wh-question words frequently appear at the end of a PSL question: [YOU] [GO] [WHERE].',
+    pose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'forward', bodyAnchor: 'shoulder', motion: 'wave', expression: 'question' },
+    steps: [
+      { title: 'Side-to-Side Question', detail: 'Wag raised index finger laterally with question eyebrows.', handPose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'forward', bodyAnchor: 'shoulder', motion: 'wave', expression: 'question' } },
+    ],
+    landmarkSignature: {
+      fingersExtended: [false, true, false, false, false],
+      anchorZone: 'upper',
+      motionHint: 'wave',
+      requiresMotion: true,
+      expressionCue: 'question',
+      description: 'Index finger wagging laterally with question brow cue',
+    },
+    practicePrompt: 'Which non-manual expression pairs with WHERE in PSL?',
+    practiceOptions: ['Question eyebrows and eye contact', 'Closed eyes', 'Clapping hands'],
   },
 
   // ======================== HEALTHCARE ========================
@@ -1245,7 +1389,21 @@ export const PSL_VERIFIED_SIGNS: PSLSignEntry[] = [
     category: 'sentences',
     verified: true,
     sourceReference: SOURCE_FESF,
-    aliases: ['i need water', 'need water', 'give me water', 'مجھے پانی چاہیے', 'پانی چاہیے', 'اوبه پکار دي'],
+    aliases: [
+      'i need water',
+      'need water',
+      'water needed',
+      'water please',
+      'need some water',
+      'i want water',
+      'want water',
+      'give me water',
+      'paani chahiye',
+      'مجھے پانی چاہیے',
+      'پانی چاہیے',
+      'پانی کی ضرورت',
+      'اوبه پکار دي',
+    ],
     handShape: 'Sequence: Point to chest (ME) → 3-finger W at chin (WATER) → Bent index pull down (NEED)',
     location: 'Chest → Chin → Chest',
     movement: 'Smooth 3-sign PSL Topic-Object-Verb sequence',
@@ -1290,6 +1448,59 @@ export const PSL_VERIFIED_SIGNS: PSLSignEntry[] = [
     practicePrompt: 'Which facial expression should accompany "I need help"?',
     practiceOptions: ['Focused urgent brows and direct gaze', 'Looking away', 'Closed eyes'],
   },
+  {
+    id: 'sentence_my_name',
+    gloss: 'MY NAME',
+    word: 'My name is...',
+    urdu: 'میرا نام ... ہے',
+    pashto: 'زما نوم ... دی',
+    category: 'sentences',
+    verified: true,
+    sourceReference: SOURCE_FESF,
+    aliases: ['my name is', 'my name', 'mera naam', 'میرا نام', 'زما نوم'],
+    handShape: 'Sequence: Flat palm on chest (MY) → Two-finger double tap (NAME) + fingerspelling',
+    location: 'Chest → Neutral space',
+    movement: 'Rest flat palm on chest, then tap index+middle fingers lightly twice',
+    facialExpression: 'Warm introductory smile',
+    instruction: 'Place flat palm on chest (MY), tap two fingers twice in front (NAME), then fingerspell your name.',
+    urduInstruction: 'پہلے سینے پر کھلی ہتھیلی رکھیں (میرا)، پھر دو انگلیوں سے دو بار اشارہ کریں (نام)، اور نام بتائیں۔',
+    pashtoInstruction: 'لومړی پر سینه خلاص لاس کېږدئ (زما)، بیا په دوو ګوتو اشاره وکړئ (نوم).',
+    culturalNote: 'PSL omits linking verbs like "is", signing directly: [MY] [NAME] [NAME-FINGERSPELL].',
+    pose: { fingers: [0.15, 1, 1, 0.1, 0.1], palmOrientation: 'side', bodyAnchor: 'chest', motion: 'tap', expression: 'warm' },
+    steps: [
+      { title: '1. MY (میرا)', detail: 'Place flat palm against chest.', handPose: { fingers: [0.9, 1, 1, 1, 1], palmOrientation: 'inward', bodyAnchor: 'chest', motion: 'inward', expression: 'warm' } },
+      { title: '2. NAME (نام)', detail: 'Tap index and middle fingers lightly twice.', handPose: { fingers: [0.15, 1, 1, 0.1, 0.1], palmOrientation: 'side', bodyAnchor: 'chest', motion: 'tap', expression: 'warm' } },
+    ],
+    practicePrompt: 'How is "is" handled in PSL for "My name is..."?',
+    practiceOptions: ['Omitted — PSL signs MY + NAME directly', 'Signed by clapping twice', 'Signed after every letter'],
+  },
+  {
+    id: 'sentence_where_going',
+    gloss: 'YOU GO WHERE',
+    word: 'Where are you going?',
+    urdu: 'آپ کہاں جا رہے ہیں؟',
+    pashto: 'تاسو چیرته ځئ؟',
+    category: 'sentences',
+    verified: true,
+    sourceReference: SOURCE_FESF,
+    aliases: ['where are you going', 'where you going', 'kahan ja rahe ho', 'aap kahan ja rahe hain', 'آپ کہاں جا رہے ہیں', 'کہاں جا رہے ہو', 'چیرته ځئ'],
+    handShape: 'Sequence: Point forward (YOU) → Forward sweep (GO) → Wagging index (WHERE)',
+    location: 'Chest / shoulder space',
+    movement: 'Point toward listener, sweep forward for GO, wag index side-to-side for WHERE',
+    facialExpression: 'Raised/questioning eyebrows throughout the question',
+    instruction: 'Point gently to listener (YOU), sweep index forward (GO), then wag raised index side-to-side with raised eyebrows (WHERE?).',
+    urduInstruction: 'سامنے اشارہ کریں (آپ)، ہاتھ آگے بڑھائیں (جانا)، پھر انگلی دائیں بائیں ہلاتے ہوئے بھویں اٹھائیں (کہاں؟)۔',
+    pashtoInstruction: 'مخامخ اشاره وکړئ (تاسو)، لاس مخ ته یوسئ (تلل)، او بیا ګوته ښي او چپ وخوځوئ (چیرته؟).',
+    culturalNote: 'Demonstrates authentic PSL Wh-question final placement: [YOU] [GO] [WHERE].',
+    pose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'forward', bodyAnchor: 'shoulder', motion: 'wave', expression: 'question' },
+    steps: [
+      { title: '1. YOU (آپ)', detail: 'Point index finger gently toward listener.', handPose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'down', bodyAnchor: 'neutral', motion: 'outward', expression: 'question' } },
+      { title: '2. GO (جانا)', detail: 'Sweep index finger forward.', handPose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'down', bodyAnchor: 'neutral', motion: 'outward', expression: 'question' } },
+      { title: '3. WHERE (کہاں)', detail: 'Wag raised index side-to-side with raised eyebrows.', handPose: { fingers: [0.15, 1, 0.1, 0.1, 0.1], palmOrientation: 'forward', bodyAnchor: 'shoulder', motion: 'wave', expression: 'question' } },
+    ],
+    practicePrompt: 'Where is the question sign WHERE typically placed in PSL?',
+    practiceOptions: ['At the end of the clause: YOU GO WHERE', 'Only at the very start', 'Behind the shoulder'],
+  },
 ];
 
 // Normalize lookup helper to find verified PSL signs accurately without inventing signs
@@ -1302,7 +1513,7 @@ export function findVerifiedPSLSign(tokenOrPhrase: string): PSLSignEntry | null 
 
   if (!clean) return null;
 
-  // Exact word / gloss / alias match first
+  // 1. Exact phrase / gloss / word / alias match first across all entries
   for (const entry of PSL_VERIFIED_SIGNS) {
     if (
       entry.gloss.toLowerCase() === clean ||
@@ -1315,11 +1526,12 @@ export function findVerifiedPSLSign(tokenOrPhrase: string): PSLSignEntry | null 
     }
   }
 
-  // Token-level match for single word tokens (avoid false partial matches on multi-word phrases)
-  const words = clean.split(' ');
-  if (words.length <= 2) {
+  // 2. Clean single-word lookup (stripped of common suffixes only via verified aliases, no partial multi-word hijacking)
+  const words = clean.split(' ').filter(Boolean);
+  if (words.length === 1) {
+    const token = words[0];
     for (const entry of PSL_VERIFIED_SIGNS) {
-      if (entry.aliases.some((a) => a.toLowerCase() === clean || words.includes(a.toLowerCase()))) {
+      if (entry.aliases.some((a) => a.toLowerCase() === token)) {
         return entry;
       }
     }

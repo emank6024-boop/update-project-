@@ -1,5 +1,6 @@
 import './server/env.js';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 
@@ -30,7 +31,7 @@ import {
 } from './server/securityMiddleware.js';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 app.set('trust proxy', 1);
 app.use(securityHeadersMiddleware);
@@ -190,6 +191,15 @@ app.use(imageRouter);
 app.use(resourceRouter);
 
 // Explicit JSON 404 guard so unmatched /api/* requests NEVER fall through to Vite/SPA HTML fallback
+app.all('/api/*', (req, res) => {
+  return res.status(404).json({
+    error: 'API_ROUTE_NOT_FOUND',
+    code: 'API_ROUTE_NOT_FOUND',
+    method: req.method,
+    path: (req.originalUrl || req.url || '').split('?')[0],
+    message: `API route ${req.method} ${(req.originalUrl || req.url || '').split('?')[0]} is not registered on this server.`,
+  });
+});
 app.use('/api', (req, res) => {
   return res.status(404).json({
     error: 'API_ROUTE_NOT_FOUND',
@@ -203,32 +213,62 @@ app.use('/api', (req, res) => {
 app.use(safeApiErrorHandler);
 
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
+  const distPath = path.join(process.cwd(), 'dist');
+  const distIndexPath = path.join(distPath, 'index.html');
+  const isCompiledCjsBundle = typeof __filename === 'string' && __filename.endsWith('.cjs');
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    (isCompiledCjsBundle && fs.existsSync(distIndexPath));
+
+  if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (req, res) => {
-      if (req.path.startsWith('/api')) {
+    app.use((req, res, next) => {
+      const reqPath = (req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+      if (reqPath === '/api' || reqPath.startsWith('/api/')) {
         return res.status(404).json({
           error: 'API_ROUTE_NOT_FOUND',
           code: 'API_ROUTE_NOT_FOUND',
           method: req.method,
-          path: req.path,
-          message: `API route ${req.method} ${req.path} is not registered on this server.`,
+          path: reqPath,
+          message: `API route ${req.method} ${reqPath} is not registered on this server.`,
         });
       }
-      return res.sendFile(path.join(distPath, 'index.html'));
+      return vite.middlewares(req, res, next);
+    });
+  } else {
+    app.use(express.static(distPath));
+    app.get('*', (req, res) => {
+      const reqPath = (req.originalUrl || req.path || '').split('?')[0].toLowerCase();
+      if (reqPath === '/api' || reqPath.startsWith('/api/')) {
+        return res.status(404).json({
+          error: 'API_ROUTE_NOT_FOUND',
+          code: 'API_ROUTE_NOT_FOUND',
+          method: req.method,
+          path: reqPath,
+          message: `API route ${req.method} ${reqPath} is not registered on this server.`,
+        });
+      }
+      if (!fs.existsSync(distIndexPath)) {
+        return res.status(503).json({
+          error: 'FRONTEND_NOT_BUILT',
+          message: 'Frontend bundle not found. Run npm run build first.',
+        });
+      }
+      return res.sendFile(distIndexPath);
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`PakLingo AI server running on http://0.0.0.0:${PORT}`);
+    console.log(
+      `PakLingo AI server running on http://0.0.0.0:${PORT} (mode: ${isProduction ? 'production' : 'development'})`
+    );
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Failed to start PakLingo AI server:', err);
+  process.exit(1);
+});

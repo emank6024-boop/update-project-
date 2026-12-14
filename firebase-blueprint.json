@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Registered user profile information and account state",
+      "description": "Registered user profile information, language preference, and settings",
       "type": "object",
       "properties": {
         "email": {
@@ -19,15 +19,24 @@
         },
         "provider": {
           "type": "string",
+          "enum": ["google", "email"],
           "description": "Authentication provider (google or email)"
         },
         "emailVerified": {
           "type": "boolean",
           "description": "Whether email has been verified"
         },
+        "preferredLanguage": {
+          "type": "string",
+          "description": "Selected interface and AI response language code (en, ur, ps, sd, etc.)"
+        },
+        "settings": {
+          "type": "object",
+          "description": "Persisted accessibility and voice preferences map"
+        },
         "updatedAt": {
           "type": "string",
-          "description": "Last profile update timestamp"
+          "description": "Last profile update ISO timestamp"
         },
         "createdAt": {
           "type": "string",
@@ -38,12 +47,12 @@
     },
     "Conversation": {
       "title": "Conversation",
-      "description": "Chat session transcripts and history",
+      "description": "Chat session metadata and summary",
       "type": "object",
       "properties": {
         "userId": {
           "type": "string",
-          "description": "Owner user ID"
+          "description": "Owner user ID matching Firebase auth UID"
         },
         "title": {
           "type": "string",
@@ -76,9 +85,216 @@
         "createdAt": {
           "type": "string",
           "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp"
         }
       },
-      "required": ["userId", "title"]
+      "required": ["userId", "title", "category", "language"]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "Individual message inside a conversation subcollection",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner user ID matching Firebase auth UID"
+        },
+        "conversationId": {
+          "type": "string",
+          "description": "Parent conversation ID"
+        },
+        "sender": {
+          "type": "string",
+          "enum": ["user", "assistant"],
+          "description": "Message author role"
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text content"
+        },
+        "language": {
+          "type": "string",
+          "description": "Message language code"
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "Display time label"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation ISO timestamp"
+        }
+      },
+      "required": ["userId", "conversationId", "sender", "text"]
+    },
+    "LearningProgress": {
+      "title": "LearningProgress",
+      "description": "Student curriculum topic completion and quiz progress",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner user ID"
+        },
+        "topicId": {
+          "type": "string",
+          "description": "Curriculum topic identifier"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Academic subject name"
+        },
+        "grade": {
+          "type": "string",
+          "description": "Grade level"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["not_started", "in_progress", "completed"],
+          "description": "Topic completion status"
+        },
+        "progressPercent": {
+          "type": "number",
+          "description": "Completion percentage 0-100"
+        },
+        "lastScore": {
+          "type": "number",
+          "description": "Most recent quiz score if applicable"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last progress update ISO timestamp"
+        }
+      },
+      "required": ["userId", "topicId", "subject", "status", "progressPercent"]
+    },
+    "SavedAsset": {
+      "title": "SavedAsset",
+      "description": "Saved library notes, documents, and AI outputs (metadata and text only, within 1MB doc limit)",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner user ID"
+        },
+        "title": {
+          "type": "string",
+          "description": "Saved asset title"
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["document", "pdf", "image", "ai-response", "note", "learning-material"],
+          "description": "Asset type"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject or category tag"
+        },
+        "language": {
+          "type": "string",
+          "description": "Asset language code"
+        },
+        "content": {
+          "type": "string",
+          "description": "Extracted text or note body"
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Original MIME type"
+        },
+        "size": {
+          "type": "number",
+          "description": "Original byte size"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Persistent Firebase Storage or server asset download URL"
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Firebase Storage object path when stored in cloud bucket"
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Diagram source or generator attribution"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation ISO timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update ISO timestamp"
+        }
+      },
+      "required": ["userId", "title", "itemType"]
+    },
+    "UserDiagram": {
+      "title": "UserDiagram",
+      "description": "Persisted educational diagram metadata and Firebase Storage download URL keyed by topic",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner user ID matching Firebase auth UID"
+        },
+        "diagramKey": {
+          "type": "string",
+          "description": "Deterministic normalized key for topic, subject, aspectRatio, and language"
+        },
+        "topic": {
+          "type": "string",
+          "description": "Lesson topic or diagram prompt"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the educational diagram"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Academic subject or module category"
+        },
+        "category": {
+          "type": "string",
+          "description": "Diagram category tag"
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Requested aspect ratio (4:3, 1:1, 16:9, 3:4)"
+        },
+        "language": {
+          "type": "string",
+          "description": "Diagram language code"
+        },
+        "imageUrl": {
+          "type": "string",
+          "description": "Persistent download URL from Firebase Storage or server asset cache"
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Firebase Storage path under diagrams/{userId}/"
+        },
+        "provider": {
+          "type": "string",
+          "description": "Diagram generator provider identifier"
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Human-readable attribution label"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation ISO timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update ISO timestamp"
+        }
+      },
+      "required": ["userId", "diagramKey", "topic", "title", "imageUrl"]
     }
   },
   "firestore": {
@@ -86,9 +302,25 @@
       "schema": "UserProfile",
       "description": "User accounts collection indexed by auth UID"
     },
+    "/users/{userId}/learningProgress/{topicId}": {
+      "schema": "LearningProgress",
+      "description": "Per-user curriculum learning progress records"
+    },
+    "/users/{userId}/savedAssets/{assetId}": {
+      "schema": "SavedAsset",
+      "description": "Per-user saved library assets and study notes"
+    },
+    "/users/{userId}/diagrams/{diagramId}": {
+      "schema": "UserDiagram",
+      "description": "Per-user cached educational diagrams with persistent Storage URLs"
+    },
     "/conversations/{conversationId}": {
       "schema": "Conversation",
-      "description": "User conversations and transcripts"
+      "description": "User conversations and module history"
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": "ConversationMessage",
+      "description": "Messages belonging to a user conversation"
     }
   }
 }

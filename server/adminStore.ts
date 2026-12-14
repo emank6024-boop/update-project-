@@ -230,9 +230,20 @@ class AdminStore {
   private adminPasscodeSalt?: string;
   private latencySamplesMs: number[] = [];
   private requestOutcomes = { success: 0, failure: 0 };
+  private dataVersion = 0;
+  private saveTimer: NodeJS.Timeout | null = null;
+  private isWritingDisk = false;
+  private pendingRewrite = false;
+  private lastReconcileAt = 0;
+  private overviewCache: { version: number; value: any } | null = null;
+  private analyticsCache = new Map<string, { version: number; value: any }>();
 
   constructor() {
     this.loadFromDisk();
+    const flushOnExit = () => this.flushSync();
+    process.once('beforeExit', flushOnExit);
+    process.once('SIGINT', flushOnExit);
+    process.once('SIGTERM', flushOnExit);
   }
 
   private loadFromDisk() {
@@ -295,7 +306,12 @@ class AdminStore {
     this.reconcileAuthUsers();
   }
 
-  private reconcileAuthUsers() {
+  private reconcileAuthUsers(force = false) {
+    const now = Date.now();
+    if (!force && now - this.lastReconcileAt < 5000) {
+      return;
+    }
+    this.lastReconcileAt = now;
     let changed = false;
     for (const authUser of AuthService.getAllUsers()) {
       if (authUser.isDemo) continue;
@@ -336,24 +352,66 @@ class AdminStore {
     if (changed) this.saveToDisk();
   }
 
+  private buildPersistPayload(): string {
+    const payload: PersistedAdminState = {
+      adminPasscodeHash: this.adminPasscodeHash,
+      adminPasscodeSalt: this.adminPasscodeSalt,
+      users: Array.from(this.users.values()),
+      activities: this.activities.slice(0, 2000),
+      conversations: Array.from(this.conversations.values()),
+      translations: this.translations.slice(0, 1000),
+      documents: this.documents.slice(0, 500),
+      auditLogs: this.auditLogs.slice(0, 500),
+      settings: this.settings,
+      latencySamplesMs: this.latencySamplesMs.slice(-200),
+      requestOutcomes: this.requestOutcomes,
+    };
+    return JSON.stringify(payload);
+  }
+
   private saveToDisk() {
+    this.dataVersion += 1;
+    this.overviewCache = null;
+    this.analyticsCache.clear();
+
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+    }
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.writeDiskAsync();
+    }, 400);
+  }
+
+  private async writeDiskAsync(): Promise<void> {
+    if (this.isWritingDisk) {
+      this.pendingRewrite = true;
+      return;
+    }
+    this.isWritingDisk = true;
     try {
-      const payload: PersistedAdminState = {
-        adminPasscodeHash: this.adminPasscodeHash,
-        adminPasscodeSalt: this.adminPasscodeSalt,
-        users: Array.from(this.users.values()),
-        activities: this.activities.slice(0, 2000),
-        conversations: Array.from(this.conversations.values()),
-        translations: this.translations.slice(0, 1000),
-        documents: this.documents.slice(0, 500),
-        auditLogs: this.auditLogs.slice(0, 500),
-        settings: this.settings,
-        latencySamplesMs: this.latencySamplesMs.slice(-200),
-        requestOutcomes: this.requestOutcomes,
-      };
-      fs.writeFileSync(STORE_FILE, JSON.stringify(payload, null, 2), 'utf-8');
+      const json = this.buildPersistPayload();
+      await fs.promises.writeFile(STORE_FILE, json, 'utf-8');
     } catch (err) {
       console.error('Failed to persist admin-store.json:', err);
+    } finally {
+      this.isWritingDisk = false;
+      if (this.pendingRewrite) {
+        this.pendingRewrite = false;
+        void this.writeDiskAsync();
+      }
+    }
+  }
+
+  public flushSync(): void {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+      try {
+        fs.writeFileSync(STORE_FILE, this.buildPersistPayload(), 'utf-8');
+      } catch (err) {
+        console.error('Failed to flush admin-store.json:', err);
+      }
     }
   }
 
@@ -725,6 +783,9 @@ class AdminStore {
 
   public getOverview() {
     this.reconcileAuthUsers();
+    if (this.overviewCache && this.overviewCache.version === this.dataVersion) {
+      return this.overviewCache.value;
+    }
     const userList = Array.from(this.users.values());
     const totalUsers = userList.length;
     const activeUsers = userList.filter((u) => u.status === 'active').length;
@@ -768,7 +829,7 @@ class AdminStore {
       .map(([language, count]) => ({ language, count }))
       .sort((a, b) => b.count - a.count);
 
-    return {
+    const overviewResult = {
       stats: {
         totalUsers,
         activeUsers,
@@ -784,6 +845,8 @@ class AdminStore {
       mostUsedLanguages,
       recentActivity: this.activities.slice(0, 15),
     };
+    this.overviewCache = { version: this.dataVersion, value: overviewResult };
+    return overviewResult;
   }
 
   public getUsers(options: {
@@ -1061,6 +1124,11 @@ class AdminStore {
   }
 
   public getAnalytics(timeframe: 'day' | 'week' | 'month' | 'all' = 'week') {
+    const cachedAnalytics = this.analyticsCache.get(timeframe);
+    if (cachedAnalytics && cachedAnalytics.version === this.dataVersion) {
+      return cachedAnalytics.value;
+    }
+
     const now = Date.now();
     const cutoffMs =
       timeframe === 'day'
@@ -1183,7 +1251,7 @@ class AdminStore {
         ? `${((this.requestOutcomes.success / totalOutcomes) * 100).toFixed(1)}%`
         : '—';
 
-    return {
+    const analyticsResult = {
       timeframe,
       mostSearchedTopics: Array.from(topicCounts.values())
         .sort((a, b) => b.count - a.count)
@@ -1199,6 +1267,8 @@ class AdminStore {
         successRate,
       },
     };
+    this.analyticsCache.set(timeframe, { version: this.dataVersion, value: analyticsResult });
+    return analyticsResult;
   }
 
   public globalSearch(query: string) {

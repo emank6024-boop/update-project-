@@ -15,6 +15,7 @@ import { SUPPORTED_LANGUAGES, getLocalizedLanguageDisplay } from '../data/langua
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { PakLingoMark } from './PakLingoLogo';
 
 export interface WorkspaceTopBarProps {
   currentPage: PageId;
@@ -142,6 +143,10 @@ export const WorkspaceTopBar: React.FC<WorkspaceTopBarProps> = ({
             <PanelLeftOpen className="w-4 h-4 rtl:rotate-180" />
           </button>
         )}
+
+        <div className={`flex items-center gap-2 min-w-0 ${isSidebarCollapsedDesktop ? '' : 'lg:hidden'}`}>
+          <PakLingoMark size="xs" />
+        </div>
 
         <h1 dir="auto" className="text-sm font-semibold text-[var(--text-primary)] truncate">
           {headingText}

@@ -26,6 +26,7 @@ import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi, detectTextDir } from '../../utils/bidi';
 import { LiveAudioVisualizer } from '../LiveAudioVisualizer';
+import { AudioControlBar } from '../AudioControlBar';
 
 interface VoiceAssistantProps {
   selectedLanguage: LanguageCode;
@@ -39,12 +40,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   const { isRTL, t } = useLanguage();
   const {
     speak,
-    isSpeaking,
-    isPaused,
-    pauseSpeaking,
-    resumeSpeaking,
     stopSpeaking,
-    replaySpeaking,
     checkVoiceSupport,
     updateSettings,
   } = useVoiceSettings();
@@ -59,6 +55,8 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
 
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
+  const [autoSendVoice, setAutoSendVoice] = useState(false);
+  const [detectedInputLang, setDetectedInputLang] = useState<LanguageCode | null>(null);
   const [response, setResponse] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -187,13 +185,16 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
   useEffect(() => {
     return () => {
       cleanupRecording();
+      stopSpeaking();
     };
-  }, [cleanupRecording]);
+  }, [cleanupRecording, stopSpeaking]);
 
   const handleSendVoiceQuery = useCallback(
     async (queryText: string) => {
       if (!queryText.trim()) return;
 
+      const resolvedLang = (detectSpeechLanguage(queryText, voiceLanguage) || voiceLanguage) as LanguageCode;
+      setDetectedInputLang(resolvedLang);
       setIsLoading(true);
       setError(null);
       try {
@@ -202,7 +203,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
           headers: getAuthHeaders(),
           body: JSON.stringify({
             message: queryText,
-            language: voiceLanguage,
+            language: resolvedLang,
           }),
         });
 
@@ -211,18 +212,21 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
           '/api/chat',
           t('voice.errFailed', 'Voice assistant response failed.')
         );
-        const replyText = data.reply || '';
+        const replyText = String(data.reply || '').trim();
+        if (!replyText) {
+          throw new Error(data.message || data.error || t('assistant.emptyResponseError', 'AI returned an empty response. Please try again.'));
+        }
         setResponse(replyText);
 
         Telemetry.trackEvent('voice_assistant_query', {
           feature: 'voice_assistant',
-          language: voiceLanguage,
+          language: resolvedLang,
           summary: queryText.slice(0, 80),
         });
 
         if (replyText) {
-          const replyLang = detectSpeechLanguage(replyText, voiceLanguage);
-          await speak(replyText, replyLang);
+          const replyLang = detectSpeechLanguage(replyText, resolvedLang);
+          await speak(replyText, replyLang, 'voice-assistant-reply');
         }
       } catch (err: any) {
         setError(err.message || t('voice.errProcess', 'Failed to process voice query.'));
@@ -307,9 +311,13 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
 
             const text = (data.transcript || '').trim();
             if (text) {
+              const detected = detectSpeechLanguage(text, voiceLanguage) as LanguageCode;
+              setDetectedInputLang(detected);
               if (mode === 'assistant') {
                 setTranscript(text);
-                await handleSendVoiceQuery(text);
+                if (autoSendVoice) {
+                  await handleSendVoiceQuery(text);
+                }
               } else {
                 setDictatedText((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
               }
@@ -334,7 +342,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
         );
       }
     },
-    [voiceLanguage, stopSpeaking, handleSendVoiceQuery, t]
+    [voiceLanguage, autoSendVoice, stopSpeaking, handleSendVoiceQuery, startTimerAndAnalyzer, stopVisualMonitors, t]
   );
 
   const startListening = () => {
@@ -359,7 +367,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       recognitionRef.current = recognition;
       recognition.lang = langMeta.speechRecognitionCode;
       recognition.continuous = false;
-      recognition.interimResults = false;
+      recognition.interimResults = true;
 
       recognition.onstart = () => {
         setIsListening(true);
@@ -368,9 +376,24 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       };
 
       recognition.onresult = (event: any) => {
-        const text = event.results[0][0].transcript;
-        setTranscript(text);
-        handleSendVoiceQuery(text);
+        let finalText = '';
+        let interimText = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) {
+            finalText += piece + ' ';
+          } else {
+            interimText += piece;
+          }
+        }
+        const combined = (finalText || interimText).trim();
+        if (combined) {
+          setTranscript(combined);
+          setDetectedInputLang(detectSpeechLanguage(combined, voiceLanguage) as LanguageCode);
+        }
+        if (finalText.trim() && autoSendVoice) {
+          handleSendVoiceQuery(finalText.trim());
+        }
       };
 
       recognition.onerror = (event: any) => {
@@ -395,21 +418,11 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
     }
   };
 
-  const handlePlayAudio = () => {
-    if (!response) return;
-    if (isPaused) {
-      resumeSpeaking();
-    } else {
-      const replyLang = detectSpeechLanguage(response, voiceLanguage);
-      speak(response, replyLang);
-    }
-  };
-
   const handlePlayTTS = () => {
     if (!ttsInput.trim()) return;
     updateSettings({ rate: speechRate, pitch: ttsPitch });
     const detected = detectSpeechLanguage(ttsInput.trim(), voiceLanguage);
-    speak(ttsInput.trim(), detected);
+    speak(ttsInput.trim(), detected, 'voice-studio-tts');
   };
 
   const startSTTDictation = () => {
@@ -520,7 +533,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             <span>
               {t('voice.activeProfile', 'Active Speech Profile')}: {getLocalizedLanguageDisplay(voiceLanguage, selectedLanguage)}
             </span>
-            <Bdi dir="ltr" className="text-[10px] px-2 py-0.5 rounded-full bg-black/10 dark:bg-white/10 font-mono">
+            <Bdi dir="ltr" className="text-[10px] px-2 py-0.5 rounded-md bg-black/10 dark:bg-white/10 font-mono">
               BCP-47: {langMeta.speechSynthesisCode}
             </Bdi>
           </div>
@@ -532,7 +545,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-2">
         <button
           type="button"
-          onClick={() => setActiveTab('assistant')}
+          onClick={() => {
+            stopSpeaking();
+            setActiveTab('assistant');
+          }}
           className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'assistant'
               ? 'bg-emerald-600 text-white shadow-xs'
@@ -545,7 +561,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
 
         <button
           type="button"
-          onClick={() => setActiveTab('tts')}
+          onClick={() => {
+            stopSpeaking();
+            setActiveTab('tts');
+          }}
           className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'tts'
               ? 'bg-emerald-600 text-white shadow-xs'
@@ -558,7 +577,10 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
 
         <button
           type="button"
-          onClick={() => setActiveTab('stt')}
+          onClick={() => {
+            stopSpeaking();
+            setActiveTab('stt');
+          }}
           className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'stt'
               ? 'bg-emerald-600 text-white shadow-xs'
@@ -579,8 +601,8 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
 
       {/* TAB 1: VOICE CONVERSATION */}
       {activeTab === 'assistant' && (
-        <div className="space-y-6">
-          <div className="p-8 sm:p-12 rounded-3xl bg-[var(--surface)] border border-[var(--border)] shadow-sm text-center flex flex-col items-center justify-center space-y-6">
+        <div className="space-y-5">
+          <div className="p-6 sm:p-8 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-sm text-center flex flex-col items-center justify-center space-y-5">
             <div className="relative">
               {isListening && <div className="absolute inset-0 rounded-full bg-emerald-500/20 animate-ping" />}
               <button
@@ -588,13 +610,13 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                 onClick={startListening}
                 disabled={isLoading}
                 aria-label={isListening ? t('voice.stopBtn', 'Stop') : t('voice.clickToSpeak', 'Press to Speak')}
-                className={`relative w-24 h-24 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-lg ${
+                className={`relative w-20 h-20 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-lg ${
                   isListening
                     ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-rose-500/30'
                     : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/30'
                 } disabled:opacity-50`}
               >
-                {isListening ? <Square className="w-9 h-9 fill-current" /> : <Mic className="w-10 h-10" />}
+                {isListening ? <Square className="w-8 h-8 fill-current" /> : <Mic className="w-9 h-9" />}
               </button>
             </div>
 
@@ -607,12 +629,22 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
                   : t('voice.clickToSpeak', 'Press to Speak')}
               </h3>
               <p className="text-xs text-[var(--text-secondary)]">
-                {t('voice.speakNow', 'Speak clearly in your chosen language...')}
+                {t('voice.editBeforeSendHint', 'Review or edit your transcribed speech before sending, or enable auto-send.')}
               </p>
             </div>
 
+            <label className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoSendVoice}
+                onChange={(e) => setAutoSendVoice(e.target.checked)}
+                className="accent-emerald-600 rounded cursor-pointer"
+              />
+              <span>{t('voice.autoSendToggle', 'Auto-send immediately after speaking')}</span>
+            </label>
+
             {isListening && (
-              <div className="w-full max-w-md pt-2">
+              <div className="w-full max-w-md pt-1">
                 <LiveAudioVisualizer
                   audioLevels={audioLevels}
                   recordingSeconds={recordingSeconds}
@@ -624,94 +656,87 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             )}
           </div>
 
-          {(transcript || response) && (
-            <div className="space-y-4">
-              {transcript && (
-                <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[var(--text-secondary)]">
-                    <div className="flex items-center gap-2">
-                      <User className="w-3.5 h-3.5" />
-                      <span>{t('voice.transcript', 'Your Spoken Input:')}</span>
-                    </div>
+          <div className="space-y-4">
+            <div className="p-5 rounded-2xl bg-[var(--surface)] border border-[var(--border)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+                <div className="flex items-center gap-2">
+                  <User className="w-3.5 h-3.5" />
+                  <span>{t('voice.transcript', 'Your Spoken Input (Editable):')}</span>
+                  {detectedInputLang && transcript.trim() && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 text-[10px]">
+                      {getLocalizedLanguageDisplay(detectedInputLang, selectedLanguage)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {transcript && (
                     <button
                       type="button"
-                      onClick={() => handleSendVoiceQuery(transcript)}
-                      disabled={!transcript.trim() || isLoading}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
+                      onClick={() => {
+                        setTranscript('');
+                        setDetectedInputLang(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)] text-[11px] font-medium cursor-pointer"
                     >
-                      <Send className="w-3 h-3 rtl:rotate-180" />
-                      <span>{t('common.send', 'Send')}</span>
+                      {t('common.clear', 'Clear')}
                     </button>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={transcript}
-                    onChange={(e) => setTranscript(e.target.value)}
-                    className="w-full p-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:border-emerald-500 resize-none"
-                    dir={detectTextDir(transcript, isRTL ? 'rtl' : 'ltr')}
-                  />
-                </div>
-              )}
-
-              {response && (
-                <div className="p-6 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] space-y-4">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                      <Bot className="w-4 h-4" />
-                      <span>{t('voice.response', 'Assistant Spoken Reply:')}</span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handlePlayAudio}
-                        title={t('voice.play', 'Play')}
-                        aria-label={t('voice.play', 'Play')}
-                        className="p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] hover:bg-[var(--border)] text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <Play className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={pauseSpeaking}
-                        disabled={!isSpeaking}
-                        title={t('voice.pause', 'Pause')}
-                        aria-label={t('voice.pause', 'Pause')}
-                        className="p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                      >
-                        <Pause className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={replaySpeaking}
-                        title={t('voice.replay', 'Replay')}
-                        aria-label={t('voice.replay', 'Replay')}
-                        className="p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] cursor-pointer"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={stopSpeaking}
-                        disabled={!isSpeaking}
-                        title={t('voice.stop', 'Stop Audio')}
-                        aria-label={t('voice.stop', 'Stop Audio')}
-                        className="p-2 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                      >
-                        <Square className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                  <p
-                    className="text-sm sm:text-base leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap font-medium"
-                    dir={detectTextDir(response, isRTL ? 'rtl' : 'ltr')}
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleSendVoiceQuery(transcript)}
+                    disabled={!transcript.trim() || isLoading}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {response}
-                  </p>
+                    <Send className="w-3.5 h-3.5 rtl:rotate-180" />
+                    <span>{t('common.send', 'Send')}</span>
+                  </button>
                 </div>
-              )}
+              </div>
+              <textarea
+                rows={2}
+                value={transcript}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setTranscript(val);
+                  if (val.trim()) {
+                    setDetectedInputLang(detectSpeechLanguage(val, voiceLanguage) as LanguageCode);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    if (transcript.trim() && !isLoading) handleSendVoiceQuery(transcript);
+                  }
+                }}
+                placeholder={t('voice.transcriptPlaceholder', 'Tap the microphone to transcribe speech, or type/edit your question before sending...')}
+                className="w-full p-3 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm font-medium text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-emerald-500 resize-y"
+                dir={detectTextDir(transcript, isRTL ? 'rtl' : 'ltr')}
+              />
             </div>
-          )}
+
+            {response && (
+              <div className="p-5 sm:p-6 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] space-y-4">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <Bot className="w-4 h-4" />
+                  <span>{t('voice.response', 'Assistant Spoken Reply:')}</span>
+                </div>
+
+                <AudioControlBar
+                  text={response}
+                  language={voiceLanguage}
+                  alwaysShowPlayer={true}
+                  sourceId="voice-assistant-reply"
+                />
+
+                <p
+                  className="text-sm sm:text-base leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap font-medium"
+                  dir={detectTextDir(response, isRTL ? 'rtl' : 'ltr')}
+                >
+                  {response}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -778,26 +803,26 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={handlePlayTTS}
-              disabled={!ttsInput.trim()}
-              className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold transition-all cursor-pointer shadow-xs flex items-center gap-2"
-            >
-              <Play className="w-4 h-4" />
-              <span>{t('voice.playAudio', 'Synthesize & Play Audio')}</span>
-            </button>
-
-            {isSpeaking && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={stopSpeaking}
-                className="px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-all cursor-pointer flex items-center gap-2"
+                onClick={handlePlayTTS}
+                disabled={!ttsInput.trim()}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold transition-all cursor-pointer shadow-xs flex items-center gap-2"
               >
-                <Square className="w-4 h-4" />
-                <span>{t('voice.stopAudio', 'Stop Audio')}</span>
+                <Play className="w-4 h-4" />
+                <span>{t('voice.playAudio', 'Synthesize & Play Audio')}</span>
               </button>
+            </div>
+
+            {ttsInput.trim() && (
+              <AudioControlBar
+                text={ttsInput}
+                language={voiceLanguage}
+                alwaysShowPlayer={true}
+                sourceId="voice-studio-tts"
+              />
             )}
           </div>
         </div>
@@ -879,6 +904,32 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
               placeholder={t('voice.sttEmptyPlaceholder', 'Spoken words will appear here in real-time as you speak...')}
               className="w-full p-4 rounded-2xl bg-[var(--surface-secondary)] border border-[var(--border)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-none focus:border-emerald-500 font-medium"
             />
+
+            {dictatedText.trim() && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <span className="text-xs text-[var(--text-secondary)]">
+                  {t('voice.detectedLanguage', 'Detected Language')}:{' '}
+                  <strong className="text-[var(--text-primary)]">
+                    {getLocalizedLanguageDisplay(
+                      detectSpeechLanguage(dictatedText, voiceLanguage) as LanguageCode,
+                      selectedLanguage
+                    )}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTranscript(dictatedText);
+                    setActiveTab('assistant');
+                    handleSendVoiceQuery(dictatedText);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5 rtl:rotate-180" />
+                  <span>{t('voice.sendToVoiceAssistant', 'Send to Voice Assistant')}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -16,8 +16,10 @@ import {
   Sparkles,
   Languages,
   Send,
+  X,
 } from 'lucide-react';
 import { LanguageCode, PageId } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useVoiceSettings } from '../../context/VoiceSettingsContext';
 import { AudioControlBar } from '../AudioControlBar';
@@ -26,6 +28,14 @@ import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
 import { getAuthHeaders } from '../../lib/workspaceService';
 import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Bdi } from '../../utils/bidi';
+import {
+  useDebouncedValue,
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface BlogArticle {
   id: string;
@@ -313,10 +323,13 @@ interface BlogPageProps {
 }
 
 export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
+  const { user } = useAuth();
   const { t, selectedLanguage, isRTL, currentLanguage } = useLanguage();
   const { speak, isSpeaking, stopSpeaking } = useVoiceSettings();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [activeArticle, setActiveArticle] = useState<BlogArticle | null>(null);
 
@@ -331,6 +344,10 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
   const [articleAnswer, setArticleAnswer] = useState<string | null>(null);
   const [isAskingArticle, setIsAskingArticle] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+
+  const summaryReq = useAbortableRequest();
+  const translateReq = useAbortableRequest();
+  const askReq = useAbortableRequest();
 
   const {
     isListening,
@@ -352,12 +369,15 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
   ];
 
   const filteredArticles = useMemo(() => {
+    const q = (immediateQuery ?? (searchQuery.trim() ? debouncedSearchQuery : ''))
+      .toLowerCase()
+      .trim();
+
     return BLOG_ARTICLES.filter((article) => {
       const matchesCategory = selectedCategory === 'all' || article.category === selectedCategory;
       if (!matchesCategory) return false;
 
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
+      if (!q) return true;
 
       const titleInLang =
         article.title[selectedLanguage] || article.title['ur'] || article.title['en'] || '';
@@ -366,9 +386,15 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
 
       return titleInLang.toLowerCase().includes(q) || summaryInLang.toLowerCase().includes(q);
     });
-  }, [selectedCategory, searchQuery, selectedLanguage]);
+  }, [selectedCategory, searchQuery, debouncedSearchQuery, immediateQuery, selectedLanguage]);
 
   const handleReadArticle = (article: BlogArticle) => {
+    summaryReq.abortCurrent();
+    translateReq.abortCurrent();
+    askReq.abortCurrent();
+    setIsSummarizing(false);
+    setIsTranslatingArticle(false);
+    setIsAskingArticle(false);
     setActiveArticle(article);
     setAiSummary(null);
     setArticleAnswer(null);
@@ -404,14 +430,22 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
   };
 
   const handleSummarizeArticle = async (article: BlogArticle) => {
-    if (isSummarizing) return;
-    setIsSummarizing(true);
     setAiError(null);
+    const cacheKey = buildSearchCacheKey({ articleId: article.id, lang: selectedLanguage });
+    const cached = getCachedSearchResult<string>('blog_summary', cacheKey, user?.id);
+    if (cached) {
+      setAiSummary(cached);
+      return;
+    }
+
+    const { signal, isCurrent } = summaryReq.nextSignal();
+    setIsSummarizing(true);
     try {
       const fullText = `${getArticleTitle(article)}\n\n${getArticleSummary(article)}\n\n${getArticleContent(article).join('\n')}`;
       const res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: getAuthHeaders(),
+        signal,
         body: JSON.stringify({
           language: selectedLanguage,
           stream: false,
@@ -419,19 +453,24 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
         }),
       });
       const data = await parseApiJsonOrThrow(res, '/api/chat', 'Failed to generate AI summary.');
+      if (!isCurrent()) return;
       if (!data.reply) {
         throw new Error(data.message || data.error || 'Failed to generate AI summary.');
       }
+      setCachedSearchResult('blog_summary', cacheKey, data.reply, 300_000, user?.id);
       setAiSummary(data.reply);
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setAiError(err?.message || 'Unable to generate AI article summary.');
     } finally {
-      setIsSummarizing(false);
+      if (isCurrent()) {
+        setIsSummarizing(false);
+      }
     }
   };
 
   const handleTranslateArticle = async (article: BlogArticle) => {
-    if (isTranslatingArticle) return;
+    const { signal, isCurrent } = translateReq.nextSignal();
     setIsTranslatingArticle(true);
     setAiError(null);
     try {
@@ -442,6 +481,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
       const res = await apiFetch('/api/translate', {
         method: 'POST',
         headers: getAuthHeaders(),
+        signal,
         body: JSON.stringify({
           text: combined,
           sourceLang: article.title['en'] ? 'en' : 'ur',
@@ -450,6 +490,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
         }),
       });
       const data = await parseApiJsonOrThrow(res, '/api/translate', 'Failed to translate article.');
+      if (!isCurrent()) return;
       if (!data.translatedText) {
         throw new Error(data.message || data.error || 'Failed to translate article.');
       }
@@ -470,23 +511,36 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
         },
       }));
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setAiError(err?.message || 'Unable to translate article.');
     } finally {
-      setIsTranslatingArticle(false);
+      if (isCurrent()) {
+        setIsTranslatingArticle(false);
+      }
     }
   };
 
   const handleAskAboutArticle = async (e: React.FormEvent, article: BlogArticle) => {
     e.preventDefault();
     const q = articleQuestion.trim();
-    if (!q || isAskingArticle) return;
-    setIsAskingArticle(true);
+    if (!q) return;
+
     setAiError(null);
+    const cacheKey = buildSearchCacheKey({ articleId: article.id, lang: selectedLanguage, q });
+    const cached = getCachedSearchResult<string>('blog_qa', cacheKey, user?.id);
+    if (cached) {
+      setArticleAnswer(cached);
+      return;
+    }
+
+    const { signal, isCurrent } = askReq.nextSignal();
+    setIsAskingArticle(true);
     try {
       const articleContext = `${getArticleTitle(article)}\n${getArticleSummary(article)}\n${getArticleContent(article).join('\n')}`;
       const res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: getAuthHeaders(),
+        signal,
         body: JSON.stringify({
           language: selectedLanguage,
           stream: false,
@@ -504,14 +558,19 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
         }),
       });
       const data = await parseApiJsonOrThrow(res, '/api/chat', 'Failed to answer article question.');
+      if (!isCurrent()) return;
       if (!data.reply) {
         throw new Error(data.message || data.error || 'Failed to answer article question.');
       }
+      setCachedSearchResult('blog_qa', cacheKey, data.reply, 300_000, user?.id);
       setArticleAnswer(data.reply);
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setAiError(err?.message || 'Unable to get an AI answer for this article.');
     } finally {
-      setIsAskingArticle(false);
+      if (isCurrent()) {
+        setIsAskingArticle(false);
+      }
     }
   };
 
@@ -652,7 +711,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
             {/* Article Header */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)] font-medium">
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
+                <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
                   {(() => {
                     const cat = categories.find((c) => c.id === activeArticle.category);
                     return cat ? t(cat.labelKey, cat.fallback) : activeArticle.category;
@@ -752,7 +811,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
           <>
             {/* Header */}
             <div className="text-center max-w-3xl mx-auto space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>{currentLanguage.nativeName}</span>
               </div>
@@ -776,10 +835,33 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                     type="text"
                     dir="auto"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setImmediateQuery(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setImmediateQuery(searchQuery);
+                      }
+                    }}
                     placeholder={t('blog.searchPlaceholder', 'Search articles, topics, or keywords...')}
-                    className="w-full py-2.5 ps-10 pe-4 bg-[var(--surface)] border border-[var(--border)] rounded-2xl text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:ring-2 focus:ring-emerald-500 shadow-xs"
+                    aria-label={t('blog.searchPlaceholder', 'Search articles')}
+                    className="w-full py-2.5 ps-10 pe-9 bg-[var(--surface)] border border-[var(--border)] rounded-2xl text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden focus:ring-2 focus:ring-emerald-500 shadow-xs"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setImmediateQuery(null);
+                      }}
+                      aria-label={t('common.clear', 'Clear search')}
+                      className="absolute end-3 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -824,11 +906,24 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
 
             {/* Articles Grid */}
             {filteredArticles.length === 0 ? (
-              <div className="p-12 text-center rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-2">
+              <div className="p-12 text-center rounded-3xl bg-[var(--surface)] border border-[var(--border)] space-y-2.5">
                 <AlertCircle className="w-8 h-8 text-[var(--text-secondary)] mx-auto opacity-70" />
                 <h3 className="text-sm font-bold text-[var(--text-primary)]">
                   {t('blog.noArticlesFound', 'No articles matched your search or category filter.')}
                 </h3>
+                {(searchQuery || selectedCategory !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setImmediateQuery(null);
+                      setSelectedCategory('all');
+                    }}
+                    className="mt-1 px-4 py-1.5 rounded-xl bg-[var(--surface-secondary)] hover:bg-[var(--surface-hover)] border border-[var(--border)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {t('common.clear', 'Reset Filters')}
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -845,7 +940,7 @@ export const BlogPage: React.FC<BlogPageProps> = ({ onSelectPage }) => {
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] font-medium">
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
+                          <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 font-bold uppercase tracking-wider text-[10px]">
                             {catObj ? t(catObj.labelKey, catObj.fallback) : article.category}
                           </span>
                           <div className="flex items-center gap-1.5">

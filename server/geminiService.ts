@@ -15,11 +15,9 @@ export const DEFAULT_GEMINI_TIMEOUT_MS =
     : 60000;
 
 export function resolveTimeoutMs(requestedMs?: number, enforceExact = false): number {
-  if (enforceExact && typeof requestedMs === 'number' && requestedMs > 0) {
-    return requestedMs;
-  }
-  if (typeof requestedMs === 'number' && requestedMs > DEFAULT_GEMINI_TIMEOUT_MS) {
-    return requestedMs;
+  if (typeof requestedMs === 'number' && Number.isFinite(requestedMs) && requestedMs > 0) {
+    if (enforceExact) return requestedMs;
+    return Math.min(Math.max(requestedMs, 2000), 120000);
   }
   return DEFAULT_GEMINI_TIMEOUT_MS;
 }

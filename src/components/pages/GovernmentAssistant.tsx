@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { FormattedMarkdown } from '../FormattedMarkdown';
 import { LanguageCode } from '../../types';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { AudioControlBar } from '../AudioControlBar';
 import { useSpeechRecognition } from '../../utils/useSpeechRecognition';
@@ -23,12 +24,20 @@ import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
 import { Bdi } from '../../utils/bidi';
+import {
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface GovernmentAssistantProps {
   selectedLanguage: LanguageCode;
 }
 
 export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ selectedLanguage }) => {
+  const { user } = useAuth();
   const { isRTL, t, currentLanguage } = useLanguage();
   const [activeTab, setActiveTab] = useState<'query' | 'document'>('query');
   const [docAction, setDocAction] = useState<'explain_fields' | 'translate' | 'summarize'>('explain_fields');
@@ -41,6 +50,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal, abortCurrent } = useAbortableRequest();
 
   const popularServices = [
     {
@@ -70,7 +80,6 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
   const handleSearch = useCallback(
     async (searchQuery?: string) => {
       const q = (searchQuery !== undefined ? searchQuery : query).trim();
-      if (isLoading) return;
 
       if (activeTab === 'query' && !q) return;
       if (activeTab === 'document' && !q && !uploadedFileData) {
@@ -78,8 +87,23 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
         return;
       }
 
-      setIsLoading(true);
       setError(null);
+
+      // Cache only context-free civic procedure queries (never uploaded/pasted user documents)
+      const cacheKey =
+        activeTab === 'query'
+          ? buildSearchCacheKey({ query: q, language: selectedLanguage })
+          : '';
+      if (activeTab === 'query') {
+        const cached = getCachedSearchResult<any>('government_query', cacheKey, user?.id);
+        if (cached) {
+          setResult(cached);
+          return;
+        }
+      }
+
+      const { signal, isCurrent } = nextSignal();
+      setIsLoading(true);
       try {
         const endpoint = activeTab === 'document' ? '/api/government/document-explain' : '/api/government/query';
         const body =
@@ -100,6 +124,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
         const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
+          signal,
           body: JSON.stringify(body),
         });
 
@@ -108,6 +133,11 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
           endpoint,
           t('common.error', 'Service lookup failed.')
         );
+        if (!isCurrent()) return;
+
+        if (activeTab === 'query' && cacheKey) {
+          setCachedSearchResult('government_query', cacheKey, data, 180_000, user?.id);
+        }
         setResult(data);
         Telemetry.trackEvent('government_query', {
           feature: 'government-assistant',
@@ -115,12 +145,15 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
           summary: `${activeTab}: ${(q || uploadedFileName).slice(0, 80)}`,
         });
       } catch (err: any) {
+        if (isAbortError(err) || !isCurrent()) return;
         setError(err.message || t('common.error', 'Error fetching civic instructions.'));
       } finally {
-        setIsLoading(false);
+        if (isCurrent()) {
+          setIsLoading(false);
+        }
       }
     },
-    [activeTab, docAction, isLoading, query, selectedLanguage, t, uploadedFileData, uploadedFileName, uploadedMimeType]
+    [activeTab, docAction, nextSignal, query, selectedLanguage, t, uploadedFileData, uploadedFileName, uploadedMimeType, user?.id]
   );
 
   const {
@@ -150,7 +183,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
               {t('government.title', 'Civic & NADRA Procedure Navigator')}
             </h1>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold">
+            <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold">
               {currentLanguage.nativeName}
             </span>
           </div>
@@ -168,6 +201,8 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
         <button
           type="button"
           onClick={() => {
+            abortCurrent();
+            setIsLoading(false);
             setActiveTab('query');
             setResult(null);
             setError(null);
@@ -185,6 +220,8 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
         <button
           type="button"
           onClick={() => {
+            abortCurrent();
+            setIsLoading(false);
             setActiveTab('document');
             setResult(null);
             setError(null);
@@ -262,22 +299,35 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            dir="auto"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-            placeholder={
-              activeTab === 'document'
-                ? t('government.formPlaceholder', 'Paste text from a government form or notice, or upload an image above...')
-                : t(
-                    'government.searchPlaceholder',
-                    'Search NADRA Smart Card, Passport renewal, BISP 8171, or FBR tax registration...'
-                  )
-            }
-            className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
-          />
+          <div className="relative flex-1 min-w-[200px]">
+            <input
+              type="text"
+              dir="auto"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
+              placeholder={
+                activeTab === 'document'
+                  ? t('government.formPlaceholder', 'Paste text from a government form or notice, or upload an image above...')
+                  : t(
+                      'government.searchPlaceholder',
+                      'Search NADRA Smart Card, Passport renewal, BISP 8171, or FBR tax registration...'
+                    )
+              }
+              aria-label={t('government.searchPlaceholder', 'Government procedure search')}
+              className="w-full ps-4 pe-9 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label={t('common.clear', 'Clear search')}
+                className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={toggleListening}
@@ -309,7 +359,7 @@ export const GovernmentAssistant: React.FC<GovernmentAssistantProps> = ({ select
           <button
             type="button"
             onClick={() => handleSearch()}
-            disabled={isLoading || (activeTab === 'document' ? !query.trim() && !uploadedFileData : !query.trim())}
+            disabled={activeTab === 'document' ? !query.trim() && !uploadedFileData : !query.trim()}
             className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
           >
             {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}

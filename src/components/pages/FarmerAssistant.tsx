@@ -34,6 +34,13 @@ import { apiFetch, parseApiJsonOrThrow } from '../../lib/apiClient';
 import { Telemetry } from '../../lib/telemetry';
 import { Bdi } from '../../utils/bidi';
 import { MediaAttachmentZone, UploadedMediaItem } from '../MediaAttachmentZone';
+import {
+  useAbortableRequest,
+  isAbortError,
+  getCachedSearchResult,
+  setCachedSearchResult,
+  buildSearchCacheKey,
+} from '../../utils/useOptimizedSearch';
 
 interface FarmerAssistantProps {
   selectedLanguage: LanguageCode;
@@ -56,6 +63,7 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const { nextSignal, abortCurrent } = useAbortableRequest();
 
   const [farmerHistory, setFarmerHistory] = useState<FeatureHistoryItem[]>(() =>
     loadFeatureHistory('farmer', user?.id)
@@ -138,7 +146,6 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
   const handleAsk = useCallback(
     async (textToSend?: string) => {
       const q = (textToSend !== undefined ? textToSend : query).trim();
-      if (isLoading) return;
 
       let endpoint = '/api/farmer/ask';
       let body: Record<string, any> = { language: selectedLanguage };
@@ -182,12 +189,21 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
         }
       }
 
-      setIsLoading(true);
       setError(null);
+      const cacheKey = buildSearchCacheKey({ endpoint, body });
+      const cached = getCachedSearchResult<any>('farmer_query', cacheKey, user?.id);
+      if (cached) {
+        setResult(cached);
+        return;
+      }
+
+      const { signal, isCurrent } = nextSignal();
+      setIsLoading(true);
       try {
         const res = await apiFetch(endpoint, {
           method: 'POST',
           headers: getAuthHeaders(),
+          signal,
           body: JSON.stringify(body),
         });
         const data = await parseApiJsonOrThrow(
@@ -195,16 +211,22 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
           endpoint,
           t('common.error', 'Failed to consult farmer advisory.')
         );
+        if (!isCurrent()) return;
+
+        setCachedSearchResult('farmer_query', cacheKey, data, 180_000, user?.id);
         setResult(data);
         const ans = extractResponseText(data);
         recordFarmerResult(titleLabel, q || `${crop} ${activeTab}`, ans);
       } catch (err: any) {
+        if (isAbortError(err) || !isCurrent()) return;
         setError(err.message || t('common.error', 'Error consulting agricultural engine.'));
       } finally {
-        setIsLoading(false);
+        if (isCurrent()) {
+          setIsLoading(false);
+        }
       }
     },
-    [acreage, activeTab, careMode, cityOrMandi, crop, isLoading, province, query, recordFarmerResult, selectedLanguage, stage, t, weatherSubMode]
+    [acreage, activeTab, careMode, cityOrMandi, crop, nextSignal, province, query, recordFarmerResult, selectedLanguage, stage, t, user?.id, weatherSubMode]
   );
 
   const handleAnalyzePhoto = useCallback(async () => {
@@ -213,12 +235,14 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
       return;
     }
 
+    const { signal, isCurrent } = nextSignal();
     setIsLoading(true);
     setError(null);
     try {
       const res = await apiFetch('/api/farmer/disease-analysis', {
         method: 'POST',
         headers: getAuthHeaders(),
+        signal,
         body: JSON.stringify({
           imageBase64: uploadedImage || undefined,
           mimeType: uploadedMimeType,
@@ -233,15 +257,19 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
         '/api/farmer/disease-analysis',
         t('farmer.analysisFailed', 'Could not complete crop disease analysis.')
       );
+      if (!isCurrent()) return;
       setResult(data);
       const ans = extractResponseText(data);
       recordFarmerResult(`${crop.toUpperCase()} Scan`, query.trim() || `${crop} photo disease diagnosis`, ans);
     } catch (err: any) {
+      if (isAbortError(err) || !isCurrent()) return;
       setError(err.message || t('common.error', 'Failed to inspect crop health.'));
     } finally {
-      setIsLoading(false);
+      if (isCurrent()) {
+        setIsLoading(false);
+      }
     }
-  }, [crop, query, recordFarmerResult, selectedLanguage, t, uploadedImage, uploadedMimeType]);
+  }, [crop, nextSignal, query, recordFarmerResult, selectedLanguage, t, uploadedImage, uploadedMimeType]);
 
   const {
     isListening,
@@ -280,7 +308,7 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
               <h1 className="text-xl font-bold text-[var(--text-primary)]">
                 {t('farmer.title', 'Kissan Agriculture Advisory AI')}
               </h1>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold">
+              <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-bold">
                 {currentLanguage.nativeName}
               </span>
             </div>
@@ -309,6 +337,8 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
               key={tabItem.id}
               type="button"
               onClick={() => {
+                abortCurrent();
+                setIsLoading(false);
                 setActiveTab(tabItem.id);
                 setError(null);
               }}
@@ -478,28 +508,41 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              dir="auto"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleAsk()}
-              placeholder={
-                activeTab === 'pests'
-                  ? t('farmer.pestPlaceholder', 'Enter pest name (e.g., Whitefly, Pink Bollworm, Aphids)...')
-                  : activeTab === 'care'
-                  ? careMode === 'fertilizer'
-                    ? t('farmer.fertilizerNotesPlaceholder', 'Optional notes (e.g., soil salinity, budget focus, previous crop rice)...')
-                    : t('farmer.careStagePlaceholder', 'Optional stage question (e.g., irrigation interval during frost)...')
-                  : activeTab === 'weather'
-                  ? t('farmer.weatherNotesPlaceholder', 'Optional conditions or question (e.g., cloudy humidity before spray, Kisan Card eligibility)...')
-                  : t(
-                      'farmer.searchPlaceholder',
-                      'Ask about wheat yellow rust, cotton pest remedies, urea/DAP timing, or seasonal planting...'
-                    )
-              }
-              className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
-            />
+            <div className="relative flex-1 min-w-[200px]">
+              <input
+                type="text"
+                dir="auto"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleAsk()}
+                placeholder={
+                  activeTab === 'pests'
+                    ? t('farmer.pestPlaceholder', 'Enter pest name (e.g., Whitefly, Pink Bollworm, Aphids)...')
+                    : activeTab === 'care'
+                    ? careMode === 'fertilizer'
+                      ? t('farmer.fertilizerNotesPlaceholder', 'Optional notes (e.g., soil salinity, budget focus, previous crop rice)...')
+                      : t('farmer.careStagePlaceholder', 'Optional stage question (e.g., irrigation interval during frost)...')
+                    : activeTab === 'weather'
+                    ? t('farmer.weatherNotesPlaceholder', 'Optional conditions or question (e.g., cloudy humidity before spray, Kisan Card eligibility)...')
+                    : t(
+                        'farmer.searchPlaceholder',
+                        'Ask about wheat yellow rust, cotton pest remedies, urea/DAP timing, or seasonal planting...'
+                      )
+                }
+                aria-label={t('farmer.searchPlaceholder', 'Agriculture query')}
+                className="w-full ps-4 pe-9 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label={t('common.clear', 'Clear search')}
+                  className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={toggleListening}
@@ -531,7 +574,7 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
             <button
               type="button"
               onClick={() => handleAsk()}
-              disabled={isLoading || ((activeTab === 'ask' || activeTab === 'pests') && !query.trim())}
+              disabled={(activeTab === 'ask' || activeTab === 'pests') && !query.trim()}
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-semibold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
             >
               {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
@@ -571,19 +614,32 @@ export const FarmerAssistant: React.FC<FarmerAssistantProps> = ({ selectedLangua
           />
 
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              dir="auto"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleAnalyzePhoto()}
-              placeholder={t('farmer.uploadSymptomPlaceholder', 'e.g., Yellow stripe rust spots on lower leaves...')}
-              className="flex-1 min-w-[200px] px-4 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
-            />
+            <div className="relative flex-1 min-w-[200px]">
+              <input
+                type="text"
+                dir="auto"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleAnalyzePhoto()}
+                placeholder={t('farmer.uploadSymptomPlaceholder', 'e.g., Yellow stripe rust spots on lower leaves...')}
+                aria-label={t('farmer.uploadSymptomPlaceholder', 'Crop symptoms description')}
+                className="w-full ps-4 pe-9 py-2.5 rounded-xl bg-[var(--surface-secondary)] border border-[var(--border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] focus:outline-hidden"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label={t('common.clear', 'Clear search')}
+                  className="absolute end-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleAnalyzePhoto}
-              disabled={(!uploadedImage && !query.trim()) || isLoading}
+              disabled={!uploadedImage && !query.trim()}
               className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
             >
               {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
